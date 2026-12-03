@@ -48,6 +48,25 @@ var checks = new (string Name, Action Run)[]
         Near(0, s.ElapsedSeconds); Near(20, s.Find("TEST1").Position.North);
         s.Paused = false; s.Advance(1); Near(1, s.ElapsedSeconds);
     }),
+    ("Scope state changes on clearance, pause, prediction settings, and complete ticks", () =>
+    {
+        var s = One();
+        long revision = s.StateRevision;
+        s.Advance(0.05);
+        True(s.StateRevision == revision);
+        s.Advance(0.05);
+        True(s.StateRevision > revision);
+        revision = s.StateRevision;
+        s.Paused = true;
+        True(s.StateRevision > revision);
+        revision = s.StateRevision;
+        s.Advance(5);
+        True(s.StateRevision == revision);
+        True(s.ClearDirect("TEST1", "HARBX").Accepted && s.StateRevision > revision);
+        revision = s.StateRevision;
+        s.LookAheadSeconds = 30;
+        True(s.StateRevision > revision && s.ElapsedTicks == 1);
+    }),
     ("Fixed steps produce frame-partition independent results", () =>
     {
         var a = One(heading: 350); var b = One(heading: 350);

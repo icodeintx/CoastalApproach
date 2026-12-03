@@ -90,7 +90,7 @@ The Windows tutorial, 1280 × 720 and 1920 × 1080 layouts, keyboard pan and sel
 5. Implemented runway occupancy and minimum landing intervals. Approach clearance rejects projected touchdowns that would be too close, and the scope shows runway 18 status and countdowns.
 6. Implemented automatic missed approaches, controller-issued go-arounds, and a charted route via BAYMS, SHELF, and RELAY. Aircraft return to vectors after RELAY.
 7. Implemented North Feeder, Harbor Flow, and Busy Bay with three difficulty settings, versioned local progress and checkpoints, and a per-aircraft debrief.
-8. Profile core and presentation under 40-aircraft load, remove recurring allocations where measurements justify it, and record hardware and results.
+8. Profiled the 40-aircraft Windows build, reduced redundant scope and strip refresh work, and recorded the hardware, benchmark, and before-and-after results in [Windows radar performance](PERFORMANCE.md).
 
 Acceptance: three complete 10–20 minute scenarios; same seed and commands reproduce outcomes within tolerance; malformed scenario/save input produces useful errors without destroying progress; no repeated sustained-alert penalties; runway protection works; target performance is measured in a player build.
 

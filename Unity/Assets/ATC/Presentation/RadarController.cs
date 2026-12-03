@@ -37,6 +37,9 @@ namespace ATC.Presentation
         private Button primaryOverlay, secondaryOverlay, thirdOverlay;
         private Action primaryAction, secondaryAction, thirdAction;
         private Simulation simulation;
+        private Simulation stripModel;
+        private Aircraft stripSelection;
+        private long stripRevision;
         private RadarBenchmark benchmark;
         private TrainingLesson lesson;
         private int? scheduledSeed;
@@ -345,6 +348,10 @@ namespace ATC.Presentation
 
         private void RefreshTraffic()
         {
+            if (stripModel == simulation && stripRevision == simulation.StateRevision && stripSelection == selection.Flight) return;
+            stripModel = simulation;
+            stripRevision = simulation.StateRevision;
+            stripSelection = selection.Flight;
             if (scheduledSeed.HasValue)
             {
                 if (simulation.TryGetNextArrival(out ArrivalNotice notice))

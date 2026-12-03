@@ -32,7 +32,7 @@ namespace ATC.Core
         public int GoArounds { get; internal set; }
         public int SeparationEvents { get; internal set; }
         public bool IsActive => Status == FlightStatus.Controlled || Status == FlightStatus.Approach || Status == FlightStatus.GoAround;
-        public IReadOnlyList<Position> Trail => trail.AsReadOnly();
+        public IReadOnlyList<Position> Trail { get; }
         private double trailElapsed;
 
         public Aircraft(string callsign, Position position, double heading, double altitude, double speed,
@@ -50,6 +50,7 @@ namespace ATC.Core
             Speed = TargetSpeed = speed;
             Status = FlightStatus.Controlled;
             trail.Add(position);
+            Trail = trail.AsReadOnly();
         }
 
         internal void Assign(double heading, double altitude, double speed)

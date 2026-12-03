@@ -1,0 +1,29 @@
+# Windows radar performance
+
+## 40-aircraft result
+
+Measured on Windows 11 26H2, AMD Ryzen AI 9 HX 370, integrated Radeon 890M, with Unity 6.3.0f1. Both versions used the Windows x64 release player at 1440 × 900 with Direct3D 11, VSync off, and no frame-rate cap. The baseline is commit `b722ad1`.
+
+| Metric | Baseline | Optimized | Change |
+|---|---:|---:|---:|
+| Mean frame time | 2.790 ms | 1.300 ms | 53.4% lower |
+| 95th-percentile frame time | 3.576 ms | 2.198 ms | 38.5% lower |
+| Mean UI refresh CPU time | 2.186 ms | 0.448 ms | 79.5% lower |
+| Mean radar scope refresh CPU time | 2.094 ms | 0.407 ms | 80.6% lower |
+| Mean simulation advance CPU time | 0.028 ms | 0.026 ms | 0.002 ms lower |
+
+Numbers are medians of three runs per build. Mean frame times ranged from 2.709–2.852 ms before and 1.299–1.695 ms after. Each run warms up for 240 frames and records the next 1,800. The same 40 mixed-profile aircraft advance at two simulation seconds per 60 input frames. Each run ends at simulation tick 680 with 40 active aircraft, six predictive warnings, and 18 active breaches. Scope time is part of UI refresh time. The release player did not expose Unity's per-frame allocation counter, so GC bytes are unreported.
+
+The scope dominated baseline UI time. The player now reuses the scope's drawing when the model and view are unchanged, computes tag obstacles once per redraw, and skips unchanged flight-strip updates. It also reuses the read-only views of aircraft trails and event log messages.
+
+All 51 simulation checks passed. In the optimized Windows player, issuing a direct-to-HARBX clearance, changing aircraft selection, and panning the map updated the radar while the simulation clock stayed paused.
+
+## Reproduce
+
+Build **ATC → Build Windows Game** in Unity, then run from the repository root:
+
+```powershell
+.\scripts\profile-radar.ps1 -Output Artifacts/RadarProfile-New
+```
+
+The script runs the player three times, writing per-frame CSVs, player logs, and a summary CSV. To repeat the baseline, build commit `b722ad1` in a separate checkout and run the script there.

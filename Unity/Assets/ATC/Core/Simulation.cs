@@ -74,17 +74,28 @@ namespace ATC.Core
         private int lookAheadSeconds = DefaultLookAheadSeconds;
         private double accumulator;
         private long ticks;
+        private bool paused;
         private readonly bool recordsCommands;
         private long runwayVacatesAt, runwayReadyAt;
         private Aircraft lastLanding;
         public IReadOnlyList<Aircraft> Aircraft => aircraftView;
         public IReadOnlyList<Conflict> Conflicts { get; }
         public IReadOnlyList<SeparationWarning> Warnings { get; }
-        public IReadOnlyList<string> Messages => messages.AsReadOnly();
+        public IReadOnlyList<string> Messages { get; }
         public double ElapsedSeconds => ticks * StepSeconds;
         public long ElapsedTicks => ticks;
         public int RecordedCommandCount => commands.Count;
-        public bool Paused { get; set; }
+        public long StateRevision { get; private set; }
+        public bool Paused
+        {
+            get => paused;
+            set
+            {
+                if (paused == value) return;
+                paused = value;
+                StateRevision++;
+            }
+        }
         public int Score { get; private set; }
         public int Landed { get; private set; }
         public int Exited { get; private set; }
@@ -116,6 +127,7 @@ namespace ATC.Core
         {
             Conflicts = conflicts.AsReadOnly();
             Warnings = warnings.AsReadOnly();
+            Messages = messages.AsReadOnly();
         }
 
         public Simulation(IEnumerable<Aircraft> flights) : this()
@@ -353,6 +365,7 @@ namespace ATC.Core
 
         private void DetectSeparation()
         {
+            StateRevision++;
             conflicts.Clear();
             warnings.Clear();
             currentConflicts.Clear();

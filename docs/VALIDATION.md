@@ -2,7 +2,7 @@
 
 ## Verified locally
 
-The .NET 8 verification executable compiled the canonical simulation source as .NET Standard 2.1 with warnings treated as errors and completed **50 of 50 behavioral checks** successfully. It exercised both the four-arrival landing sequence and the all-exits outcome. Across 256 seeds, all flights started inside the sector with horizontal separation and GULF21 landed after the standard opening vector. Direct-to-fix checks cover turn capture, heading hold at the fix, and transitions between vector, direct, and approach guidance.
+The .NET 8 verification executable compiled the canonical simulation source as .NET Standard 2.1 with warnings treated as errors and completed **51 of 51 behavioral checks** successfully. It exercised both the four-arrival landing sequence and the all-exits outcome. Across 256 seeds, all flights started inside the sector with horizontal separation and GULF21 landed after the standard opening vector. Direct-to-fix checks cover turn capture, heading hold at the fix, and transitions between vector, direct, and approach guidance.
 
 Covered: navigation and units, shortest turns, bounded performance, target convergence, invalid commands, finite input validation, pause, fractional/fixed timesteps, acceleration equivalence, separation thresholds and episode recurrence, approach gate rejection, centerline and offset landing, the inner-gate energy case, sampled extremes of the accepted approach envelope, manual approach cancellation, runway crossing without clearance, sector exits, bounded histories, initial scenario safety and reproducibility, and invalid initial state.
 
@@ -65,6 +65,6 @@ For the exit debrief, restart and let all four flights leave the sector on their
 
 - Full four-aircraft manual playthrough, including the landing debrief through the radar controls.
 - Interactive 2560 × 1440 layout checks. The local display cropped the oversized window.
-- Performance profiling and accessibility testing.
+- Accessibility testing.
 
 M1 remains open until the editor and player gates in the implementation plan pass.

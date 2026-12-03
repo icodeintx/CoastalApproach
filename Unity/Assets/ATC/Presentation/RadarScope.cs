@@ -22,6 +22,7 @@ namespace ATC.Presentation
         private readonly Color coastLine = new Color(0.27f, 0.45f, 0.45f, 0.54f);
         private readonly Color airportLine = new Color(0.34f, 0.53f, 0.52f, 0.68f);
         private readonly List<(Aircraft Flight, Vector2 Point, Rect Tag)> scopeTargets = new List<(Aircraft, Vector2, Rect)>();
+        private readonly List<Rect> tagObstacles = new List<Rect>(80);
         private readonly Dictionary<Aircraft, Vector2> tagOffsets = new Dictionary<Aircraft, Vector2>();
         private static readonly Rect ScopeBounds = new Rect(24, 116, 850, 740);
         private static readonly Rect LeftHud = new Rect(0, 0, 250, 79);
@@ -62,6 +63,8 @@ namespace ATC.Presentation
         private readonly Action<ApproachFix> direct;
         private Simulation simulation;
         private string selected;
+        private long renderedRevision;
+        private bool viewDirty = true;
         private float zoom = 1, textScale = 1;
         private Vector2 pan, pointer = new Vector2(-1, -1), dragStart;
         private int dragPointer = -1, labelCount;
@@ -81,7 +84,7 @@ namespace ATC.Presentation
             RegisterCallback<PointerMoveEvent>(OnPointerMove);
             RegisterCallback<PointerUpEvent>(OnPointerUp);
             RegisterCallback<PointerCaptureOutEvent>(_ => dragPointer = -1);
-            RegisterCallback<PointerLeaveEvent>(_ => pointer = new Vector2(-1, -1));
+            RegisterCallback<PointerLeaveEvent>(_ => SetPointer(new Vector2(-1, -1)));
             RegisterCallback<WheelEvent>(OnWheel);
         }
 
@@ -90,18 +93,26 @@ namespace ATC.Presentation
             pan = Vector2.zero;
             zoom = 1;
             tagOffsets.Clear();
+            viewDirty = true;
         }
 
         public void PanBy(Vector2 delta)
         {
             pan += delta;
             ClampPan();
+            viewDirty = true;
         }
 
         public void Refresh(Simulation model, Aircraft selection, float scale)
         {
+            string callsign = selection?.Callsign;
+            if (!viewDirty && simulation == model && renderedRevision == model.StateRevision &&
+                selected == callsign && textScale == scale) return;
+
             simulation = model;
-            selected = selection?.Callsign;
+            renderedRevision = model.StateRevision;
+            selected = callsign;
+            viewDirty = false;
             if (textScale != scale)
             {
                 textScale = scale;
@@ -169,11 +180,18 @@ namespace ATC.Presentation
 
         private void OnPointerMove(PointerMoveEvent input)
         {
-            pointer = this.WorldToLocal((Vector2)input.position);
+            SetPointer(this.WorldToLocal((Vector2)input.position));
             if (dragPointer != input.pointerId) return;
             PanBy(pointer - dragStart);
             dragStart = pointer;
             input.StopPropagation();
+        }
+
+        private void SetPointer(Vector2 point)
+        {
+            if (pointer == point) return;
+            pointer = point;
+            viewDirty = true;
         }
 
         private void OnPointerUp(PointerUpEvent input)
@@ -191,6 +209,7 @@ namespace ATC.Presentation
             pan += (point - ScopeCenter) * (1 - next / zoom);
             zoom = next;
             ClampPan();
+            viewDirty = true;
             input.StopPropagation();
         }
 
@@ -383,6 +402,17 @@ namespace ATC.Presentation
         private void LayoutTargets()
         {
             scopeTargets.Clear();
+            tagObstacles.Clear();
+            for (int bearing = 0; bearing < 360; bearing += 30)
+                tagObstacles.Add(BearingLabel(bearing));
+            foreach (ApproachFix fix in ApproachFix.Runway18)
+                tagObstacles.Add(FixHitArea(Map(fix.Position)));
+            foreach (Aircraft flight in simulation.Aircraft)
+            {
+                if (!flight.IsActive) continue;
+                Vector2 point = Map(flight.Position);
+                tagObstacles.Add(new Rect(point.x - 13, point.y - 13, 26, 26));
+            }
             foreach (Aircraft flight in simulation.Aircraft)
                 if (flight.IsActive) PlaceTag(flight);
         }
@@ -424,18 +454,10 @@ namespace ATC.Presentation
 
         private bool TagIsClear(Rect candidate)
         {
-            for (int bearing = 0; bearing < 360; bearing += 30)
-                if (candidate.Overlaps(BearingLabel(bearing))) return false;
-            foreach (ApproachFix fix in ApproachFix.Runway18)
-                if (candidate.Overlaps(FixHitArea(Map(fix.Position)))) return false;
+            foreach (Rect obstacle in tagObstacles)
+                if (candidate.Overlaps(obstacle)) return false;
             foreach (var placed in scopeTargets)
                 if (candidate.Overlaps(placed.Tag)) return false;
-            foreach (Aircraft flight in simulation.Aircraft)
-            {
-                if (!flight.IsActive) continue;
-                Vector2 point = Map(flight.Position);
-                if (candidate.Overlaps(new Rect(point.x - 13, point.y - 13, 26, 26))) return false;
-            }
             return true;
         }
 
