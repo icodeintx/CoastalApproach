@@ -24,6 +24,7 @@ try {
         $samples = @(Import-Csv -LiteralPath $csv)
         if ($samples.Count -ne 1800) { throw "Run $run has $($samples.Count) samples." }
         $frames = @($samples | ForEach-Object { [double]$_.frame_ms } | Sort-Object)
+        $allocations = @($samples | Where-Object { [long]$_.gc_frame_bytes -ge 0 })
         [pscustomobject]@{
             Run = $run
             MeanFrameMs = ($frames | Measure-Object -Average).Average
@@ -31,7 +32,7 @@ try {
             MeanCoreMs = ($samples | Measure-Object core_ms -Average).Average
             MeanRefreshMs = ($samples | Measure-Object refresh_ms -Average).Average
             MeanScopeMs = ($samples | Measure-Object scope_ms -Average).Average
-            MeanMainThreadBytes = ($samples | Measure-Object main_thread_bytes -Average).Average
+            MeanGcBytes = if ($allocations.Count) { ($allocations | Measure-Object gc_frame_bytes -Average).Average }
         }
     }
     $results | Export-Csv -LiteralPath (Join-Path $outputFolder 'summary.csv') -NoTypeInformation

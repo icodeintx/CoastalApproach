@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Diagnostics;
 using ATC.Core;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace ATC.Presentation
@@ -14,11 +15,15 @@ namespace ATC.Presentation
         public const int TimeScale = 2;
         private readonly string outputPath;
         private readonly Sample[] samples = new Sample[SampleFrames];
+        private ProfilerRecorder allocations;
         private int frame;
-        private long previousAllocation;
         public long ScopeTicks { get; private set; }
 
-        private RadarBenchmark(string outputPath) => this.outputPath = outputPath;
+        private RadarBenchmark(string outputPath)
+        {
+            this.outputPath = outputPath;
+            allocations = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
+        }
 
         public static RadarBenchmark TryStart(out Simulation model)
         {
@@ -54,18 +59,17 @@ namespace ATC.Presentation
 
         public void FinishFrame(long start, long afterCore, long afterRefresh, Simulation model)
         {
-            long allocated = GC.GetAllocatedBytesForCurrentThread();
             if (frame >= WarmupFrames)
             {
                 samples[frame - WarmupFrames] = new Sample(Time.unscaledDeltaTime * 1000,
                     ToMilliseconds(afterCore - start), ToMilliseconds(afterRefresh - afterCore),
-                    ToMilliseconds(ScopeTicks), allocated - previousAllocation);
+                    ToMilliseconds(ScopeTicks), allocations.Valid && allocations.Count > 0 ? allocations.LastValue : -1);
             }
-            previousAllocation = allocated;
             frame++;
             if (frame == WarmupFrames + SampleFrames)
             {
                 WriteResults(model);
+                allocations.Dispose();
                 Application.Quit();
             }
         }
@@ -74,7 +78,7 @@ namespace ATC.Presentation
         {
             Directory.CreateDirectory(Path.GetDirectoryName(outputPath));
             using var output = new StreamWriter(outputPath);
-            output.WriteLine("frame_ms,core_ms,refresh_ms,scope_ms,main_thread_bytes");
+            output.WriteLine("frame_ms,core_ms,refresh_ms,scope_ms,gc_frame_bytes");
             foreach (Sample sample in samples)
                 output.WriteLine(FormattableString.Invariant($"{sample.Frame:F6},{sample.Core:F6},{sample.Refresh:F6},{sample.Scope:F6},{sample.Bytes}"));
 
