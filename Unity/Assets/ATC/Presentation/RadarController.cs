@@ -37,6 +37,7 @@ namespace ATC.Presentation
         private Button primaryOverlay, secondaryOverlay, thirdOverlay;
         private Action primaryAction, secondaryAction, thirdAction;
         private Simulation simulation;
+        private RadarBenchmark benchmark;
         private TrainingLesson lesson;
         private int? scheduledSeed;
         private AudioSource audioSource;
@@ -92,6 +93,15 @@ namespace ATC.Presentation
             BuildShiftMenus();
             BuildOptions();
             ShowStart();
+            benchmark = RadarBenchmark.TryStart(out Simulation benchmarkModel);
+            if (benchmark != null)
+            {
+                StartRun(benchmarkModel, null, null);
+                simulation.LookAheadSeconds = Simulation.DefaultLookAheadSeconds;
+                textScale = 1;
+                foreach (var entry in text) entry.Element.style.fontSize = entry.Size;
+                timeScale = RadarBenchmark.TimeScale;
+            }
             canvas.Focus();
         }
 
@@ -262,7 +272,9 @@ namespace ATC.Presentation
         private void Update()
         {
             if (simulation == null || options.style.display.value == DisplayStyle.Flex) return;
-            simulation.Advance(Math.Min(Time.unscaledDeltaTime, 0.25f), timeScale);
+            long start = benchmark?.StartFrame() ?? 0;
+            simulation.Advance(benchmark == null ? Math.Min(Time.unscaledDeltaTime, 0.25f) : RadarBenchmark.FrameStep, timeScale);
+            long afterCore = benchmark == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
             if (scheduledSeed.HasValue && selection.Flight == null && simulation.Aircraft.Count > 0)
                 Select(selection.NextActive(simulation.Aircraft));
             if (simulation.SeparationEvents > lastSeparationCount)
@@ -277,6 +289,8 @@ namespace ATC.Presentation
                 SetFeedback("GULF21 is ready for approach clearance.", true);
             }
             Refresh();
+            if (benchmark != null)
+                benchmark.FinishFrame(start, afterCore, System.Diagnostics.Stopwatch.GetTimestamp(), simulation);
             if (simulation.Finished && overlay.style.display.value == DisplayStyle.None) ShowDebrief();
             else if (Time.unscaledTime >= nextCheckpointTime) SaveActiveCheckpoint();
         }
@@ -324,7 +338,9 @@ namespace ATC.Presentation
                 SetVisible(logLines[i], i < messages.Count);
                 logLines[i].text = i < messages.Count ? messages[i] : "";
             }
+            long scopeStart = benchmark == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
             scope.Refresh(simulation, flight, textScale);
+            benchmark?.FinishScope(scopeStart);
         }
 
         private void RefreshTraffic()
