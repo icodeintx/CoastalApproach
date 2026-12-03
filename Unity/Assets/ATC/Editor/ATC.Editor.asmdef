@@ -1,0 +1,5 @@
+{
+  "name": "ATC.Editor",
+  "includePlatforms": ["Editor"],
+  "references": []
+}

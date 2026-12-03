@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "harbor-flow",
+  "name": "Harbor Flow",
+  "advanceNoticeSeconds": 45,
+  "arrivals": [
+    { "callsign": "GULF21", "performance": "medium", "atSeconds": 0, "gate": "NORTH", "eastNm": 0, "northNm": 17.5, "heading": 180, "altitudeFt": 3000, "speedKt": 180, "jitterNm": 0.8 },
+    { "callsign": "LONE42", "performance": "heavy", "atSeconds": 75, "gate": "EAST", "eastNm": 21, "northNm": 15, "heading": 270, "altitudeFt": 6500, "speedKt": 190, "jitterNm": 0.6 },
+    { "callsign": "COAST7", "performance": "light", "atSeconds": 160, "gate": "WEST", "eastNm": -24, "northNm": 13, "heading": 90, "altitudeFt": 5500, "speedKt": 180, "jitterNm": 0.6 },
+    { "callsign": "BAY315", "performance": "medium", "atSeconds": 255, "gate": "NORTHWEST", "eastNm": -11, "northNm": 23, "heading": 135, "altitudeFt": 7500, "speedKt": 200, "jitterNm": 0.6 },
+    { "callsign": "WAVE64", "performance": "heavy", "atSeconds": 365, "gate": "NORTHEAST", "eastNm": 12, "northNm": 24, "heading": 225, "altitudeFt": 6000, "speedKt": 210, "jitterNm": 0.6 },
+    { "callsign": "JETTY8", "performance": "light", "atSeconds": 475, "gate": "NORTH", "eastNm": 0, "northNm": 18, "heading": 180, "altitudeFt": 3000, "speedKt": 180, "jitterNm": 0.8 }
+  ]
+}

@@ -1,0 +1,143 @@
+# Coastal Approach — implementation plan
+
+## Current baseline
+
+The .NET 8 harness verifies the simulation independently of Unity. The project has been imported and built for Windows x64 in Unity 6.3.0f1. See [validation](VALIDATION.md) for the completed player checks and remaining editor playtesting.
+
+Use Unity 6.3 LTS and C# syntax compatible with C# 9. The independent project targets .NET Standard 2.1, matching Unity's supported compatibility profile. The verification executable targets .NET 8. The project pins the verified Unity 6.3.0f1 editor and revision.
+
+## Architecture and boundaries
+
+| Layer | Responsibilities | Dependencies |
+|---|---|---|
+| `ATC.Core` | Navigation, flight state, commands, fixed-step timing, approaches, separation, score, scenario factory | Standard C#/.NET only |
+| `ATC.Presentation` | UI Toolkit panels and radar renderer, selection and clearance state, tutorial, inputs, settings | Unity + Core |
+| `ATC.Editor` | Open scene and build Windows player | UnityEditor only |
+| `ATC.Core.Checks` | Deterministic behavioral checks and failing process exit status | .NET + Core |
+
+Canonical simulation source lives under `Unity/Assets/ATC/Core`. The .NET project references those source files; there is no second copy to drift. Assembly definitions enforce the Unity dependency boundary. Model coordinates never depend on Unity transforms.
+
+The current `Simulation` orchestrates a small set of aircraft. Keep that simple until complexity warrants extracting traffic, runway, and alert services. Do not add repositories, dependency injection containers, networking, ECS, or persistence frameworks to the prototype.
+
+## Runtime flow
+
+1. Opening the radar scene and pressing Play invokes the runtime bootstrap.
+2. Bootstrap creates a camera and `RadarController`. The controller mounts the UI Toolkit start screen. Choosing a mode creates a fresh simulation.
+3. Update feeds elapsed unscaled time into the simulation at the selected 1x/2x/4x rate.
+4. Simulation consumes complete 0.1-second ticks, updates flights, detects completed flights, evaluates conflicts, and records events.
+5. UI Toolkit panels display current and assigned state. The scope draws geometry with a custom mesh, and UI actions call validated simulation commands.
+6. Pause freezes simulation advancement but allows planning and issuing commands. Restart replaces the simulation entirely.
+
+Presentation caps an individual frame contribution at 0.25 seconds to avoid a huge catch-up after editor stalls. Core accepts up to 60 seconds per call. Normal frame partitioning is deterministic within floating-point tolerance; this is not a promise of bit-identical cross-platform multiplayer lockstep.
+
+## Ordered implementation backlog
+
+### M0 — foundation (implemented; verify through core checks)
+
+- Establish core and presentation assembly definitions and .NET project.
+- Use explicit NM/ft/kt units and navigation conventions.
+- Implement gradual heading, altitude, and speed response.
+- Add validated command results and bounded logs/trails.
+- Add deterministic clock, pause, and supported acceleration rates.
+- Add independent verification command and developer setup guide.
+
+Acceptance: core builds as .NET Standard 2.1 without Unity or downloaded dependencies; checks fail the process on regression; no generated build files enter source delivery.
+
+### M1 — first playable shift (Windows build verified, playtesting in progress)
+
+Implemented:
+
+- Four arrivals with randomized starting positions, safe initial separation, and fictional runway 18.
+- Heading/altitude/speed commands and approach-clearance validation.
+- Automatic final guidance, threshold-based landing, exits, score, session finish.
+- Current conflict highlighting and episode-based scoring.
+- Radar rings, labels, trails, projected tracks, selection and flight strips.
+- Input fields, feedback, pause, acceleration, restart, and event log.
+- Radar scene and editor menu to build a standalone Windows player.
+
+Verification checklist:
+
+1. Install/select Unity 6.3 LTS with Windows Build Support and open the `Unity` directory. Verified on 6.3.0f1.
+2. Resolve import/compiler errors against the real engine. Verified after removing the unavailable text-rendering package from the manifest.
+3. Open the supplied scene and confirm exactly one camera/controller is created on Play. Repeat Play, Stop, Play with default domain reload settings.
+4. Confirm mouse coordinates, field editing, target selection, command feedback, panel scaling, and no clipping at 1440×900 and 1920×1080.
+5. Fly GULF21 through the documented approach. Then complete all four aircraft in one shift while maintaining separation. Record any unfair workload or unclear capture rejections.
+6. Verify invalid commands, command cancellation of approach, pause/planning, acceleration, conflict colors, and shift-complete summary visually.
+7. Build with **ATC > Build Windows Game**, launch the executable, and repeat a short shift outside the editor.
+
+Acceptance: no Console errors; a four-aircraft landing session is achievable; all four exited also produces an accurate debrief; restart resets score/time/selection; player build includes supporting runtime files and works without the editor.
+
+### M2 — usable vertical slice (implemented; verification recorded below)
+
+1. Separate radar renderer, selection state, clearance view model, and controller adapter.
+2. Replace IMGUI with UI Toolkit panels. Add visible current vs assigned values and command-specific actions.
+3. Add label placement, selected-target priority, overlap cycling, pan/zoom and a clear square sector boundary.
+4. Add a one-aircraft guided tutorial covering units, clearances, separation and approach capture. Gate tutorial progression on player actions, not a timer alone.
+5. Add context help and keyboard selection/command shortcuts, with configurable text scaling and warning symbols.
+6. Add optional generated/local audio cues and master/effects volume settings.
+7. Add start screen, scenario restart, explicit success/unsuccessful debrief, and local settings persistence.
+
+Acceptance: a novice can finish tutorial without opening code; controls work at 1280×720 through 2560×1440; warnings are identifiable without color; audio mute works; no repeating input caused by frame rate; Windows player smoke test passes.
+
+The Windows tutorial, 1280 × 720 and 1920 × 1080 layouts, keyboard pan and selection, and settings persistence were exercised. Interactive 2560 × 1440 verification remains pending because the local display cropped the oversized window. See [validation](VALIDATION.md).
+
+### M3 — playable MVP
+
+1. Implemented versioned scenario DTOs and JSON loading at the boundary. The engine-independent loader converts validated data to Core objects.
+2. Implemented deterministic scheduled traffic, entry validation, advance warnings, and holds for unsafe check-ins. Harbor Flow is the first authored scenario.
+3. Implemented Light, Medium, and Heavy performance profiles with distinct turn, climb, descent, and acceleration rates. Harbor Flow uses all three.
+4. Implemented predictive separation warnings using closest approach and vertical overlap. The radar distinguishes warnings from actual breaches, and Options saves the adjustable look-ahead. Checks cover parallel, converging, diverging, climbing, and descending tracks.
+5. Implemented runway occupancy and minimum landing intervals. Approach clearance rejects projected touchdowns that would be too close, and the scope shows runway 18 status and countdowns.
+6. Implemented automatic missed approaches, controller-issued go-arounds, and a charted route via BAYMS, SHELF, and RELAY. Aircraft return to vectors after RELAY.
+7. Implemented North Feeder, Harbor Flow, and Busy Bay with three difficulty settings, versioned local progress and checkpoints, and a per-aircraft debrief.
+8. Profile core and presentation under 40-aircraft load, remove recurring allocations where measurements justify it, and record hardware and results.
+
+Acceptance: three complete 10–20 minute scenarios; same seed and commands reproduce outcomes within tolerance; malformed scenario/save input produces useful errors without destroying progress; no repeated sustained-alert penalties; runway protection works; target performance is measured in a player build.
+
+### M4 — expanded operations
+
+1. Add departures, climb profiles, routing to exit gates, and positive handoff scoring.
+2. Add wind as a distinction between heading/airspeed and track/ground speed. Extend projection and approach logic consistently.
+3. Add runway changes and test aircraft already established on final.
+4. Add holds, traffic intent, configurable disruptions and an operations tutorial.
+5. Evaluate richer airport maps and optional radio readbacks only after mixed traffic is enjoyable.
+
+Acceptance: a mixed-arrival/departure shift can be completed safely; runway changes have predictable effects; wind changes do not break units, separation prediction or approach capture.
+
+### M5 — release candidate
+
+1. Playtest difficulty and controls with external beginners and experienced aviation players.
+2. Audit third-party asset licenses, engine terms, application name, and distribution requirements before commercial publishing.
+3. Build a reproducible release procedure with a pinned editor, clean build, version info, changelog and complete runtime folder packaging.
+4. Test clean Windows launch, offline play, resolution/fullscreen changes, corrupt/missing saves, settings migration, long shifts and restart loops.
+5. Add CI core checks when an external repository is selected; add automated licensed Unity build/smoke checks when available.
+
+Acceptance: no unresolved crash/data-loss/blocking issues; clean install and offline play verified; published requirements match measured behavior. Publishing or store submission is a separate action after the build is reviewable.
+
+## Verification strategy
+
+| Area | Current check | Later expansion |
+|---|---|---|
+| Navigation | Cardinal headings, shortest turns, knots conversion | Wind and track calculations |
+| Dynamics | Rate limits, target convergence, no overshoot, profile-specific go-around navigation | Per-type envelopes |
+| Timing | Fractional steps, frame partitioning, pause, 4x equivalence | Recorded commands and reproducible sessions |
+| Commands | Ranges, NaN/infinity, unknown aircraft, atomic rejection | Separate commands, directed turns |
+| Separation | Both thresholds, exact boundaries, sustained episode, recurrence, predicted closest approach | |
+| Approach | Gate rejection, centerline/offset/inner-gate landing, manual cancellation, runway occupancy and intervals, destabilization, go-around, resequencing | |
+| Lifecycle | Exit once, land once, finish freezes, scenario reproducibility, spawn schedule, progress save and restore | |
+| Unity adapter | Pending manual editor/player checks | PlayMode tests and input integration |
+
+Core checks use a small dependency-free executable so they run immediately offline. Move to a standard test framework when richer fixtures, CI reporting or generated coverage are valuable; retain behavioral tests rather than testing private implementation details.
+
+## Done criteria for every change
+
+Keep the core engine-independent; validate external inputs; add relevant behavioral checks for meaningful simulation changes; run the core verification command; import and play-test presentation changes in Unity when available; document engine verification as pending when it cannot run; update README/backlog to reflect actual behavior.
+
+## Sources used for initial engine decisions
+
+- [Unity 6 release information](https://unity.com/releases/unity-6)
+- [Unity .NET compatibility](https://docs.unity3d.com/6000.0/Documentation/Manual/dotnet-profile-support.html)
+- [Runtime initialization](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/RuntimeInitializeOnLoadMethodAttribute.html)
+- [Immediate-mode GUI API](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/GUI.html)
+
+The chosen baseline favors stability and familiarity. Engine source was checked during planning; final compatibility still requires import into the selected installed patch.

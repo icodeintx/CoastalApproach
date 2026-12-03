@@ -1,0 +1,326 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Runtime.Serialization;
+using ATC.Core;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace ATC.Presentation
+{
+    public sealed partial class RadarController
+    {
+        private static readonly string[] ScenarioAssets = { "NorthFeeder", "HarborFlow", "BusyBay" };
+        private static readonly Color DebriefHeader = new Color32(24, 47, 59, 255);
+        private static readonly Color DebriefStripe = new Color32(19, 38, 49, 255);
+        private static readonly string[] ScenarioNames = { "North Feeder", "Harbor Flow", "Busy Bay" };
+        private static readonly string[] ScenarioDescriptions =
+        {
+            "Sequence arrivals from the north and leave room between touchdowns.",
+            "Bring mixed traffic in from five gates and build a landing sequence.",
+            "Merge faster arrivals from both sides of final while keeping the runway moving."
+        };
+        private static readonly (string Label, int Width)[] DebriefColumns =
+        {
+            ("Callsign", 134), ("Profile", 107), ("Outcome", 110), ("Check-in", 105),
+            ("Finished", 105), ("Time in sector", 150), ("GA", 70), ("SEP", 65)
+        };
+
+        private readonly Button[] scenarioButtons = new Button[3];
+        private readonly Button[] difficultyButtons = new Button[3];
+        private readonly List<Label[]> debriefRows = new List<Label[]>();
+        private VisualElement setupCard, debriefCard;
+        private Label setupTitle, setupDetails, setupProgress, setupNotice;
+        private Label debriefTitle, debriefContext, debriefTotals, debriefScore, debriefProgress;
+        private Button startScheduledButton, resumeScheduledButton, debriefReplay, debriefReturn;
+        private TextField seedInput;
+        private ScrollView debriefTable;
+        private ScenarioDefinition scheduledScenario;
+        private ShiftDifficulty difficulty = ShiftDifficulty.Standard;
+        private int scenarioIndex = 1;
+        private ProgressFile progressFile;
+        private ProgressDocument progress;
+        private string progressNotice;
+        private float nextCheckpointTime;
+        private long lastSavedTick;
+        private int lastSavedCommandCount;
+
+        private void BuildShiftMenus()
+        {
+            string progressPath = Environment.GetEnvironmentVariable("COASTAL_APPROACH_PROGRESS_PATH");
+            progressFile = new ProgressFile(string.IsNullOrWhiteSpace(progressPath)
+                ? Path.Combine(Application.persistentDataPath, "progress.json") : progressPath);
+            progress = progressFile.Load();
+            progressNotice = progressFile.LoadNotice;
+            scenarioIndex = Mathf.Clamp(PlayerPrefs.GetInt(PreferencePrefix + "Scenario", 1), 0, 2);
+            difficulty = (ShiftDifficulty)Mathf.Clamp(PlayerPrefs.GetInt(PreferencePrefix + "Difficulty", 1), 0, 2);
+
+            setupCard = Place(overlay, new VisualElement(), 280, 125, 880, 650);
+            setupCard.style.backgroundColor = Panel;
+            Place(setupCard, new VisualElement(), 0, 0, 880, 3).style.backgroundColor = Cyan;
+            AddLabel(setupCard, "SCHEDULED SHIFT", 40, 27, 800, 35, 21, Cyan, true);
+            setupTitle = AddLabel(setupCard, "", 40, 68, 800, 51, 36, Color.white, true);
+            setupDetails = AddLabel(setupCard, "", 40, 125, 800, 56, 17, Muted, wrap: true);
+            for (int i = 0; i < ScenarioAssets.Length; i++)
+            {
+                int index = i;
+                scenarioButtons[i] = AddButton(setupCard, ScenarioNames[i], 40 + i * 270, 198, 254, 48, () =>
+                {
+                    scenarioIndex = index;
+                    ReloadScheduledSetup();
+                }, 17);
+            }
+            AddLabel(setupCard, "DIFFICULTY", 40, 270, 180, 33, 15, Cyan, true);
+            for (int i = 0; i < difficultyButtons.Length; i++)
+            {
+                var selectedDifficulty = (ShiftDifficulty)i;
+                difficultyButtons[i] = AddButton(setupCard, selectedDifficulty.ToString(), 221 + i * 206, 266, 191, 41, () =>
+                {
+                    difficulty = selectedDifficulty;
+                    RefreshScheduledSetup();
+                });
+            }
+            AddLabel(setupCard, "TRAFFIC SEED", 40, 333, 180, 32, 15, Cyan, true);
+            seedInput = Place(setupCard, new TextField { maxLength = 11 }, 221, 333, 191, 34);
+            Normalize(seedInput);
+            seedInput.AddToClassList("atc-field");
+            TrackText(seedInput, 16);
+            AddLabel(setupCard, "Reuse a seed to replay the same traffic.", 430, 333, 405, 34, 15, Muted);
+            setupProgress = AddLabel(setupCard, "", 40, 397, 800, 53, 18, Color.white, wrap: true);
+            setupNotice = AddLabel(setupCard, "", 40, 454, 800, 62, 16, Amber, wrap: true);
+            AddButton(setupCard, "BACK", 40, 555, 156, 47, ShowStart);
+            startScheduledButton = AddButton(setupCard, "START SHIFT", 223, 555, 297, 47, StartScheduledFromSetup);
+            resumeScheduledButton = AddButton(setupCard, "RESUME SHIFT", 544, 555, 297, 47, ResumeScheduled);
+
+            debriefCard = Place(overlay, new VisualElement(), 190, 83, 1060, 734);
+            debriefCard.style.backgroundColor = Panel;
+            Place(debriefCard, new VisualElement(), 0, 0, 1060, 3).style.backgroundColor = Cyan;
+            AddLabel(debriefCard, "SHIFT DEBRIEF", 42, 25, 976, 33, 20, Cyan, true);
+            debriefTitle = AddLabel(debriefCard, "", 42, 60, 976, 57, 36, Color.white, true);
+            debriefContext = AddLabel(debriefCard, "", 42, 122, 976, 35, 18, Muted);
+            debriefTotals = AddLabel(debriefCard, "", 42, 169, 976, 32, 17, Color.white, true);
+            debriefScore = AddLabel(debriefCard, "", 42, 205, 976, 32, 17, Cyan);
+            VisualElement header = Place(debriefCard, new VisualElement(), 42, 267, 976, 38);
+            header.style.backgroundColor = DebriefHeader;
+            BuildDebriefRow(header, true);
+            debriefTable = Place(debriefCard, new ScrollView(ScrollViewMode.Vertical), 42, 305, 976, 240);
+            debriefTable.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            debriefProgress = AddLabel(debriefCard, "", 42, 573, 976, 58, 16, Muted, wrap: true);
+            debriefReturn = AddButton(debriefCard, "RETURN TO MENU", 42, 652, 260, 45, () =>
+            {
+                if (lesson != null && simulation.Landed == simulation.TotalFlights && simulation.SeparationEvents == 0)
+                    Begin(false);
+                else ShowStart();
+            });
+            debriefReplay = AddButton(debriefCard, "REPLAY SEED", 758, 652, 260, 45, RestartShift);
+        }
+
+        private void ShowOverlayCard(VisualElement card)
+        {
+            SetVisible(startCard, card == startCard);
+            SetVisible(setupCard, card == setupCard);
+            SetVisible(debriefCard, card == debriefCard);
+            SetVisible(overlay, true);
+        }
+
+        private void ShowScheduledSetup()
+        {
+            ReloadScheduledSetup();
+            ShowOverlayCard(setupCard);
+            scenarioButtons[scenarioIndex].Focus();
+        }
+
+        private void ReloadScheduledSetup()
+        {
+            string errorMessage = null;
+            scheduledScenario = null;
+            try
+            {
+                TextAsset asset = Resources.Load<TextAsset>($"Scenarios/{ScenarioAssets[scenarioIndex]}");
+                if (asset == null) throw new FormatException("The selected scenario file is missing.");
+                scheduledScenario = ScenarioJson.Parse(asset.text);
+            }
+            catch (FormatException error) { errorMessage = error.Message; }
+            seedInput.SetValueWithoutNotify(Guid.NewGuid().GetHashCode().ToString(CultureInfo.InvariantCulture));
+            RefreshScheduledSetup(errorMessage);
+        }
+
+        private void RefreshScheduledSetup(string errorMessage = null)
+        {
+            for (int i = 0; i < scenarioButtons.Length; i++) scenarioButtons[i].EnableInClassList("selected", i == scenarioIndex);
+            for (int i = 0; i < difficultyButtons.Length; i++) difficultyButtons[i].EnableInClassList("selected", i == (int)difficulty);
+            setupTitle.text = ScenarioNames[scenarioIndex];
+            setupDetails.text = scheduledScenario == null ? "" :
+                $"{ScenarioDescriptions[scenarioIndex]}\n{scheduledScenario.ArrivalCount} arrivals · {scheduledScenario.NoticeSeconds(difficulty)}s check-in notice";
+            ShiftProgress record = scheduledScenario == null ? null : progress.Find(scheduledScenario.Id, difficulty);
+            ShiftCheckpoint checkpoint = record?.Checkpoint;
+            setupProgress.text = RecordSummary(record) + (checkpoint == null ? "" :
+                $"\nSaved shift at {FormatDuration(checkpoint.Tick * Simulation.StepSeconds)} · Seed {checkpoint.Seed}");
+            setupNotice.text = errorMessage ?? (scheduledScenario == null ? "Scenario unavailable." :
+                string.Join("\n", new[] { DifficultySummary(difficulty), progressNotice }).TrimEnd());
+            startScheduledButton.SetEnabled(scheduledScenario != null);
+            startScheduledButton.text = checkpoint == null ? "START SHIFT" : "REPLACE SAVED SHIFT";
+            SetVisible(resumeScheduledButton, checkpoint != null);
+        }
+
+        private void StartScheduledFromSetup()
+        {
+            if (int.TryParse(seedInput.value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int seed))
+                StartScheduled(seed);
+            else
+                setupNotice.text = "Enter a whole-number traffic seed from −2,147,483,648 to 2,147,483,647.";
+        }
+
+        private void StartScheduled(int seed)
+        {
+            try
+            {
+                LaunchScheduled(scheduledScenario.CreateSimulation(seed, difficulty), seed, false);
+            }
+            catch (ArgumentException error)
+            {
+                if (setupCard.style.display.value == DisplayStyle.Flex) setupNotice.text = error.Message;
+                else SetFeedback(error.Message, false);
+            }
+        }
+
+        private void ResumeScheduled()
+        {
+            ShiftCheckpoint checkpoint = progress.Find(scheduledScenario.Id, difficulty)?.Checkpoint;
+            if (checkpoint == null) return;
+            try { LaunchScheduled(checkpoint.Restore(scheduledScenario, difficulty), checkpoint.Seed, true); }
+            catch (Exception error) when (error is FormatException || error is ArgumentException)
+            {
+                setupNotice.text = $"Unable to resume. Your saved shift was kept. {error.Message}";
+            }
+        }
+
+        private void LaunchScheduled(Simulation model, int seed, bool resumed)
+        {
+            PlayerPrefs.SetInt(PreferencePrefix + "Scenario", scenarioIndex);
+            PlayerPrefs.SetInt(PreferencePrefix + "Difficulty", (int)difficulty);
+            PlayerPrefs.Save();
+            StartRun(model, null, seed);
+            SaveActiveCheckpoint();
+            if (resumed)
+                SetFeedback($"Resumed {scheduledScenario.Name} at {FormatDuration(model.ElapsedSeconds)}. Press Resume to continue.", true);
+        }
+
+        private void OnApplicationQuit() => SaveActiveCheckpoint();
+
+        private void SaveActiveCheckpoint()
+        {
+            nextCheckpointTime = Time.unscaledTime + 15;
+            if (simulation == null || simulation.Finished || !scheduledSeed.HasValue ||
+                (simulation.ElapsedTicks == lastSavedTick && simulation.RecordedCommandCount == lastSavedCommandCount)) return;
+            ShiftProgress record = progress.GetOrCreate(scheduledScenario.Id, difficulty);
+            record.Checkpoint = simulation.CreateCheckpoint(scheduledSeed.Value);
+            if (SaveProgress())
+            {
+                lastSavedTick = simulation.ElapsedTicks;
+                lastSavedCommandCount = simulation.RecordedCommandCount;
+            }
+        }
+
+        private bool SaveProgress()
+        {
+            try
+            {
+                progressFile.Save(progress);
+                return true;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
+                error is FormatException || error is SerializationException)
+            {
+                progressNotice = $"Progress could not be saved. {error.Message}";
+                return false;
+            }
+        }
+
+        private void ShowDebrief()
+        {
+            bool success = simulation.Landed == simulation.TotalFlights && simulation.SeparationEvents == 0;
+            string id = scheduledSeed.HasValue ? scheduledScenario.Id : lesson == null ? "coastal-shift" : "tutorial";
+            string name = scheduledSeed.HasValue ? scheduledScenario.Name : lesson == null ? "Coastal Shift" : "Tutorial";
+            ShiftProgress record = progress.GetOrCreate(id, scheduledSeed.HasValue ? difficulty : ShiftDifficulty.Standard);
+            record.RecordResult(simulation);
+            SaveProgress();
+            debriefTitle.text = success ? "Shift successful" : "Shift unsuccessful";
+            string seedDetails = scheduledSeed.HasValue ? $" · {difficulty} · Seed {scheduledSeed.Value}" : "";
+            debriefContext.text = $"{name}{seedDetails} · Elapsed {FormatDuration(simulation.ElapsedSeconds)}";
+            debriefTotals.text = $"{simulation.Landed}/{simulation.TotalFlights} landed   ·   {simulation.Exited} exited   ·   " +
+                $"{simulation.GoArounds} go-arounds   ·   {simulation.SeparationEvents} separation events   ·   {simulation.ArrivalHolds} entry holds";
+            debriefScore.text = $"Score {simulation.Score}   ·   +{Simulation.LandingPoints * simulation.Landed} landings   ·   " +
+                $"−{Simulation.ExitPenalty * simulation.Exited} exits   ·   −{Simulation.SeparationPenalty * simulation.SeparationEvents} separation";
+            debriefProgress.text = RecordSummary(record) + (string.IsNullOrEmpty(progressNotice) ? "" : $"\n{progressNotice}");
+            PopulateDebriefRows();
+            debriefReplay.text = scheduledSeed.HasValue ? "REPLAY SEED" : lesson == null ? "RESTART SHIFT" : "RESTART TUTORIAL";
+            debriefReturn.text = lesson != null && success ? "START COASTAL SHIFT" : "RETURN TO MENU";
+            ShowOverlayCard(debriefCard);
+            debriefReplay.Focus();
+        }
+
+        private void PopulateDebriefRows()
+        {
+            for (int i = 0; i < simulation.Aircraft.Count; i++)
+            {
+                if (i == debriefRows.Count)
+                {
+                    var row = new VisualElement();
+                    row.style.height = 35;
+                    row.style.flexShrink = 0;
+                    row.style.backgroundColor = i % 2 == 0 ? DebriefStripe : Panel;
+                    debriefTable.Add(row);
+                    debriefRows.Add(BuildDebriefRow(row, false));
+                }
+                Aircraft flight = simulation.Aircraft[i];
+                Label[] rowLabels = debriefRows[i];
+                SetVisible(rowLabels[0].parent, true);
+                rowLabels[0].text = flight.Callsign;
+                rowLabels[1].text = flight.Performance.Name;
+                rowLabels[2].text = flight.Status.ToString();
+                rowLabels[2].style.color = flight.Status == FlightStatus.Landed ? Cyan : Alert;
+                rowLabels[3].text = FormatDuration(flight.CheckInSeconds);
+                rowLabels[4].text = FormatDuration(flight.CompletionSeconds);
+                rowLabels[5].text = FormatDuration(flight.CompletionSeconds - flight.CheckInSeconds);
+                rowLabels[6].text = flight.GoArounds.ToString();
+                rowLabels[7].text = flight.SeparationEvents.ToString();
+            }
+            for (int i = simulation.Aircraft.Count; i < debriefRows.Count; i++)
+                SetVisible(debriefRows[i][0].parent, false);
+            debriefTable.scrollOffset = Vector2.zero;
+        }
+
+        private Label[] BuildDebriefRow(VisualElement row, bool header)
+        {
+            var labels = new Label[DebriefColumns.Length];
+            int x = 12;
+            for (int i = 0; i < labels.Length; i++)
+            {
+                var column = DebriefColumns[i];
+                labels[i] = AddLabel(row, header ? column.Label : "", x, 0, column.Width, 35, 15,
+                    header ? Cyan : Color.white, header || i == 0);
+                x += column.Width;
+            }
+            return labels;
+        }
+
+        private static string DifficultySummary(ShiftDifficulty value) => value switch
+        {
+            ShiftDifficulty.Relaxed => "Relaxed spaces arrivals 25% farther apart.",
+            ShiftDifficulty.Expert => "Expert brings arrivals 15% closer together.",
+            _ => "Standard uses the scenario’s published arrival spacing."
+        };
+
+        private static string RecordSummary(ShiftProgress record) => record == null || record.Completed == 0
+            ? "No completed shifts yet."
+            : $"Personal best {record.BestScore} · {record.CleanShifts} clean / {record.Completed} completed";
+
+        private static string FormatDuration(double seconds)
+        {
+            var time = TimeSpan.FromSeconds(Math.Max(0, seconds));
+            return $"{(int)time.TotalMinutes:00}:{time.Seconds:00}";
+        }
+    }
+}

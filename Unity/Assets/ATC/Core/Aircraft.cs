@@ -1,0 +1,236 @@
+using System;
+using System.Collections.Generic;
+
+namespace ATC.Core
+{
+    public enum FlightStatus { Controlled, Approach, Landed, Exited, GoAround }
+    internal enum ApproachOutcome { Continuing, Touchdown, Unstable, Missed }
+
+    public sealed class Aircraft
+    {
+        private const double FixCaptureNm = 0.25;
+        private const double FinalSpeedKnots = 140;
+        private const double FinalTimeLimitSeconds = 600;
+        internal const double StabilityGateNm = 2;
+        private readonly List<Position> trail = new List<Position>();
+        private int directTurn;
+        private double finalElapsed;
+        public int MissedApproachLeg { get; private set; } = -1;
+        public string Callsign { get; }
+        public AircraftPerformance Performance { get; }
+        public Position Position { get; private set; }
+        public double Heading { get; private set; }
+        public double Altitude { get; private set; }
+        public double Speed { get; private set; }
+        public double TargetHeading { get; private set; }
+        public double TargetAltitude { get; private set; }
+        public double TargetSpeed { get; private set; }
+        public ApproachFix DirectFix { get; private set; }
+        public FlightStatus Status { get; private set; }
+        public double CheckInSeconds { get; internal set; }
+        public double CompletionSeconds { get; internal set; }
+        public int GoArounds { get; internal set; }
+        public int SeparationEvents { get; internal set; }
+        public bool IsActive => Status == FlightStatus.Controlled || Status == FlightStatus.Approach || Status == FlightStatus.GoAround;
+        public IReadOnlyList<Position> Trail => trail.AsReadOnly();
+        private double trailElapsed;
+
+        public Aircraft(string callsign, Position position, double heading, double altitude, double speed,
+            AircraftPerformance performance = null)
+        {
+            if (string.IsNullOrWhiteSpace(callsign)) throw new ArgumentException("Callsign required.", nameof(callsign));
+            if (!Navigation.IsFinite(position.East) || !Navigation.IsFinite(position.North) ||
+                !Navigation.IsFinite(heading) || !Navigation.IsFinite(altitude) || !Navigation.IsFinite(speed) ||
+                altitude < 0 || altitude > 15000 || speed < 120 || speed > 300)
+                throw new ArgumentOutOfRangeException(nameof(position), "Invalid initial aircraft state.");
+            Callsign = callsign; Position = position;
+            Performance = performance ?? AircraftPerformance.Medium;
+            Heading = TargetHeading = Navigation.Normalize(heading);
+            Altitude = TargetAltitude = altitude;
+            Speed = TargetSpeed = speed;
+            Status = FlightStatus.Controlled;
+            trail.Add(position);
+        }
+
+        internal void Assign(double heading, double altitude, double speed)
+        {
+            TargetHeading = Navigation.Normalize(heading);
+            TargetAltitude = altitude; TargetSpeed = speed;
+            DirectFix = null;
+            MissedApproachLeg = -1;
+            directTurn = 0;
+            Status = FlightStatus.Controlled;
+        }
+
+        internal void AssignDirect(ApproachFix fix)
+        {
+            Assign(Heading, Status == FlightStatus.Approach ? Altitude : TargetAltitude,
+                Status == FlightStatus.Approach ? Speed : TargetSpeed);
+            GuideToFix(fix);
+        }
+
+        internal void BeginGoAround()
+        {
+            Assign(180, Math.Max(3000, Altitude), 180);
+            Status = FlightStatus.GoAround;
+            MissedApproachLeg = 0;
+            GuideToFix(ApproachFix.Runway18Missed[0]);
+        }
+
+        private void GuideToFix(ApproachFix fix)
+        {
+            double bearing = Navigation.Bearing(Position, fix.Position);
+            TargetHeading = bearing;
+            DirectFix = fix;
+
+            // If the fix is inside the shorter turn's circle, turn the other way to set up the intercept.
+            int shortTurn = Math.Sign(Navigation.HeadingDelta(Heading, bearing));
+            double maxSpeed = Math.Max(Speed, TargetSpeed);
+            double secondsPerRadian = 180 / (Math.PI * Performance.TurnDegreesPerSecond);
+            Position center = Navigation.Advance(Position, Heading + shortTurn * 90, maxSpeed, secondsPerRadian);
+            double radius = maxSpeed * secondsPerRadian / 3600;
+            directTurn = center.DistanceTo(fix.Position) < radius ? -shortTurn : 0;
+        }
+
+        internal void ClearApproach()
+        {
+            DirectFix = null;
+            directTurn = 0;
+            finalElapsed = 0;
+            Status = FlightStatus.Approach;
+        }
+
+        internal void Land() => Status = FlightStatus.Landed;
+
+        internal int PredictLandingStep()
+        {
+            var motion = new Motion(this);
+            const int maximumSteps = (int)(FinalTimeLimitSeconds / Simulation.StepSeconds);
+            for (int step = 1; step <= maximumSteps; step++)
+            {
+                double previousNorth = motion.Position.North;
+                AdvanceOnFinal(ref motion, Simulation.StepSeconds);
+                ApproachOutcome outcome = AssessFinal(previousNorth, motion);
+                if (outcome != ApproachOutcome.Continuing)
+                    return outcome == ApproachOutcome.Touchdown ? step : 0;
+                if (!Simulation.IsInSector(motion.Position)) return 0;
+            }
+            return 0;
+        }
+
+        internal ApproachOutcome Tick(double seconds)
+        {
+            if (!IsActive) return ApproachOutcome.Continuing;
+            var motion = new Motion(this);
+            double previousNorth = Position.North;
+            CaptureDirectFix();
+            if (Status == FlightStatus.Approach)
+            {
+                finalElapsed += seconds;
+                (TargetHeading, TargetAltitude) = AdvanceOnFinal(ref motion, seconds);
+                TargetSpeed = FinalSpeedKnots;
+            }
+            else
+            {
+                if (DirectFix != null)
+                {
+                    TargetHeading = Navigation.Bearing(Position, DirectFix.Position);
+                    if (Math.Abs(Navigation.HeadingDelta(Heading, TargetHeading)) <= 1)
+                        directTurn = 0;
+                }
+                AdvanceMotion(ref motion, TargetHeading, TargetAltitude, TargetSpeed, directTurn, seconds);
+            }
+            Position = motion.Position;
+            Heading = motion.Heading;
+            Altitude = motion.Altitude;
+            Speed = motion.Speed;
+            CaptureDirectFix();
+            trailElapsed += seconds;
+            if (trailElapsed >= 5)
+            {
+                trailElapsed -= 5; trail.Add(Position);
+                if (trail.Count > 12) trail.RemoveAt(0);
+            }
+            if (!Simulation.IsInSector(Position))
+            {
+                Status = FlightStatus.Exited;
+                DirectFix = null;
+                MissedApproachLeg = -1;
+            }
+            if (Status != FlightStatus.Approach) return ApproachOutcome.Continuing;
+            ApproachOutcome outcome = AssessFinal(previousNorth, motion);
+            return outcome == ApproachOutcome.Continuing && finalElapsed + 1e-8 >= FinalTimeLimitSeconds
+                ? ApproachOutcome.Missed : outcome;
+        }
+
+        private (double Heading, double Altitude) AdvanceOnFinal(ref Motion motion, double seconds)
+        {
+            double heading = Navigation.Bearing(motion.Position, new Position(0, motion.Position.North - 1.5));
+            double altitude = Math.Max(0, motion.Position.North * 300);
+            AdvanceMotion(ref motion, heading, altitude, FinalSpeedKnots, 0, seconds);
+            return (heading, altitude);
+        }
+
+        private void AdvanceMotion(ref Motion motion, double heading, double altitude, double speed, int forcedTurn, double seconds)
+        {
+            double turn = Navigation.HeadingDelta(motion.Heading, heading);
+            double turnStep = Performance.TurnDegreesPerSecond * seconds;
+            motion.Heading = Navigation.Normalize(motion.Heading + (forcedTurn == 0
+                ? Math.Max(-turnStep, Math.Min(turnStep, turn))
+                : forcedTurn * turnStep));
+            double verticalRate = altitude >= motion.Altitude ? Performance.ClimbFeetPerMinute : Performance.DescentFeetPerMinute;
+            motion.Altitude = Navigation.MoveTowards(motion.Altitude, altitude, verticalRate / 60 * seconds);
+            motion.Speed = Navigation.MoveTowards(motion.Speed, speed, Performance.AccelerationKnotsPerSecond * seconds);
+            motion.Position = Navigation.Advance(motion.Position, motion.Heading, motion.Speed, seconds);
+        }
+
+        private static ApproachOutcome AssessFinal(double previousNorth, Motion motion)
+        {
+            double lateral = Math.Abs(motion.Position.East);
+            double alignment = Math.Abs(Navigation.HeadingDelta(motion.Heading, 180));
+            double distance = motion.Position.North;
+            if (distance <= 0)
+            {
+                return previousNorth > 0 && lateral <= 0.3 && alignment <= 15 &&
+                    motion.Altitude <= 200 && motion.Speed <= 160 ? ApproachOutcome.Touchdown : ApproachOutcome.Missed;
+            }
+            if (distance <= StabilityGateNm && (lateral > 0.35 || alignment > 15 || motion.Speed > 165 ||
+                Math.Abs(motion.Altitude - distance * 300) > 200))
+                return ApproachOutcome.Unstable;
+            return ApproachOutcome.Continuing;
+        }
+
+        private struct Motion
+        {
+            public Position Position;
+            public double Heading, Altitude, Speed;
+
+            public Motion(Aircraft flight)
+            {
+                Position = flight.Position;
+                Heading = flight.Heading;
+                Altitude = flight.Altitude;
+                Speed = flight.Speed;
+            }
+        }
+
+        private void CaptureDirectFix()
+        {
+            if (DirectFix == null || Position.DistanceTo(DirectFix.Position) > FixCaptureNm) return;
+            if (Status == FlightStatus.GoAround)
+            {
+                int nextLeg = MissedApproachLeg + 1;
+                if (nextLeg < ApproachFix.Runway18Missed.Count)
+                {
+                    MissedApproachLeg = nextLeg;
+                    GuideToFix(ApproachFix.Runway18Missed[nextLeg]);
+                }
+                else Assign(0, TargetAltitude, TargetSpeed);
+                return;
+            }
+            DirectFix = null;
+            directTurn = 0;
+            TargetHeading = Heading;
+        }
+    }
+}

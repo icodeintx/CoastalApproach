@@ -1,0 +1,5 @@
+{
+  "name": "ATC.Core",
+  "rootNamespace": "ATC.Core",
+  "noEngineReferences": true
+}

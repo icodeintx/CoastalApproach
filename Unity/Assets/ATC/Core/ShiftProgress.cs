@@ -1,0 +1,247 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+
+namespace ATC.Core
+{
+    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround }
+
+    [DataContract]
+    public sealed class ShiftCommand
+    {
+        [DataMember(IsRequired = true)] public long Tick { get; private set; }
+        [DataMember(IsRequired = true)] public ShiftCommandKind Kind { get; private set; }
+        [DataMember(IsRequired = true)] public string Callsign { get; private set; }
+        [DataMember] public double Heading { get; private set; }
+        [DataMember] public double Altitude { get; private set; }
+        [DataMember] public double Speed { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public string Fix { get; private set; }
+
+        internal ShiftCommand(long tick, ShiftCommandKind kind, string callsign, double heading,
+            double altitude, double speed, string fix)
+        {
+            Tick = tick;
+            Kind = kind;
+            Callsign = callsign;
+            Heading = heading;
+            Altitude = altitude;
+            Speed = speed;
+            Fix = fix;
+        }
+
+        internal CommandResult Apply(Simulation model) => Kind switch
+        {
+            ShiftCommandKind.Vector => model.IssueVector(Callsign, Heading, Altitude, Speed),
+            ShiftCommandKind.Approach => model.ClearApproach(Callsign),
+            ShiftCommandKind.Direct => model.ClearDirect(Callsign, Fix),
+            ShiftCommandKind.GoAround => model.GoAround(Callsign),
+            _ => throw new FormatException("Unrecognized clearance in the saved shift.")
+        };
+    }
+
+    [DataContract]
+    public sealed class ShiftCheckpoint
+    {
+        [DataMember(IsRequired = true)] public int Seed { get; private set; }
+        [DataMember(IsRequired = true)] public long Tick { get; private set; }
+        [DataMember(IsRequired = true)] private ShiftCommand[] commands;
+
+        internal ShiftCheckpoint(int seed, long tick, ShiftCommand[] commands)
+        {
+            Seed = seed;
+            Tick = tick;
+            this.commands = commands;
+        }
+
+        internal void Validate()
+        {
+            if (Tick < 0 || Tick > 216000 || commands == null || commands.Length > 8192)
+                throw new FormatException("The saved shift exceeds the supported checkpoint size.");
+            long previous = 0;
+            foreach (ShiftCommand command in commands)
+            {
+                if (command == null || command.Tick < previous || command.Tick > Tick ||
+                    string.IsNullOrWhiteSpace(command.Callsign) || command.Callsign.Length > 12 ||
+                    !Enum.IsDefined(typeof(ShiftCommandKind), command.Kind) ||
+                    !Navigation.IsFinite(command.Heading) || !Navigation.IsFinite(command.Altitude) ||
+                    !Navigation.IsFinite(command.Speed))
+                    throw new FormatException("The saved shift contains an invalid clearance.");
+                previous = command.Tick;
+            }
+        }
+
+        public Simulation Restore(ScenarioDefinition scenario, ShiftDifficulty difficulty)
+        {
+            Validate();
+            Simulation model = scenario.CreateSimulation(Seed, difficulty);
+            model.LookAheadSeconds = 0;
+            foreach (ShiftCommand command in commands)
+            {
+                AdvanceTo(model, command.Tick);
+                if (!command.Apply(model).Accepted)
+                    throw new FormatException($"Saved clearance for {command.Callsign} could not be replayed.");
+            }
+            AdvanceTo(model, Tick);
+            if (model.Finished) throw new FormatException("The saved shift has already ended.");
+            model.LookAheadSeconds = Simulation.DefaultLookAheadSeconds;
+            model.Paused = true;
+            return model;
+        }
+
+        private static void AdvanceTo(Simulation model, long tick)
+        {
+            while (model.ElapsedTicks < tick && !model.Finished)
+                model.Advance(Math.Min(tick - model.ElapsedTicks, 600) * Simulation.StepSeconds);
+            if (model.ElapsedTicks != tick)
+                throw new FormatException("The saved shift ended before its checkpoint.");
+        }
+    }
+
+    [DataContract]
+    public sealed class ShiftProgress
+    {
+        [DataMember(IsRequired = true)] public string ScenarioId { get; private set; }
+        [DataMember(IsRequired = true)] public ShiftDifficulty Difficulty { get; private set; }
+        [DataMember(IsRequired = true)] public int Completed { get; private set; }
+        [DataMember(IsRequired = true)] public int CleanShifts { get; private set; }
+        [DataMember(IsRequired = true)] public int BestScore { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public ShiftCheckpoint Checkpoint { get; set; }
+
+        internal ShiftProgress(string scenarioId, ShiftDifficulty difficulty)
+        {
+            ScenarioId = scenarioId;
+            Difficulty = difficulty;
+        }
+
+        public void RecordResult(Simulation model)
+        {
+            if (!model.Finished) throw new InvalidOperationException("The shift is still active.");
+            if (Completed == 0 || model.Score > BestScore) BestScore = model.Score;
+            Completed++;
+            if (model.Landed == model.TotalFlights && model.SeparationEvents == 0) CleanShifts++;
+            Checkpoint = null;
+        }
+
+        internal void Validate()
+        {
+            if (string.IsNullOrWhiteSpace(ScenarioId) || ScenarioId.Length > 40 ||
+                !Enum.IsDefined(typeof(ShiftDifficulty), Difficulty) || Completed < 0 ||
+                CleanShifts < 0 || CleanShifts > Completed)
+                throw new FormatException("The save contains an invalid scenario record.");
+            Checkpoint?.Validate();
+        }
+    }
+
+    [DataContract]
+    public sealed class ProgressDocument
+    {
+        internal const int CurrentVersion = 1;
+        [DataMember(IsRequired = true)] internal int Version { get; private set; } = CurrentVersion;
+        [DataMember(IsRequired = true)] private List<ShiftProgress> shifts = new List<ShiftProgress>();
+
+        public ShiftProgress Find(string id, ShiftDifficulty difficulty) =>
+            shifts.FirstOrDefault(record => record.ScenarioId == id && record.Difficulty == difficulty);
+
+        public ShiftProgress GetOrCreate(string id, ShiftDifficulty difficulty)
+        {
+            ShiftProgress record = Find(id, difficulty);
+            if (record == null)
+            {
+                record = new ShiftProgress(id, difficulty);
+                shifts.Add(record);
+            }
+            return record;
+        }
+
+        internal void Validate()
+        {
+            if (shifts == null || shifts.Count > 64 || shifts.Any(shift => shift == null))
+                throw new FormatException("The save has an invalid scenario list.");
+            foreach (ShiftProgress shift in shifts) shift.Validate();
+            if (shifts.Select(shift => (shift.ScenarioId, shift.Difficulty)).Distinct().Count() != shifts.Count)
+                throw new FormatException("The save contains duplicate scenario records.");
+        }
+    }
+
+    public sealed class ProgressFile
+    {
+        private const int MaxBytes = 8 * 1024 * 1024;
+        private readonly string path;
+        private bool recoveredBackup;
+        public bool CanWrite { get; private set; } = true;
+        public string LoadNotice { get; private set; }
+
+        public ProgressFile(string path) => this.path = Path.GetFullPath(path);
+
+        public ProgressDocument Load()
+        {
+            if (!File.Exists(path) && !File.Exists(path + ".bak")) return new ProgressDocument();
+            try { return Read(path); }
+            catch (NotSupportedException ex)
+            {
+                CanWrite = false;
+                LoadNotice = ex.Message;
+            }
+            catch (Exception ex) when (IsSaveError(ex))
+            {
+                try
+                {
+                    ProgressDocument backup = Read(path + ".bak");
+                    recoveredBackup = true;
+                    LoadNotice = "Recovered progress from its backup.";
+                    return backup;
+                }
+                catch (Exception backupError) when (IsSaveError(backupError) || backupError is NotSupportedException)
+                {
+                    CanWrite = false;
+                    LoadNotice = "Saved progress could not be read. The files were kept for recovery.";
+                }
+            }
+            return new ProgressDocument();
+        }
+
+        public void Save(ProgressDocument document)
+        {
+            if (!CanWrite) return;
+            document.Validate();
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    Serializer().WriteObject(output, document);
+                    if (output.Length > MaxBytes) throw new FormatException("Progress exceeds the supported save size.");
+                    output.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temporary, path, recoveredBackup ? null : path + ".bak");
+                else File.Move(temporary, path);
+                recoveredBackup = false;
+            }
+            finally
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+        }
+
+        private static ProgressDocument Read(string file)
+        {
+            using var input = File.OpenRead(file);
+            if (input.Length > MaxBytes) throw new FormatException("Progress file is too large.");
+            var document = (ProgressDocument)Serializer().ReadObject(input);
+            if (document == null) throw new FormatException("Progress file is empty.");
+            if (document.Version != ProgressDocument.CurrentVersion)
+                throw new NotSupportedException($"Progress version {document.Version} is unsupported. The save was kept.");
+            document.Validate();
+            return document;
+        }
+
+        private static bool IsSaveError(Exception ex) =>
+            ex is IOException || ex is UnauthorizedAccessException || ex is FormatException || ex is SerializationException;
+
+        private static DataContractJsonSerializer Serializer() => new DataContractJsonSerializer(typeof(ProgressDocument));
+    }
+}

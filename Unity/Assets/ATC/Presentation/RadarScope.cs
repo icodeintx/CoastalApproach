@@ -1,0 +1,674 @@
+using System;
+using System.Collections.Generic;
+using ATC.Core;
+using Position = ATC.Core.Position;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace ATC.Presentation
+{
+    internal sealed class RadarScope : VisualElement
+    {
+        private static readonly Color ScopeBackground = new Color(0.027f, 0.066f, 0.077f);
+        private readonly Color cyan = new Color(0.35f, 0.91f, 0.85f);
+        private readonly Color muted = new Color(0.48f, 0.64f, 0.69f);
+        private readonly Color amber = new Color(1f, 0.73f, 0.34f);
+        private readonly Color yellow = new Color(1f, 0.90f, 0.36f);
+        private readonly Color red = new Color(1f, 0.35f, 0.40f);
+        private readonly Color runwayClear = new Color(0.50f, 0.87f, 0.63f);
+        private readonly Color missedRoute = new Color(0.82f, 0.66f, 1f);
+        private readonly Color grid = new Color(0.14f, 0.30f, 0.31f);
+        private readonly Color graduation = new Color(0.33f, 0.59f, 0.58f);
+        private readonly Color coastLine = new Color(0.27f, 0.45f, 0.45f, 0.54f);
+        private readonly Color airportLine = new Color(0.34f, 0.53f, 0.52f, 0.68f);
+        private readonly List<(Aircraft Flight, Vector2 Point, Rect Tag)> scopeTargets = new List<(Aircraft, Vector2, Rect)>();
+        private readonly Dictionary<Aircraft, Vector2> tagOffsets = new Dictionary<Aircraft, Vector2>();
+        private static readonly Rect ScopeBounds = new Rect(24, 116, 850, 740);
+        private static readonly Rect LeftHud = new Rect(0, 0, 250, 79);
+        private static readonly Rect RightHud = new Rect(620, 0, 230, 79);
+        private static readonly Vector2 HomeCenter = new Vector2(425, 357);
+        private static readonly Position RunwayThreshold = new Position(0, 0);
+        // Fictional shoreline and field geometry, in nautical miles from runway 18.
+        private static readonly Position[] Coastline =
+        {
+            new Position(3, 31), new Position(4.1, 27), new Position(6.2, 23),
+            new Position(7.1, 20.6), new Position(6.4, 18.1), new Position(4.7, 15.6),
+            new Position(4.2, 13.4), new Position(5.1, 10.8), new Position(4.2, 8.1),
+            new Position(2.7, 6.6), new Position(2.3, 4.3), new Position(1.4, 1.6),
+            new Position(1.7, -0.8), new Position(2.3, -2.4), new Position(1.7, -3.8),
+            new Position(-0.2, -4.7), new Position(-0.8, -6.1), new Position(0.3, -7.6),
+            new Position(2.4, -7.1), new Position(3.3, -8.7), new Position(2.7, -10.6),
+            new Position(4.8, -13.3), new Position(5.8, -17.4), new Position(8.2, -20.5),
+            new Position(8.7, -23.4), new Position(9.9, -25.1), new Position(12.2, -27.7),
+            new Position(12.7, -31)
+        };
+        private static readonly Position[] BarrierIsland =
+        {
+            new Position(4.2, -5.5), new Position(5.2, -5.8), new Position(6.4, -7.1),
+            new Position(7.1, -9.6), new Position(6.6, -10), new Position(5.8, -8.5),
+            new Position(4.3, -6.7), new Position(4.2, -5.5)
+        };
+        private const int RangeRingNm = 30;
+        private const float BasePixelsPerNm = 10.2f;
+        private float TagWidth => 132 * textScale;
+        private float TagHeight => 56 * textScale;
+        private float PixelsPerNm => BasePixelsPerNm * zoom;
+        private Vector2 ScopeCenter => HomeCenter + pan;
+        private readonly List<Vertex> vertices = new List<Vertex>(2400);
+        private readonly List<ushort> indices = new List<ushort>(3600);
+        private readonly List<Label> labels = new List<Label>();
+        private readonly List<Aircraft> hits = new List<Aircraft>(4);
+        private readonly Action<Aircraft> select;
+        private readonly Action<ApproachFix> direct;
+        private Simulation simulation;
+        private string selected;
+        private float zoom = 1, textScale = 1;
+        private Vector2 pan, pointer = new Vector2(-1, -1), dragStart;
+        private int dragPointer = -1, labelCount;
+        private enum TextKind { Heading, Data, TagTitle, Map, Bearing }
+        private const TextKind headingStyle = TextKind.Heading, tagData = TextKind.Data,
+            tagTitle = TextKind.TagTitle, mapLabel = TextKind.Map, bearingStyle = TextKind.Bearing;
+
+
+        public RadarScope(Action<Aircraft> select, Action<ApproachFix> direct)
+        {
+            this.select = select;
+            this.direct = direct;
+            style.overflow = Overflow.Hidden;
+            style.backgroundColor = ScopeBackground;
+            generateVisualContent += DrawMesh;
+            RegisterCallback<PointerDownEvent>(OnPointerDown);
+            RegisterCallback<PointerMoveEvent>(OnPointerMove);
+            RegisterCallback<PointerUpEvent>(OnPointerUp);
+            RegisterCallback<PointerCaptureOutEvent>(_ => dragPointer = -1);
+            RegisterCallback<PointerLeaveEvent>(_ => pointer = new Vector2(-1, -1));
+            RegisterCallback<WheelEvent>(OnWheel);
+        }
+
+        public void ResetView()
+        {
+            pan = Vector2.zero;
+            zoom = 1;
+            tagOffsets.Clear();
+        }
+
+        public void PanBy(Vector2 delta)
+        {
+            pan += delta;
+            ClampPan();
+        }
+
+        public void Refresh(Simulation model, Aircraft selection, float scale)
+        {
+            simulation = model;
+            selected = selection?.Callsign;
+            if (textScale != scale)
+            {
+                textScale = scale;
+                tagOffsets.Clear();
+            }
+            vertices.Clear();
+            indices.Clear();
+            labelCount = 0;
+            DrawMap();
+            DrawRangeScale();
+            DrawRunway();
+            DrawEntryNotice();
+            LayoutTargets();
+            double firstWarning = double.PositiveInfinity;
+            foreach (SeparationWarning warning in simulation.Warnings)
+            {
+                DrawWarningLink(warning);
+                firstWarning = Math.Min(firstWarning, warning.SecondsToLoss);
+            }
+            foreach (Conflict conflict in simulation.Conflicts)
+                Line(Map(simulation.Find(conflict.First).Position), Map(simulation.Find(conflict.Second).Position), red, 2);
+            foreach (var target in scopeTargets) DrawTrack(target.Flight, target.Point);
+            DrawSelectedRoute();
+            DrawTags();
+            foreach (var target in scopeTargets) DrawTargetSymbol(target.Flight, target.Point);
+            DrawScopeStatus(firstWarning);
+            for (int i = labelCount; i < labels.Count; i++) labels[i].style.display = DisplayStyle.None;
+            MarkDirtyRepaint();
+        }
+
+        private void OnPointerDown(PointerDownEvent input)
+        {
+            Vector2 point = this.WorldToLocal((Vector2)input.position);
+            if (point.y >= 701) return;
+            if (input.button == 1 || input.button == 2)
+            {
+                dragPointer = input.pointerId;
+                dragStart = point;
+                this.CapturePointer(input.pointerId);
+                input.StopPropagation();
+                return;
+            }
+            if (input.button != 0 || simulation == null) return;
+            hits.Clear();
+            foreach (var target in scopeTargets)
+                if ((point - target.Point).sqrMagnitude < 12 * 12) hits.Add(target.Flight);
+            if (hits.Count == 0 && simulation.Find(selected)?.IsActive == true)
+            {
+                foreach (ApproachFix fix in ApproachFix.Runway18)
+                {
+                    if (!FixHitArea(Map(fix.Position)).Contains(point)) continue;
+                    direct(fix);
+                    input.StopPropagation();
+                    return;
+                }
+            }
+            if (hits.Count == 0)
+                foreach (var target in scopeTargets)
+                    if (target.Tag.Contains(point)) hits.Add(target.Flight);
+            if (hits.Count == 0) return;
+            int index = hits.FindIndex(flight => flight.Callsign == selected);
+            select(hits[(index + 1) % hits.Count]);
+            input.StopPropagation();
+        }
+
+        private void OnPointerMove(PointerMoveEvent input)
+        {
+            pointer = this.WorldToLocal((Vector2)input.position);
+            if (dragPointer != input.pointerId) return;
+            PanBy(pointer - dragStart);
+            dragStart = pointer;
+            input.StopPropagation();
+        }
+
+        private void OnPointerUp(PointerUpEvent input)
+        {
+            if (dragPointer != input.pointerId) return;
+            this.ReleasePointer(input.pointerId);
+            dragPointer = -1;
+        }
+
+        private void OnWheel(WheelEvent input)
+        {
+            Vector2 point = this.WorldToLocal(input.mousePosition);
+            if (point.y >= 701) return;
+            float next = Mathf.Clamp(zoom * Mathf.Pow(1.12f, -input.delta.y / 3), 0.72f, 2.5f);
+            pan += (point - ScopeCenter) * (1 - next / zoom);
+            zoom = next;
+            ClampPan();
+            input.StopPropagation();
+        }
+
+        private void ClampPan()
+        {
+            float limit = RangeRingNm * PixelsPerNm;
+            pan.x = Mathf.Clamp(pan.x, -limit, limit);
+            pan.y = Mathf.Clamp(pan.y, -limit, limit);
+        }
+
+        private void DrawRangeScale()
+        {
+            float radius = RangeRingNm * PixelsPerNm;
+            Line(BearingPoint(0, radius), BearingPoint(180, radius), grid);
+            Line(BearingPoint(90, radius), BearingPoint(270, radius), grid);
+            for (int range = 10; range <= RangeRingNm; range += 10)
+            {
+                float ringRadius = range * PixelsPerNm;
+                Circle(ScopeCenter, ringRadius, range == RangeRingNm ? graduation : grid);
+                Vector2 marker = BearingPoint(225, ringRadius - 13);
+                Text(marker.x - 27, marker.y - 10, 54, 20, $"{range} NM", bearingStyle, muted);
+            }
+            for (int bearing = 0; bearing < 360; bearing += 5)
+            {
+                bool labeled = bearing % 30 == 0;
+                float length = labeled ? 12 : bearing % 10 == 0 ? 8 : 4;
+                Line(BearingPoint(bearing, radius), BearingPoint(bearing, radius + length),
+                    labeled ? graduation : grid, labeled ? 1.5f : 1f);
+                if (!labeled) continue;
+                string cardinal = bearing switch { 0 => " N", 90 => " E", 180 => " S", 270 => " W", _ => "" };
+                Rect label = BearingLabel(bearing);
+                Text(label.x, label.y, label.width, label.height,
+                    $"{bearing:000}°{cardinal}", bearingStyle, cardinal.Length > 0 ? cyan : muted);
+            }
+            // The square is the control boundary. Range rings remain centered on the field.
+            Vector2 northwest = Map(new Position(-30, 30));
+            Vector2 northeast = Map(new Position(30, 30));
+            Vector2 southeast = Map(new Position(30, -30));
+            Vector2 southwest = Map(new Position(-30, -30));
+            Color boundary = new Color(graduation.r, graduation.g, graduation.b, 0.55f);
+            Line(northwest, northeast, boundary);
+            Line(northeast, southeast, boundary);
+            Line(southeast, southwest, boundary);
+            Line(southwest, northwest, boundary);
+        }
+
+        private void DrawRunway()
+        {
+            Vector2 threshold = Map(RunwayThreshold);
+            float halfWidth = (float)ApproachFix.GateHalfWidthNm;
+            Vector2 gate = Map(new Position(-halfWidth, ApproachFix.OuterGateNm));
+            Fill(new Rect(gate.x, gate.y, 2 * halfWidth * PixelsPerNm,
+                (ApproachFix.OuterGateNm - ApproachFix.InnerGateNm) * PixelsPerNm), new Color(0.20f, 0.60f, 0.50f, 0.13f));
+            for (int nm = 1; nm <= ApproachFix.OuterGateNm; nm++)
+                Line(Map(new Position(0, nm)), Map(new Position(0, nm + 0.45)), graduation);
+            Aircraft flight = simulation.Find(selected);
+            foreach (ApproachFix fix in ApproachFix.Runway18)
+            {
+                Vector2 point = Map(fix.Position);
+                double miles = fix.Position.North;
+                if (miles == ApproachFix.InnerGateNm || miles == ApproachFix.OuterGateNm)
+                    Line(Map(new Position(-halfWidth, miles)), Map(new Position(halfWidth, miles)), airportLine);
+                bool highlighted = flight != null && flight.IsActive &&
+                    (flight.DirectFix == fix || FixHitArea(point).Contains(pointer));
+                DrawFixSymbol(point, highlighted ? amber : graduation);
+                Text(point.x + 19, point.y - 9, 100, 18, $"{fix.Name}  {miles:0} NM", mapLabel, highlighted ? amber : muted);
+            }
+            Color runwayColor = RunwayColor();
+            Line(threshold, Map(new Position(0, -1.4)), runwayColor, 3);
+            Line(threshold + Vector2.left * 3, threshold + Vector2.right * 3, runwayColor);
+            Text(threshold.x + 18, threshold.y + 2, 146, 18, "BAY FIELD  18/36", mapLabel, muted);
+        }
+
+        private void DrawMap()
+        {
+            DrawMapPath(Coastline, coastLine);
+            DrawMapPath(BarrierIsland, coastLine);
+
+            // The taxiway and apron are widened slightly so they read at sector scale.
+            Vector2 taxiNorth = Map(new Position(-0.75, 0));
+            Vector2 taxiSouth = Map(new Position(-0.75, -1.4));
+            Line(taxiNorth, taxiSouth, airportLine);
+            Line(taxiNorth, Map(RunwayThreshold), airportLine);
+            Line(taxiSouth, Map(new Position(0, -1.4)), airportLine);
+            Vector2 apron = Map(new Position(-1.55, -0.4));
+            Fill(new Rect(apron.x, apron.y, 8, 8), airportLine);
+            Fill(new Rect(apron.x + 1, apron.y + 1, 6, 6), new Color(0.08f, 0.15f, 0.16f));
+            Fill(new Rect(apron.x - 4, apron.y + 1, 3, 6), airportLine);
+        }
+
+        private void DrawMapPath(Position[] path, Color color)
+        {
+            for (int i = 1; i < path.Length; i++)
+                Line(Map(path[i - 1]), Map(path[i]), color);
+        }
+
+        private void DrawFixSymbol(Vector2 point, Color color)
+        {
+            Vector2 north = point + Vector2.up * 4;
+            Vector2 east = point + Vector2.right * 4;
+            Vector2 south = point + Vector2.down * 4;
+            Vector2 west = point + Vector2.left * 4;
+            Line(north, east, color);
+            Line(east, south, color);
+            Line(south, west, color);
+            Line(west, north, color);
+        }
+
+        private static Rect FixHitArea(Vector2 point) => new Rect(point.x - 9, point.y - 10, 114, 20);
+
+        private void DrawWarningLink(SeparationWarning warning)
+        {
+            Vector2 from = Map(simulation.Find(warning.First).Position);
+            Vector2 to = Map(simulation.Find(warning.Second).Position);
+            int dashes = Mathf.Clamp(Mathf.CeilToInt(Vector2.Distance(from, to) / 14), 2, 5);
+            for (int i = 0; i < dashes; i++)
+                Line(Vector2.Lerp(from, to, (i + 0.2f) / dashes),
+                    Vector2.Lerp(from, to, (i + 0.75f) / dashes), yellow, 1.5f);
+        }
+
+        private void DrawScopeStatus(double firstWarning)
+        {
+            int approachCount = 0;
+            foreach (var target in scopeTargets)
+                if (target.Flight.Status == FlightStatus.Approach) approachCount++;
+            Fill(LeftHud, ScopeBackground);
+            Fill(RightHud, ScopeBackground);
+            Text(17, 14, 235, 24, "SECTOR 01 / APPROACH", headingStyle, cyan);
+            Text(17, 39, 236, 20, "NORTH UP · 10 NM RINGS", tagData, muted);
+            Text(628, 14, 208, 24, $"ACTIVE  {scopeTargets.Count:00}    FINAL  {approachCount:00}", tagData, cyan);
+            int conflicts = simulation.Conflicts.Count;
+            Text(628, 39, 208, 20, $"{(conflicts > 0 ? "▲ " : "")}SEP BREACHES  {conflicts:00}", tagData, conflicts > 0 ? red : muted);
+            int warnings = simulation.Warnings.Count;
+            string warningSummary = simulation.LookAheadSeconds == 0 ? "SEP WARNINGS  OFF" :
+                warnings == 0 ? $"SEP WARNINGS  00 · {simulation.LookAheadSeconds}s LOOK" :
+                $"SEP WARNINGS  {warnings:00} · {Math.Ceiling(firstWarning):0}s";
+            Text(628, 58, 218, 20, warningSummary, tagData, warnings > 0 ? yellow : muted);
+            if (simulation.Paused && !simulation.Finished)
+                Text(17, 63, 220, 22, "PAUSED · CLEARANCES ENABLED", tagData, amber);
+
+            Fill(new Rect(0, 701, ScopeBounds.width, 39), new Color(0.037f, 0.091f, 0.102f));
+            Fill(new Rect(0, 701, ScopeBounds.width, 1), grid);
+            Aircraft flight = simulation.Find(selected);
+            if (flight != null && flight.IsActive)
+            {
+                double range = RunwayThreshold.DistanceTo(flight.Position);
+                string bearing = range < 0.05 ? "—" : FormatBearing(Navigation.Bearing(RunwayThreshold, flight.Position));
+                Text(15, 702, 547, 20,
+                    $"{flight.Callsign}    FROM RWY 18  {bearing} / {range:0.0} NM    ALT {flight.Altitude:0} FT", tagData, amber);
+                string target = flight.Status == FlightStatus.GoAround ? $"GO-AROUND VIA {flight.DirectFix.Name}" :
+                    flight.DirectFix == null ? "TARGET" : $"DIRECT {flight.DirectFix.Name}";
+                Text(15, 721, 547, 18,
+                    $"{target}    {FormatBearing(flight.TargetHeading)}   {flight.TargetAltitude:0} FT   {flight.TargetSpeed:0} KT",
+                    tagData, flight.Status == FlightStatus.GoAround ? missedRoute : muted);
+            }
+            else if (flight != null)
+                Text(15, 708, 547, 24, $"{flight.Callsign}    {flight.Status.ToString().ToUpperInvariant()}", tagData, amber);
+            double remaining = Math.Ceiling(simulation.Runway18StatusSecondsRemaining);
+            string runway = simulation.Runway18Status switch
+            {
+                RunwayStatus.Occupied => $"RWY 18 OCCUPIED · {simulation.Runway18Occupant.Callsign} · {remaining:0}s",
+                RunwayStatus.Spacing => $"RWY 18 SPACING · CLEAR IN {remaining:0}s",
+                _ => "RWY 18 CLEAR FOR NEXT ARRIVAL"
+            };
+            Text(540, 702, 308, 20, runway, tagData, RunwayColor());
+            Text(540, 721, 295, 18, "ALT ×100 FT   ↑↓ TREND   CLICK FIX", tagData, muted);
+        }
+
+        private Color RunwayColor() => simulation.Runway18Status switch
+        {
+            RunwayStatus.Occupied => red,
+            RunwayStatus.Spacing => amber,
+            _ => runwayClear
+        };
+
+        private void DrawEntryNotice()
+        {
+            if (!simulation.TryGetNextArrival(out ArrivalNotice notice)) return;
+            Vector2 point = Map(notice.Position);
+            Color color = new Color(amber.r, amber.g, amber.b, 0.75f);
+            Vector2 apex = point + Vector2.up * 8;
+            Vector2 left = point + new Vector2(-6, 5);
+            Vector2 right = point + new Vector2(6, 5);
+            Line(apex, left, color);
+            Line(left, right, color);
+            Line(right, apex, color);
+            Text(point.x + 10, point.y - 10, 105, 20, notice.Callsign, mapLabel, color);
+        }
+
+        private void LayoutTargets()
+        {
+            scopeTargets.Clear();
+            foreach (Aircraft flight in simulation.Aircraft)
+                if (flight.IsActive) PlaceTag(flight);
+        }
+
+        private void PlaceTag(Aircraft flight)
+        {
+            Vector2 point = Map(flight.Position);
+            if (!tagOffsets.TryGetValue(flight, out Vector2 offset))
+                offset = new Vector2(19, -TagHeight - 8);
+
+            Rect tag = TagRect(point + offset);
+            // Keep the existing anchor until it actually obscures something.
+            if (!TagIsClear(tag) && TryFindTagPosition(point, out Vector2 clearOffset))
+            {
+                offset = clearOffset;
+                tag = TagRect(point + offset);
+            }
+            tagOffsets[flight] = offset;
+            scopeTargets.Add((flight, point, tag));
+        }
+
+        private bool TryFindTagPosition(Vector2 point, out Vector2 offset)
+        {
+            for (int extraWidth = 0; extraWidth <= 48; extraWidth += 48)
+            for (int gap = 0; gap <= 48; gap += 24)
+            for (int side = 0; side < 4; side++)
+            {
+                float x = side % 2 == 0 ? 19 + extraWidth : -TagWidth - 19 - extraWidth;
+                float y = side < 2 ? -TagHeight - 8 - gap : 12 + gap;
+                offset = new Vector2(x, y);
+                Rect candidate = TagRect(point + offset);
+                // A new position needs a little extra clearance to avoid repeated switches.
+                var padded = new Rect(candidate.x - 3, candidate.y - 3, candidate.width + 6, candidate.height + 6);
+                if (TagIsClear(padded)) return true;
+            }
+            offset = default;
+            return false;
+        }
+
+        private bool TagIsClear(Rect candidate)
+        {
+            for (int bearing = 0; bearing < 360; bearing += 30)
+                if (candidate.Overlaps(BearingLabel(bearing))) return false;
+            foreach (ApproachFix fix in ApproachFix.Runway18)
+                if (candidate.Overlaps(FixHitArea(Map(fix.Position)))) return false;
+            foreach (var placed in scopeTargets)
+                if (candidate.Overlaps(placed.Tag)) return false;
+            foreach (Aircraft flight in simulation.Aircraft)
+            {
+                if (!flight.IsActive) continue;
+                Vector2 point = Map(flight.Position);
+                if (candidate.Overlaps(new Rect(point.x - 13, point.y - 13, 26, 26))) return false;
+            }
+            return true;
+        }
+
+        private Rect TagRect(Vector2 origin) => new Rect(
+            Mathf.Clamp(origin.x, 8, ScopeBounds.width - TagWidth - 8),
+            Mathf.Clamp(origin.y, 77, 696 - TagHeight), TagWidth, TagHeight);
+
+        private void DrawTrack(Aircraft flight, Vector2 point)
+        {
+            Color color = TargetColor(flight);
+            var trail = flight.Trail;
+            for (int i = 0; i < trail.Count; i++)
+            {
+                Vector2 dot = Map(trail[i]);
+                Fill(new Rect(dot.x - 1, dot.y - 1, 3, 3), new Color(color.r, color.g, color.b, 0.17f + 0.55f * i / trail.Count));
+            }
+        }
+
+        private void DrawSelectedRoute()
+        {
+            Aircraft flight = simulation.Find(selected);
+            if (flight == null || !flight.IsActive) return;
+            Vector2 point = Map(flight.Position);
+            if (flight.Status == FlightStatus.GoAround)
+            {
+                for (int i = flight.MissedApproachLeg; i < ApproachFix.Runway18Missed.Count; i++)
+                {
+                    ApproachFix waypoint = ApproachFix.Runway18Missed[i];
+                    Vector2 next = Map(waypoint.Position);
+                    Color legColor = i == flight.MissedApproachLeg ? missedRoute :
+                        new Color(missedRoute.r, missedRoute.g, missedRoute.b, 0.62f);
+                    DrawDashedLeg(point, next, legColor);
+                    DrawFixSymbol(next, legColor);
+                    Text(next.x + 10, next.y + 3, 82, 18, waypoint.Name, mapLabel, legColor);
+                    point = next;
+                }
+                return;
+            }
+            ApproachFix fix = flight.DirectFix;
+            if (fix != null)
+            {
+                DrawDashedLeg(point, Map(fix.Position), amber);
+                return;
+            }
+
+            Color color = TargetColor(flight);
+            Vector2 end = Map(Navigation.Advance(flight.Position, flight.Heading, flight.Speed, 60));
+            Vector2 direction = (end - point).normalized;
+            Vector2 cross = new Vector2(-direction.y, direction.x);
+            Line(point, end, color);
+            Line(end - cross * 4, end + cross * 4, color, 1.3f);
+        }
+
+        private void DrawDashedLeg(Vector2 from, Vector2 to, Color color)
+        {
+            Vector2 delta = to - from;
+            float length = delta.magnitude;
+            Vector2 direction = delta.normalized;
+            for (float offset = 0; offset < length; offset += 12)
+                Line(from + direction * offset, from + direction * Mathf.Min(offset + 7, length), color, 1.4f);
+        }
+
+        private void DrawTags()
+        {
+            (Aircraft Flight, Vector2 Point, Rect Tag) selectedTarget = default;
+            for (int i = scopeTargets.Count - 1; i >= 0; i--)
+            {
+                var target = scopeTargets[i];
+                if (target.Flight.Callsign == selected)
+                    selectedTarget = target;
+                else
+                    DrawTag(target.Flight, target.Point, target.Tag);
+            }
+            if (selectedTarget.Flight != null)
+                DrawTag(selectedTarget.Flight, selectedTarget.Point, selectedTarget.Tag);
+        }
+
+        private void DrawTag(Aircraft flight, Vector2 point, Rect tag)
+        {
+            Color color = TargetColor(flight);
+            bool isSelected = flight.Callsign == selected;
+            DrawTagConnection(point, tag, color, isSelected);
+            double altitudeDifference = flight.TargetAltitude - flight.Altitude;
+            string trend = altitudeDifference > 1 ? "↑" : altitudeDifference < -1 ? "↓" : "–";
+            SeparationStatus separation = simulation.GetSeparationStatus(flight);
+            string mode = separation == SeparationStatus.Breach ? "SEP" : separation == SeparationStatus.Warning ? "WARN" :
+                flight.Status == FlightStatus.Approach ? "FINAL" : flight.DirectFix != null ? "DCT" : "VECT";
+            if (flight.Status == FlightStatus.GoAround)
+                mode = separation == SeparationStatus.Clear ? "GA" : $"GA/{mode}";
+            Text(tag.x + 8, tag.y + 1 * textScale, TagWidth - 13, 19 * textScale, flight.Callsign, tagTitle, color);
+            Text(tag.x + 8, tag.y + 19 * textScale, TagWidth - 13, 18 * textScale, $"{flight.Altitude / 100:000} {trend}   {flight.Speed:000} KT", tagData, color);
+            Text(tag.x + 8, tag.y + 36 * textScale, TagWidth - 13, 18 * textScale, $"{FormatBearing(flight.Heading)} TRK   {mode}", tagData, muted);
+        }
+
+        private void DrawTagConnection(Vector2 point, Rect tag, Color color, bool isSelected)
+        {
+            Vector2 towardTarget = point - tag.center;
+            bool sideEdge = Mathf.Abs(towardTarget.x) * tag.height >= Mathf.Abs(towardTarget.y) * tag.width;
+            const float cornerInset = 10;
+            Vector2 anchor = sideEdge
+                ? new Vector2(towardTarget.x < 0 ? tag.xMin : tag.xMax,
+                    Mathf.Clamp(point.y, tag.yMin + cornerInset, tag.yMax - cornerInset))
+                : new Vector2(Mathf.Clamp(point.x, tag.xMin + cornerInset, tag.xMax - cornerInset),
+                    towardTarget.y < 0 ? tag.yMin : tag.yMax);
+            Color leader = new Color(color.r, color.g, color.b, isSelected ? 1f : 0.82f);
+            float stroke = isSelected ? 1.8f : 1.3f;
+
+            Line(point, anchor, ScopeBackground, stroke + 2);
+            Line(point, anchor, leader, stroke);
+            Fill(tag, Color.Lerp(ScopeBackground, color, isSelected ? 0.7f : 0.36f));
+            Fill(new Rect(tag.x + 1, tag.y + 1, tag.width - 2, tag.height - 2), new Color(0.033f, 0.077f, 0.088f));
+
+            // Highlight the edge that the leader actually touches, including on left-hand tags.
+            Vector2 edge = (sideEdge ? Vector2.up : Vector2.right) * 8;
+            Line(anchor - edge, anchor + edge, leader, 2);
+            Fill(new Rect(anchor.x - 2, anchor.y - 2, 4, 4), color);
+        }
+
+        private void DrawTargetSymbol(Aircraft flight, Vector2 point)
+        {
+            Color color = TargetColor(flight);
+            if (flight.Callsign == selected) Circle(point, 11, color);
+            Fill(new Rect(point.x - 4, point.y - 4, 8, 8), color);
+            Fill(new Rect(point.x - 2, point.y - 2, 4, 4), ScopeBackground);
+        }
+
+        private Color TargetColor(Aircraft flight) => simulation.GetSeparationStatus(flight) switch
+        {
+            SeparationStatus.Breach => red,
+            SeparationStatus.Warning => yellow,
+            _ => flight.Status == FlightStatus.GoAround ? missedRoute : flight.Callsign == selected ? amber : cyan
+        };
+        private static string FormatBearing(double bearing) => $"{Math.Round(bearing) % 360:000}°";
+
+        private Vector2 BearingPoint(int bearing, float radius)
+        {
+            float radians = bearing * Mathf.Deg2Rad;
+            return ScopeCenter + new Vector2(Mathf.Sin(radians), -Mathf.Cos(radians)) * radius;
+        }
+
+        private Rect BearingLabel(int bearing)
+        {
+            float offset = bearing == 90 || bearing == 270 ? 38 : 26;
+            Vector2 point = BearingPoint(bearing, RangeRingNm * PixelsPerNm + offset);
+            return new Rect(point.x - 30, point.y - 10, 60, 20);
+        }
+
+
+        private Vector2 Map(Position point) => ScopeCenter + new Vector2((float)point.East, -(float)point.North) * PixelsPerNm;
+
+        private void DrawMesh(MeshGenerationContext context)
+        {
+            if (indices.Count == 0) return;
+            MeshWriteData mesh = context.Allocate(vertices.Count, indices.Count);
+            foreach (Vertex vertex in vertices) mesh.SetNextVertex(vertex);
+            foreach (ushort index in indices) mesh.SetNextIndex(index);
+        }
+
+        private void Text(float x, float y, float width, float height, string text, TextKind kind, Color color)
+        {
+            if (kind == TextKind.Map || kind == TextKind.Bearing)
+            {
+                var bounds = new Rect(x, y, width, height);
+                if (LeftHud.Contains(bounds.center) || RightHud.Contains(bounds.center) || bounds.yMax > 701) return;
+            }
+            if (labelCount == labels.Count)
+            {
+                var newLabel = new Label { pickingMode = PickingMode.Ignore };
+                newLabel.style.position = UnityEngine.UIElements.Position.Absolute;
+                newLabel.style.marginLeft = 0;
+                newLabel.style.marginRight = 0;
+                newLabel.style.marginTop = 0;
+                newLabel.style.marginBottom = 0;
+                newLabel.style.paddingLeft = 0;
+                newLabel.style.paddingRight = 0;
+                Add(newLabel);
+                labels.Add(newLabel);
+            }
+            Label label = labels[labelCount++];
+            label.style.display = DisplayStyle.Flex;
+            label.style.left = x;
+            label.style.top = y;
+            label.style.width = width;
+            label.style.height = height;
+            label.style.color = color;
+            label.style.unityTextAlign = kind == TextKind.Bearing ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+            label.style.unityFontStyleAndWeight = kind == TextKind.Heading || kind == TextKind.TagTitle || kind == TextKind.Bearing
+                ? FontStyle.Bold : FontStyle.Normal;
+            int size = kind == TextKind.Heading ? 17 : kind == TextKind.TagTitle ? 15 : kind == TextKind.Map ? 12 : 13;
+            label.style.fontSize = size * textScale;
+            label.text = text;
+        }
+
+        private void Fill(Rect rect, Color color)
+        {
+            Quad(new Vector2(rect.xMin, rect.yMin), new Vector2(rect.xMax, rect.yMin),
+                new Vector2(rect.xMax, rect.yMax), new Vector2(rect.xMin, rect.yMax), color);
+        }
+
+        private void Line(Vector2 from, Vector2 to, Color color, float width = 1)
+        {
+            Vector2 direction = (to - from).normalized;
+            if (direction == Vector2.zero) return;
+            Vector2 side = new Vector2(-direction.y, direction.x) * (width / 2);
+            Quad(from - side, to - side, to + side, from + side, color);
+        }
+
+        private void Quad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color color)
+        {
+            ushort start = (ushort)vertices.Count;
+            vertices.Add(new Vertex { position = new Vector3(a.x, a.y, Vertex.nearZ), tint = color });
+            vertices.Add(new Vertex { position = new Vector3(b.x, b.y, Vertex.nearZ), tint = color });
+            vertices.Add(new Vertex { position = new Vector3(c.x, c.y, Vertex.nearZ), tint = color });
+            vertices.Add(new Vertex { position = new Vector3(d.x, d.y, Vertex.nearZ), tint = color });
+            indices.Add(start);
+            indices.Add((ushort)(start + 1));
+            indices.Add((ushort)(start + 2));
+            indices.Add(start);
+            indices.Add((ushort)(start + 2));
+            indices.Add((ushort)(start + 3));
+        }
+
+        private void Circle(Vector2 center, float radius, Color color)
+        {
+            const int segments = 96;
+            Vector2 previous = center + new Vector2(radius, 0);
+            for (int i = 1; i <= segments; i++)
+            {
+                float angle = i * Mathf.PI * 2 / segments;
+                Vector2 point = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * radius;
+                Line(previous, point, color);
+                previous = point;
+            }
+        }
+    }
+}

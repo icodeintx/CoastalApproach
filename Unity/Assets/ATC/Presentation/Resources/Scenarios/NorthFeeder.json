@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "north-feeder",
+  "name": "North Feeder",
+  "advanceNoticeSeconds": 55,
+  "arrivals": [
+    { "callsign": "TERN12", "performance": "light", "atSeconds": 0, "gate": "NORTH", "eastNm": -0.3, "northNm": 15.5, "heading": 180, "altitudeFt": 3000, "speedKt": 170, "jitterNm": 0.35 },
+    { "callsign": "GULF32", "performance": "medium", "atSeconds": 155, "gate": "NORTH", "eastNm": 0.3, "northNm": 16.5, "heading": 180, "altitudeFt": 3200, "speedKt": 180, "jitterNm": 0.35 },
+    { "callsign": "SAND84", "performance": "heavy", "atSeconds": 310, "gate": "NORTH", "eastNm": -0.3, "northNm": 17, "heading": 180, "altitudeFt": 3300, "speedKt": 190, "jitterNm": 0.35 },
+    { "callsign": "DUNE6", "performance": "light", "atSeconds": 475, "gate": "NORTH", "eastNm": 0.2, "northNm": 16, "heading": 180, "altitudeFt": 3000, "speedKt": 175, "jitterNm": 0.35 },
+    { "callsign": "BAY48", "performance": "medium", "atSeconds": 650, "gate": "NORTH", "eastNm": 0, "northNm": 17, "heading": 180, "altitudeFt": 3300, "speedKt": 185, "jitterNm": 0.35 }
+  ]
+}

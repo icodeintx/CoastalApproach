@@ -1,0 +1,5 @@
+{
+  "name": "ATC.Presentation",
+  "rootNamespace": "ATC.Presentation",
+  "references": ["ATC.Core"]
+}

@@ -1,0 +1,714 @@
+using System;
+using System.Collections.Generic;
+using ATC.Core;
+using Position = ATC.Core.Position;
+using UnityEngine;
+using UnityEngine.UIElements;
+using UiPosition = UnityEngine.UIElements.Position;
+
+namespace ATC.Presentation
+{
+    public sealed partial class RadarController : MonoBehaviour
+    {
+        private static readonly Color Background = new Color32(7, 16, 23, 255);
+        private static readonly Color Panel = new Color32(15, 30, 40, 255);
+        private static readonly Color Cyan = new Color32(111, 232, 218, 255);
+        private static readonly Color Muted = new Color32(157, 181, 191, 255);
+        private static readonly Color Amber = new Color32(255, 194, 113, 255);
+        private static readonly Color Alert = new Color32(255, 131, 132, 255);
+        private const string PreferencePrefix = "CoastalApproach.";
+
+        private readonly FlightSelection selection = new FlightSelection();
+        private readonly ClearanceDraft draft = new ClearanceDraft();
+        private readonly List<(VisualElement Element, int Size)> text = new List<(VisualElement, int)>();
+        private readonly List<Button> strips = new List<Button>();
+        private readonly Button[] directButtons = new Button[3];
+        private readonly TextField[] vectorFields = new TextField[3];
+        private readonly Label[] currentValues = new Label[3];
+        private readonly Label[] assignedValues = new Label[3];
+        private readonly Label[] logLines = new Label[6];
+
+        private PanelSettings panelSettings;
+        private VisualElement canvas, game, overlay, options, startCard;
+        private RadarScope scope;
+        private ScrollView stripList;
+        private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
+        private Label clock, clearanceTitle, guidance, feedback, overlayTitle, overlayBody, arrivalStatus;
+        private Button primaryOverlay, secondaryOverlay, thirdOverlay;
+        private Action primaryAction, secondaryAction, thirdAction;
+        private Simulation simulation;
+        private TrainingLesson lesson;
+        private int? scheduledSeed;
+        private AudioSource audioSource;
+        private AudioClip acceptedTone, rejectedTone, conflictTone;
+        private float master, effects, textScale;
+        private int timeScale = 1, lastSeparationCount;
+        private int lookAheadSeconds;
+        private bool helpOpen;
+        private Vector2Int windowedSize = new Vector2Int(1440, 900);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Bootstrap()
+        {
+            if (FindFirstObjectByType<RadarController>() != null) return;
+            var camera = new GameObject("Radar Camera").AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Background;
+            camera.orthographic = true;
+            camera.gameObject.AddComponent<AudioListener>();
+            new GameObject("ATC Radar").AddComponent<RadarController>();
+        }
+
+        private void Awake()
+        {
+            master = Mathf.Clamp01(PlayerPrefs.GetFloat(PreferencePrefix + "Master", 0.65f));
+            effects = Mathf.Clamp01(PlayerPrefs.GetFloat(PreferencePrefix + "Effects", 0.45f));
+            textScale = Mathf.Clamp(PlayerPrefs.GetFloat(PreferencePrefix + "TextScale", 1), 1, 1.2f);
+            lookAheadSeconds = Mathf.Clamp(PlayerPrefs.GetInt(PreferencePrefix + "LookAheadSeconds",
+                Simulation.DefaultLookAheadSeconds), 0, Simulation.MaximumLookAheadSeconds);
+            audioSource = gameObject.AddComponent<AudioSource>();
+            acceptedTone = CreateTone("Clearance accepted", 720, 0.10f);
+            rejectedTone = CreateTone("Clearance rejected", 275, 0.16f);
+            conflictTone = CreateTone("Separation alert", 405, 0.28f);
+
+            panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
+            panelSettings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("RadarTheme");
+            var document = gameObject.AddComponent<UIDocument>();
+            document.panelSettings = panelSettings;
+            VisualElement root = document.rootVisualElement;
+            root.style.flexGrow = 1;
+            root.style.backgroundColor = Background;
+            canvas = Place(root, new VisualElement(), 0, 0, 1440, 900);
+            StyleSheet controls = Resources.Load<StyleSheet>("RadarControls");
+            if (controls != null) canvas.styleSheets.Add(controls);
+            canvas.style.transformOrigin = new TransformOrigin(0, 0);
+            canvas.focusable = true;
+            canvas.RegisterCallback<KeyDownEvent>(OnKeyDown, TrickleDown.TrickleDown);
+            canvas.RegisterCallback<KeyUpEvent>(OnKeyUp, TrickleDown.TrickleDown);
+            root.RegisterCallback<GeometryChangedEvent>(e => Resize(e.newRect.width, e.newRect.height));
+
+            BuildGame();
+            BuildOverlay();
+            BuildShiftMenus();
+            BuildOptions();
+            ShowStart();
+            canvas.Focus();
+        }
+
+        private void OnDestroy()
+        {
+            if (panelSettings != null) Destroy(panelSettings);
+            if (acceptedTone != null) Destroy(acceptedTone);
+            if (rejectedTone != null) Destroy(rejectedTone);
+            if (conflictTone != null) Destroy(conflictTone);
+        }
+
+        private void Resize(float width, float height)
+        {
+            float ratio = Mathf.Min(width / 1440, height / 900);
+            canvas.style.left = (width - 1440 * ratio) / 2;
+            canvas.style.top = (height - 900 * ratio) / 2;
+            canvas.style.scale = new Scale(new Vector3(ratio, ratio, 1));
+        }
+
+        private void BuildGame()
+        {
+            game = Place(canvas, new VisualElement(), 0, 0, 1440, 900);
+            AddLabel(game, "COASTAL APPROACH", 24, 19, 650, 36, 30, Cyan, true);
+            AddLabel(game, "BAY FIELD   /   RUNWAY 18", 24, 62, 460, 24, 15, Muted);
+            clock = AddLabel(game, "", 632, 28, 780, 28, 17, Color.white, true);
+            pauseButton = AddButton(game, "PAUSE", 632, 61, 111, 35, TogglePause);
+            timeButton = AddButton(game, "TIME 1x", 751, 61, 102, 35, CycleTime);
+            AddButton(game, "CENTER MAP", 861, 61, 135, 35, () => scope.ResetView());
+            AddButton(game, "HELP", 1004, 61, 79, 35, ToggleHelp);
+            AddButton(game, "OPTIONS", 1091, 61, 112, 35, () => ShowOptions(true));
+            AddButton(game, "MENU", 1211, 61, 88, 35, ShowStart);
+            fullscreenButton = AddButton(game, "FULLSCREEN", 1307, 61, 105, 35, ToggleFullscreen, 12);
+            fullscreenButton.tooltip = "Switch between fullscreen and windowed (F11)";
+            fullscreenButton.SetEnabled(!Application.isEditor);
+
+            scope = Place(game, new RadarScope(Select, fix => IssueDirect(fix.Name)), 24, 116, 850, 740);
+            VisualElement sidebar = Place(game, new VisualElement(), 898, 116, 518, 740);
+            sidebar.style.backgroundColor = Panel;
+            AddLabel(sidebar, "FLIGHT STRIPS", 18, 11, 300, 29, 16, Muted, true);
+            AddButton(sidebar, "RESTART", 390, 12, 110, 28, RestartShift, 13);
+            arrivalStatus = AddLabel(sidebar, "", 18, 42, 482, 23, 13, Amber, true);
+            stripList = Place(sidebar, new ScrollView(ScrollViewMode.Vertical), 18, 48, 482, 134);
+            stripList.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+
+            clearanceTitle = AddLabel(sidebar, "", 18, 186, 482, 29, 18, Amber, true);
+            AddLabel(sidebar, "CURRENT", 18, 251, 100, 23, 13, Muted, true);
+            AddLabel(sidebar, "ASSIGNED", 18, 277, 100, 23, 13, Muted, true);
+            AddLabel(sidebar, "VECTOR", 18, 306, 100, 30, 13, Muted, true);
+            string[] headers = { "HDG °", "ALT FT", "SPD KT" };
+            for (int i = 0; i < headers.Length; i++)
+            {
+                int x = 120 + i * 127;
+                AddLabel(sidebar, headers[i], x, 224, 114, 23, 13, Muted, true);
+                currentValues[i] = AddLabel(sidebar, "", x, 251, 113, 23, 17, Color.white, true);
+                assignedValues[i] = AddLabel(sidebar, "", x, 277, 113, 23, 15, Cyan);
+                vectorFields[i] = Place(sidebar, new TextField { maxLength = 9 }, x, 305, 110, 35);
+                Normalize(vectorFields[i]);
+                vectorFields[i].AddToClassList("atc-field");
+                TrackText(vectorFields[i], 15);
+            }
+            vectorButton = AddButton(sidebar, "ISSUE VECTOR", 18, 349, 228, 39, IssueVector);
+            approachButton = AddButton(sidebar, "CLEAR APPROACH", 254, 349, 246, 39, UseApproachButton);
+            AddLabel(sidebar, "DIRECT TO", 18, 401, 94, 34, 13, Muted, true);
+            for (int i = 0; i < directButtons.Length; i++)
+            {
+                string fix = ApproachFix.Runway18[i].Name;
+                directButtons[i] = AddButton(sidebar, fix, 111 + 131 * i, 405, 127, 31, () => IssueDirect(fix), 13);
+            }
+
+            feedback = AddLabel(sidebar, "", 18, 443, 482, 56, 14, Amber, wrap: true);
+            guidance = AddLabel(sidebar, "", 18, 508, 482, 73, 15, Cyan, wrap: true);
+            answerA = AddButton(sidebar, "3 NM HORIZONTAL", 18, 581, 228, 32, () => AnswerSeparation(true), 13);
+            answerB = AddButton(sidebar, "500 FT VERTICAL", 254, 581, 246, 32, () => AnswerSeparation(false), 13);
+            AddLabel(sidebar, "EVENT LOG", 18, 625, 170, 23, 14, Muted, true);
+            var log = Place(sidebar, new ScrollView(ScrollViewMode.Vertical), 18, 649, 482, 78);
+            log.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            for (int i = 0; i < logLines.Length; i++)
+            {
+                var entry = new Label();
+                Normalize(entry);
+                entry.style.whiteSpace = WhiteSpace.Normal;
+                entry.style.color = Color.white;
+                entry.style.paddingRight = 8;
+                entry.style.paddingBottom = 8;
+                TrackText(entry, 12);
+                log.Add(entry);
+                logLines[i] = entry;
+            }
+            AddLabel(game, "Scroll to zoom  ·  Right-drag or arrow keys to pan  ·  N next aircraft  ·  H help", 24, 861, 1388, 31, 14, Muted);
+        }
+
+        private void BuildOverlay()
+        {
+            overlay = Place(canvas, new VisualElement(), 0, 0, 1440, 900);
+            overlay.style.backgroundColor = Background;
+            VisualElement card = startCard = Place(overlay, new VisualElement(), 330, 195, 780, 510);
+            card.style.backgroundColor = Panel;
+            var accent = Place(card, new VisualElement(), 0, 0, 780, 3);
+            accent.style.backgroundColor = Cyan;
+            AddLabel(card, "COASTAL APPROACH", 42, 46, 690, 42, 28, Cyan, true);
+            overlayTitle = AddLabel(card, "", 42, 104, 690, 60, 34, Color.white, true);
+            overlayBody = AddLabel(card, "", 42, 179, 690, 124, 19, Muted, wrap: true);
+            primaryOverlay = AddButton(card, "", 42, 334, 336, 56, () => primaryAction?.Invoke(), 17);
+            secondaryOverlay = AddButton(card, "", 402, 334, 336, 56, () => secondaryAction?.Invoke(), 17);
+            thirdOverlay = AddButton(card, "", 516, 334, 222, 56, () => thirdAction?.Invoke(), 17);
+            AddButton(card, "OPTIONS", 42, 419, 150, 42, () => ShowOptions(true));
+            AddButton(card, "QUIT", 588, 419, 150, 42, Application.Quit);
+        }
+
+        private void BuildOptions()
+        {
+            options = Place(canvas, new VisualElement(), 0, 0, 1440, 900);
+            options.style.backgroundColor = new Color(0.02f, 0.035f, 0.055f, 0.94f);
+            VisualElement card = Place(options, new VisualElement(), 385, 157, 670, 581);
+            card.style.backgroundColor = Panel;
+            AddLabel(card, "OPTIONS", 38, 35, 594, 52, 30, Cyan, true);
+            AddSlider(card, "Master volume", 116, 0, 1, master, 0.05f, value =>
+            {
+                master = value;
+                SavePreference("Master", value);
+                Play(acceptedTone);
+            }, value => $"{value:P0}");
+            AddSlider(card, "Effects volume", 209, 0, 1, effects, 0.05f, value =>
+            {
+                effects = value;
+                SavePreference("Effects", value);
+                Play(acceptedTone);
+            }, value => $"{value:P0}");
+            AddSlider(card, "Text size", 302, 1, 1.2f, textScale, 0.1f, value =>
+            {
+                textScale = value;
+                SavePreference("TextScale", value);
+                foreach (var entry in text) entry.Element.style.fontSize = entry.Size * textScale;
+            }, value => $"{value:P0}");
+            AddSlider(card, "Separation warning look-ahead", 395, 0, Simulation.MaximumLookAheadSeconds,
+                lookAheadSeconds, 15, value =>
+                {
+                    lookAheadSeconds = (int)value;
+                    PlayerPrefs.SetInt(PreferencePrefix + "LookAheadSeconds", lookAheadSeconds);
+                    PlayerPrefs.Save();
+                    if (simulation != null)
+                    {
+                        simulation.LookAheadSeconds = lookAheadSeconds;
+                        Refresh();
+                    }
+                }, value => value == 0 ? "Off" : $"{value:0} s");
+            AddButton(card, "DONE", 38, 508, 594, 43, () => ShowOptions(false));
+            SetVisible(options, false);
+        }
+
+        private void AddSlider(VisualElement parent, string title, int y, float min, float max,
+            float initial, float step, Action<float> changed, Func<float, string> format)
+        {
+            AddLabel(parent, title, 38, y, 410, 28, 18, Color.white, true);
+            Label value = AddLabel(parent, format(initial), 534, y, 94, 28, 16, Cyan, true);
+            var slider = Place(parent, new Slider(min, max), 38, y + 33, 594, 33);
+            slider.SetValueWithoutNotify(initial);
+            slider.RegisterValueChangedCallback(evt =>
+            {
+                float rounded = Mathf.Clamp(Mathf.Round(evt.newValue / step) * step, min, max);
+                slider.SetValueWithoutNotify(rounded);
+                if (Mathf.Approximately(rounded, evt.previousValue)) return;
+                value.text = format(rounded);
+                changed(rounded);
+            });
+        }
+
+        private void Update()
+        {
+            if (simulation == null || options.style.display.value == DisplayStyle.Flex) return;
+            simulation.Advance(Math.Min(Time.unscaledDeltaTime, 0.25f), timeScale);
+            if (scheduledSeed.HasValue && selection.Flight == null && simulation.Aircraft.Count > 0)
+                Select(selection.NextActive(simulation.Aircraft));
+            if (simulation.SeparationEvents > lastSeparationCount)
+            {
+                lastSeparationCount = simulation.SeparationEvents;
+                Play(conflictTone);
+            }
+            if (lesson?.Current == TrainingLesson.Step.Intercept && simulation.Aircraft[0].Position.North <= 11.8)
+            {
+                simulation.Paused = true;
+                lesson.Advance();
+                SetFeedback("GULF21 is ready for approach clearance.", true);
+            }
+            Refresh();
+            if (simulation.Finished && overlay.style.display.value == DisplayStyle.None) ShowDebrief();
+            else if (Time.unscaledTime >= nextCheckpointTime) SaveActiveCheckpoint();
+        }
+
+        private void Refresh()
+        {
+            Aircraft flight = selection.Flight;
+            bool active = flight?.IsActive == true && !simulation.Finished;
+            bool allowsVector = lesson == null || lesson.Current == TrainingLesson.Step.Vector;
+            bool allowsDirect = lesson == null || lesson.Current == TrainingLesson.Step.Direct;
+            vectorButton.SetEnabled(active && allowsVector);
+            bool canGoAround = lesson == null && flight?.Status == FlightStatus.Approach;
+            approachButton.text = canGoAround ? "GO AROUND" : "CLEAR APPROACH";
+            approachButton.SetEnabled(active && flight.Status != FlightStatus.GoAround &&
+                (lesson == null || lesson.Current == TrainingLesson.Step.Approach));
+            foreach (Button button in directButtons) button.SetEnabled(active && allowsDirect);
+            foreach (TextField field in vectorFields) field.SetEnabled(active && allowsVector);
+            pauseButton.SetEnabled(!simulation.Finished && (lesson?.CanPause ?? true));
+            pauseButton.text = simulation.Paused ? "RESUME" : "PAUSE";
+            timeButton.text = $"TIME {timeScale}x";
+            fullscreenButton.text = Screen.fullScreen ? "WINDOWED" : "FULLSCREEN";
+            clock.text = $"{TimeSpan.FromSeconds(simulation.ElapsedSeconds):mm\\:ss}    SCORE {simulation.Score}    LANDED {simulation.Landed}/{simulation.TotalFlights}";
+            clearanceTitle.text = flight == null ? "CLEARANCE" :
+                $"CLEARANCE   /   {flight.Callsign} · {flight.Performance.Name.ToUpperInvariant()}";
+            RefreshTraffic();
+
+            currentValues[0].text = flight == null ? "—" : $"{Math.Round(flight.Heading) % 360:000}°";
+            currentValues[1].text = flight == null ? "—" : $"{flight.Altitude:0}";
+            currentValues[2].text = flight == null ? "—" : $"{flight.Speed:0}";
+            assignedValues[0].text = flight == null ? "—" : $"{Math.Round(flight.TargetHeading) % 360:000}°";
+            assignedValues[1].text = flight == null ? "—" : $"{flight.TargetAltitude:0}";
+            assignedValues[2].text = flight == null ? "—" : $"{flight.TargetSpeed:0}";
+
+            guidance.text = flight?.Status == FlightStatus.GoAround
+                ? $"Following the missed approach via {flight.DirectFix.Name}. Vector now or resequence from RELAY."
+                : lesson?.Prompt ?? (helpOpen
+                ? "Keep 3 NM horizontal OR 1,000 ft vertical spacing. N selects next, V edits vector, Ctrl+Enter sends it, A clears approach, P pauses, and Home centers the map."
+                : "Land all arrivals without a loss of separation. Runway 18 capture is between HARBX and INLET.");
+            bool quiz = lesson?.Current == TrainingLesson.Step.Separation;
+            SetVisible(answerA, quiz);
+            SetVisible(answerB, quiz);
+            var messages = simulation.Messages;
+            for (int i = 0; i < logLines.Length; i++)
+            {
+                SetVisible(logLines[i], i < messages.Count);
+                logLines[i].text = i < messages.Count ? messages[i] : "";
+            }
+            scope.Refresh(simulation, flight, textScale);
+        }
+
+        private void RefreshTraffic()
+        {
+            if (scheduledSeed.HasValue)
+            {
+                if (simulation.TryGetNextArrival(out ArrivalNotice notice))
+                {
+                    int remaining = (int)Math.Ceiling(Math.Max(0, notice.AtSeconds - simulation.ElapsedSeconds));
+                    arrivalStatus.text = notice.Holding
+                        ? $"HOLDING   {notice.Callsign}  ·  {notice.Gate}"
+                        : $"INBOUND   {notice.Callsign}  ·  {notice.Gate}  ·  {TimeSpan.FromSeconds(remaining):mm\\:ss}";
+                }
+                else arrivalStatus.text = simulation.PendingArrivals == 0
+                    ? "ALL SCHEDULED TRAFFIC CHECKED IN"
+                    : $"{simulation.PendingArrivals} SCHEDULED  ·  AWAITING CHECK-IN";
+            }
+
+            var flights = simulation.Aircraft;
+            while (strips.Count < flights.Count)
+            {
+                int index = strips.Count;
+                var button = new Button(() => Select(simulation.Aircraft[index]));
+                Normalize(button);
+                button.AddToClassList("atc-button");
+                button.style.height = 29;
+                button.style.flexShrink = 0;
+                button.style.marginBottom = 4;
+                button.style.unityTextAlign = TextAnchor.MiddleLeft;
+                button.style.paddingLeft = 12;
+                TrackText(button, 14);
+                stripList.Add(button);
+                strips.Add(button);
+            }
+            for (int i = 0; i < strips.Count; i++)
+            {
+                bool available = i < flights.Count;
+                Button strip = strips[i];
+                SetVisible(strip, available);
+                if (!available) continue;
+                Aircraft entry = flights[i];
+                SeparationStatus separation = simulation.GetSeparationStatus(entry);
+                string status = separation switch
+                {
+                    SeparationStatus.Breach => "Breach",
+                    SeparationStatus.Warning => "Warning",
+                    _ => entry.Status == FlightStatus.GoAround ? "Go-around" : entry.Status.ToString()
+                };
+                if (entry.Status == FlightStatus.GoAround && separation != SeparationStatus.Clear)
+                    status = $"GA / {status}";
+                strip.text = $"{entry.Callsign} {entry.Performance.Abbreviation}      {entry.Altitude:00000} FT      {entry.Speed:000} KT      {status}";
+                strip.EnableInClassList("selected", selection.Flight == entry);
+                strip.SetEnabled(entry.IsActive);
+            }
+        }
+
+        private void Begin(bool guided)
+        {
+            Simulation model = guided
+                ? new Simulation(new[] { new Aircraft("GULF21", new Position(0, 13.5), 180, 3900, 200) }) { Paused = true }
+                : Simulation.CoastalArrival();
+            StartRun(model, guided ? new TrainingLesson() : null, null);
+        }
+
+        private void StartRun(Simulation model, TrainingLesson tutorial, int? seed)
+        {
+            lesson = tutorial;
+            simulation = model;
+            simulation.LookAheadSeconds = lookAheadSeconds;
+            scheduledSeed = seed;
+            nextCheckpointTime = Time.unscaledTime + 15;
+            lastSavedTick = -1;
+            lastSavedCommandCount = -1;
+            bool guided = lesson != null;
+            timeScale = guided ? 4 : 1;
+            helpOpen = false;
+            lastSeparationCount = simulation.SeparationEvents;
+            ResetSelection(guided ? null : selection.NextActive(simulation.Aircraft));
+            if (!guided && !scheduledSeed.HasValue)
+            {
+                vectorFields[1].SetValueWithoutNotify("3000");
+                vectorFields[2].SetValueWithoutNotify("180");
+            }
+            SetFeedback(guided ? "Training starts paused so you can issue your first clearance." :
+                seed.HasValue ? $"{scheduledScenario.Name} · traffic seed {seed.Value}. Watch for entry notices above the strips." :
+                "GULF21 is north of HARBX. Vector or clear direct using the radar.", true);
+            SetVisible(arrivalStatus, seed.HasValue);
+            stripList.style.top = seed.HasValue ? 67 : 48;
+            stripList.style.height = seed.HasValue ? 115 : 134;
+            stripList.scrollOffset = Vector2.zero;
+            scope.ResetView();
+            SetVisible(game, true);
+            SetVisible(overlay, false);
+            SetVisible(options, false);
+            canvas.Focus();
+            Refresh();
+        }
+
+        private void ShowStart()
+        {
+            SaveActiveCheckpoint();
+            simulation = null;
+            SetVisible(game, false);
+            ConfigureOverlay("Choose a shift",
+                "Learn with one aircraft, manage four arrivals already on the radar, or choose from three scheduled scenarios." +
+                (string.IsNullOrEmpty(progressNotice) ? "" : $"\n\n{progressNotice}"),
+                "TUTORIAL", () => Begin(true), "COASTAL SHIFT", () => Begin(false), "SCHEDULED SHIFT", ShowScheduledSetup);
+        }
+
+        private void RestartShift()
+        {
+            if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value);
+            else Begin(lesson != null);
+        }
+
+        private void ConfigureOverlay(string title, string body, string first, Action firstAction, string second, Action secondAction,
+            string third = null, Action thirdButtonAction = null)
+        {
+            overlayTitle.text = title;
+            overlayBody.text = body;
+            primaryOverlay.text = first;
+            secondaryOverlay.text = second;
+            thirdOverlay.text = third;
+            primaryAction = firstAction;
+            secondaryAction = secondAction;
+            thirdAction = thirdButtonAction;
+            primaryOverlay.style.width = third == null ? 336 : 222;
+            secondaryOverlay.style.left = third == null ? 402 : 279;
+            secondaryOverlay.style.width = third == null ? 336 : 222;
+            SetVisible(secondaryOverlay, second != null);
+            SetVisible(thirdOverlay, third != null);
+            ShowOverlayCard(startCard);
+            primaryOverlay.Focus();
+        }
+
+        private void ShowOptions(bool show)
+        {
+            SetVisible(options, show);
+            if (show)
+            {
+                options.focusable = true;
+                options.Focus();
+            }
+            else canvas.Focus();
+        }
+
+        private void Select(Aircraft flight)
+        {
+            if (flight == null || selection.Flight == flight) return;
+            ResetSelection(flight);
+            if (lesson?.Current == TrainingLesson.Step.Select) lesson.Advance();
+            SetFeedback($"{flight.Callsign} selected.", true);
+        }
+
+        private void ResetSelection(Aircraft flight)
+        {
+            selection.Set(flight);
+            draft.Load(flight);
+            vectorFields[0].SetValueWithoutNotify(draft.Heading);
+            vectorFields[1].SetValueWithoutNotify(draft.Altitude);
+            vectorFields[2].SetValueWithoutNotify(draft.Speed);
+        }
+
+        private void IssueVector()
+        {
+            if (selection.Flight?.IsActive != true || (lesson != null && lesson.Current != TrainingLesson.Step.Vector)) return;
+            draft.Heading = vectorFields[0].value;
+            draft.Altitude = vectorFields[1].value;
+            draft.Speed = vectorFields[2].value;
+            if (!draft.TryRead(out double heading, out double altitude, out double speed))
+            {
+                SetFeedback("Enter numbers for heading, altitude, and speed.", false);
+                Play(rejectedTone);
+                return;
+            }
+            if (lesson != null && (heading != 180 || altitude != 3000 || speed != 180))
+            {
+                SetFeedback("For this exercise, use 180°, 3,000 ft, and 180 kt.", false);
+                Play(rejectedTone);
+                return;
+            }
+            CommandResult result = simulation.IssueVector(selection.Flight.Callsign, heading, altitude, speed);
+            Report(result);
+            if (result.Accepted && lesson != null) lesson.Advance();
+        }
+
+        private void AnswerSeparation(bool correct)
+        {
+            if (lesson?.Current != TrainingLesson.Step.Separation) return;
+            SetFeedback(correct ? "Correct. Keep 3 NM horizontally or 1,000 ft vertically." : "500 ft is below the vertical minimum. Try again.", correct);
+            Play(correct ? acceptedTone : rejectedTone);
+            if (correct) lesson.Advance();
+        }
+
+        private void IssueDirect(string fix)
+        {
+            if (selection.Flight?.IsActive != true || (lesson != null && lesson.Current != TrainingLesson.Step.Direct)) return;
+            if (lesson != null && fix != "HARBX")
+            {
+                SetFeedback("Start the approach at HARBX for this exercise.", false);
+                Play(rejectedTone);
+                return;
+            }
+            CommandResult result = simulation.ClearDirect(selection.Flight.Callsign, fix);
+            Report(result);
+            if (result.Accepted && lesson != null)
+            {
+                lesson.Advance();
+                simulation.Paused = false;
+            }
+        }
+
+        private void UseApproachButton()
+        {
+            if (lesson == null && selection.Flight?.Status == FlightStatus.Approach)
+                Report(simulation.GoAround(selection.Flight.Callsign));
+            else
+                IssueApproach();
+        }
+
+        private void IssueApproach()
+        {
+            if (selection.Flight?.IsActive != true || (lesson != null && lesson.Current != TrainingLesson.Step.Approach)) return;
+            CommandResult result = simulation.ClearApproach(selection.Flight.Callsign);
+            Report(result);
+            if (result.Accepted && lesson != null)
+            {
+                lesson.Advance();
+                simulation.Paused = false;
+            }
+        }
+
+        private void SetFeedback(string message, bool accepted)
+        {
+            feedback.text = message;
+            feedback.style.color = accepted ? Amber : Alert;
+        }
+
+        private void Report(CommandResult result)
+        {
+            SetFeedback(result.Accepted ? result.Message : $"▲ {result.Message}", result.Accepted);
+            Play(result.Accepted ? acceptedTone : rejectedTone);
+        }
+
+        private void TogglePause()
+        {
+            if (lesson?.CanPause ?? true) simulation.Paused = !simulation.Paused;
+        }
+
+        private void CycleTime() => timeScale = timeScale == 4 ? 1 : timeScale * 2;
+
+        private void ToggleHelp()
+        {
+            helpOpen = !helpOpen;
+            if (lesson != null)
+                SetFeedback("Heading in degrees, altitude in feet, speed in knots, and range in nautical miles.", true);
+        }
+
+        private void OnKeyDown(KeyDownEvent input)
+        {
+            if (input.keyCode == KeyCode.F11 || (input.ctrlKey && input.keyCode == KeyCode.Return))
+                input.StopImmediatePropagation();
+        }
+
+        private void OnKeyUp(KeyUpEvent input)
+        {
+            if (input.keyCode == KeyCode.F11 && !Application.isEditor) ToggleFullscreen();
+            else if (input.keyCode == KeyCode.Escape && options.style.display.value == DisplayStyle.Flex) ShowOptions(false);
+            else
+            {
+                if (simulation == null || overlay.style.display.value == DisplayStyle.Flex ||
+                    options.style.display.value == DisplayStyle.Flex) return;
+                if (input.ctrlKey && input.keyCode == KeyCode.Return) IssueVector();
+                else
+                {
+                    if (input.target is VisualElement element &&
+                        (element is TextField || element.GetFirstAncestorOfType<TextField>() != null)) return;
+                    switch (input.keyCode)
+                    {
+                        case KeyCode.N: Select(selection.NextActive(simulation.Aircraft)); break;
+                        case KeyCode.V: if (vectorButton.enabledSelf) vectorFields[0].Focus(); break;
+                        case KeyCode.A: IssueApproach(); break;
+                        case KeyCode.P: TogglePause(); break;
+                        case KeyCode.H: ToggleHelp(); break;
+                        case KeyCode.Home: scope.ResetView(); break;
+                        case KeyCode.LeftArrow: scope.PanBy(new Vector2(30, 0)); break;
+                        case KeyCode.RightArrow: scope.PanBy(new Vector2(-30, 0)); break;
+                        case KeyCode.UpArrow: scope.PanBy(new Vector2(0, 30)); break;
+                        case KeyCode.DownArrow: scope.PanBy(new Vector2(0, -30)); break;
+                        default: return;
+                    }
+                }
+            }
+            input.StopImmediatePropagation();
+        }
+
+        private void ToggleFullscreen()
+        {
+            if (Screen.fullScreen)
+            {
+                Screen.SetResolution(windowedSize.x, windowedSize.y, FullScreenMode.Windowed);
+                return;
+            }
+            windowedSize = new Vector2Int(Screen.width, Screen.height);
+            DisplayInfo display = Screen.mainWindowDisplayInfo;
+            Screen.SetResolution(display.width, display.height, FullScreenMode.FullScreenWindow);
+        }
+
+        private void Play(AudioClip clip)
+        {
+            if (master * effects > 0) audioSource.PlayOneShot(clip, master * effects);
+        }
+
+        private static AudioClip CreateTone(string name, int frequency, float duration)
+        {
+            const int sampleRate = 22050;
+            var samples = new float[Mathf.RoundToInt(sampleRate * duration)];
+            for (int i = 0; i < samples.Length; i++)
+            {
+                float progress = (float)i / samples.Length;
+                float envelope = Mathf.Min(1, progress * 20) * (1 - progress);
+                samples[i] = Mathf.Sin(2 * Mathf.PI * frequency * i / sampleRate) * envelope * 0.32f;
+            }
+            var clip = AudioClip.Create(name, samples.Length, 1, sampleRate, false);
+            clip.SetData(samples, 0);
+            return clip;
+        }
+
+        private static void SavePreference(string name, float value)
+        {
+            PlayerPrefs.SetFloat(PreferencePrefix + name, value);
+            PlayerPrefs.Save();
+        }
+
+        private static void SetVisible(VisualElement element, bool visible) =>
+            element.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+
+        private static T Place<T>(VisualElement parent, T element, float x, float y, float width, float height)
+            where T : VisualElement
+        {
+            element.style.position = UiPosition.Absolute;
+            element.style.left = x;
+            element.style.top = y;
+            element.style.width = width;
+            element.style.height = height;
+            parent.Add(element);
+            return element;
+        }
+
+        private Label AddLabel(VisualElement parent, string value, int x, int y, int width, int height,
+            int size, Color color, bool bold = false, bool wrap = false)
+        {
+            var label = Place(parent, new Label(value) { pickingMode = PickingMode.Ignore }, x, y, width, height);
+            Normalize(label);
+            label.style.whiteSpace = wrap ? WhiteSpace.Normal : WhiteSpace.NoWrap;
+            label.style.unityTextAlign = wrap ? TextAnchor.UpperLeft : TextAnchor.MiddleLeft;
+            label.style.color = color;
+            label.style.unityFontStyleAndWeight = bold ? FontStyle.Bold : FontStyle.Normal;
+            TrackText(label, size);
+            return label;
+        }
+
+        private Button AddButton(VisualElement parent, string caption, int x, int y, int width, int height,
+            Action clicked, int size = 15)
+        {
+            var button = Place(parent, new Button(clicked) { text = caption }, x, y, width, height);
+            Normalize(button);
+            button.AddToClassList("atc-button");
+            TrackText(button, size);
+            return button;
+        }
+
+        private void TrackText(VisualElement element, int size)
+        {
+            text.Add((element, size));
+            element.style.fontSize = size * textScale;
+        }
+
+        private static void Normalize(VisualElement element)
+        {
+            element.style.marginLeft = 0;
+            element.style.marginRight = 0;
+            element.style.marginTop = 0;
+            element.style.marginBottom = 0;
+        }
+    }
+}

@@ -1,0 +1,131 @@
+# Coastal Approach — ATC
+
+A single-player air traffic control game built in C# and Unity. Working title: **Coastal Approach**. The first prototype is a fictional coastal approach sector with four arrivals and one runway.
+
+## What exists
+
+- Engine-independent C# simulation using a fixed 0.1-second timestep.
+- Four arrivals with randomized starting positions and fixed turn, climb/descent, and acceleration limits.
+- Heading, altitude, and speed clearances with input validation.
+- Direct-to-fix clearances from the radar, with a route line for the selected aircraft.
+- Simplified runway 18 approach capture, descent, and landing.
+- Current separation detection, one penalty per conflict episode, landing/exit scoring, and a shift-complete state.
+- North-up radar with a fictional coastline, Bay Field airport layout, named approach fixes, 10 NM range rings, a graduated bearing scale, and live flight data tags.
+- Flight strips, target selection, event log, pause, 1x/2x/4x time, and restart.
+- Offline .NET verification harness; no NuGet dependencies.
+
+**Status:** the Windows build includes a guided tutorial, the four-arrival Coastal Shift, and three scheduled scenarios. See [validation](docs/VALIDATION.md) for verified behaviors. This is an entertainment simulation with deliberately simplified rules.
+
+## Start in Unity
+
+1. Install Unity Hub and **Unity 6.3 LTS**, including Windows Build Support. A recent 6.3 patch is preferable to the baseline version recorded here. Let Hub select the installed patch when opening; retain its updated `ProjectVersion.txt` afterward.
+2. In Hub, choose **Add project from disk** and select this repository's **`Unity`** folder, not the repository root.
+3. Let Unity import the project. Choose **ATC > Open Radar Scene**.
+4. Press **Play** and choose **Tutorial** to learn the controls or **Coastal Shift** to manage all four arrivals. The interface preserves its proportions when the window changes size.
+5. In Coastal Shift, select GULF21. Enter **180 / 3000 / 180** in the vector fields, then click **Issue Vector**. The clearance panel shows actual and assigned values separately.
+6. When it is 10–12 NM north of the runway, just inside HARBX, click **Clear Approach**. Final guidance will align, slow, descend, and land the aircraft automatically.
+7. Vector the remaining aircraft onto the north final, separating them by altitude or distance. Land all four before they leave the sector. Starting locations change each shift, so time instructions by watching the targets and their distance from runway 18.
+
+The scene deliberately has no manually wired components: `RadarController.Bootstrap` creates the radar controller and camera on entering Play Mode. No asset packs, API keys, cloud services, or paid plugins are needed.
+
+Use **ATC > Build Windows Game** to produce `Unity/Builds/Windows/CoastalApproach.exe` and its supporting files. Distribute the complete build folder. The Windows build support module is required.
+
+In the Windows player, use the title bar's **Maximize** button to enlarge the window. Press **F11** or use the in-game **Fullscreen** button to fill the display. Press **F11** again or choose **Windowed** to return.
+
+Scroll on the radar to zoom, right-drag to pan, and click **Center Map** to reset the view. Click repeatedly on overlapping targets to cycle through them. **N** selects the next active aircraft, **V** focuses the vector fields, **Ctrl+Enter** issues a vector, **A** clears approach, and **P** pauses. **Options** keeps text size, volumes, and separation look-ahead between launches.
+
+### Predictive separation
+
+A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. The flight strips also display **Warning** or **Breach**.
+
+In **Options → Separation warning look-ahead**, choose **Off** or 15–180 seconds in 15-second steps. The default is 90 seconds of simulation time. Forecasts update as aircraft move and when you change a clearance or the look-ahead while paused. They use current horizontal track and speed, assigned climbs and descents through level-off, and the nominal glide slope on approach. Switching warnings off keeps breach indications and penalties active.
+
+## Scheduled Shift
+
+Choose **Scheduled Shift** to select one of three scenarios:
+
+- **North Feeder** has five arrivals from the north to practice landing intervals.
+- **Harbor Flow** has six mixed aircraft entering from five gates.
+- **Busy Bay** has seven arrivals to merge and sequence from both sides of final.
+
+**Relaxed** spaces check-ins 25% farther apart and adds 15 seconds of notice. **Expert** spaces them 15% closer and subtracts 15 seconds of notice. **Standard** uses the authored schedule. Keep the scenario, difficulty, seed, and clearances the same to replay the shift. Traffic holds outside a gate whenever check-in would break separation. Other gates can continue to release traffic.
+
+Each scenario and difficulty keeps its own best score, completed and clean shift counts, and one in-progress checkpoint. A clean shift lands every aircraft without a separation breach. Checkpoints save every 15 real seconds and when you return to the menu or quit normally. Choose **Resume Shift** in the same scenario and difficulty to continue from the saved time, initially paused. Tutorial and Coastal Shift also save completed results.
+
+The debrief shows elapsed time, score by category, landings, exits, go-arounds, separation events, and entry holds. The per-aircraft table includes check-in and finish times, time in sector, and each aircraft's go-arounds and separation events. Progress is stored in versioned local JSON at `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Coastal Approach\progress.json` with a backup.
+
+Scenario files live in [Scenarios](Unity/Assets/ATC/Presentation/Resources/Scenarios). Version 1 requires a scenario ID, display name, advance notice in seconds, and an arrivals array. Each entry specifies its callsign, gate, scheduled seconds, position east and north of runway 18 in NM, heading in degrees, altitude in feet, and speed in knots. Optional `jitterNm` bounds the seeded position variation on each axis. Optional `performance` accepts `light`, `medium`, or `heavy` and defaults to Medium. The loader rejects invalid entries, duplicate callsigns, and unsafe initial entry spacing.
+
+### Aircraft performance
+
+Harbor Flow includes all three profiles. Flight strips display LGT, MED, or HVY, and the clearance panel shows the selected aircraft's profile name. Tutorial and Coastal Shift use Medium.
+
+| Profile | Turn | Climb | Descent | Acceleration and deceleration |
+|---|---:|---:|---:|---:|
+| Light | 4.5°/s | 2,300 ft/min | 2,400 ft/min | 3 kt/s |
+| Medium | 3°/s | 1,800 ft/min | 1,800 ft/min | 2 kt/s |
+| Heavy | 2.2°/s | 1,250 ft/min | 1,350 ft/min | 1.3 kt/s |
+
+## Verify without Unity
+
+With the .NET 8 SDK installed, run from the repository root:
+
+```powershell
+.\scripts\check.ps1
+```
+
+Or directly:
+
+```powershell
+dotnet run --project tests/ATC.Core.Checks --configuration Release
+```
+
+This is an executable test harness, so use `dotnet run`, not `dotnet test`. It exits nonzero if any check fails. `NuGet.Config` clears external package feeds because this starter requires no downloaded packages; revisit it when intentionally adding test frameworks or dependencies.
+
+## Rules in this prototype
+
+| Rule | Value |
+|---|---|
+| Coordinates | NM east/north of runway threshold; north is up |
+| Heading | Degrees clockwise from north; 360 normalizes to 000 |
+| Flight speed | Knots, treated as ground speed; no wind |
+| Manual altitude / speed | 2,000–15,000 ft; 120–300 kt |
+| Sector boundary | ±30 NM east/north (square boundary) |
+| Separation breach | Less than 3 NM **and** less than 1,000 ft |
+| Approach capture | 4–12 NM north; within ±1.5 NM laterally; heading 155–205° |
+| Approach energy | At most 210 kt and 4,000 ft; altitude within 900 ft of 300 ft/NM |
+| Automatic final | 140 kt; 300 ft/NM descent to threshold |
+| Landing | Cleared, crossing threshold, within 0.3 NM laterally, ≤200 ft, ≤160 kt, heading within 15° of 180 |
+| Runway 18 occupancy | 45 simulation seconds after touchdown |
+| Runway 18 landing interval | At least 90 simulation seconds between touchdowns |
+| Score | Landing +100; sector exit −50; new separation episode −25 |
+
+Issuing a manual vector cancels approach guidance. You can issue commands while paused. The radar's circular range rings sit inside the square control sector, and targets near the corners remain inside the scope panel.
+
+HARBX, DUNES, and INLET mark 12, 8, and 4 NM from the runway 18 threshold. The coastline, taxiway, and apron are schematic map references. Approach clearance still uses the capture envelope listed above.
+
+The runway indicator at the bottom right of the scope shows **Occupied** with the aircraft and countdown, **Spacing** with the time until the runway is ready, or **Clear for next arrival**. The runway symbol also changes color. Approach clearance checks projected touchdowns, so you can clear the next arrival before the runway is free if it will land at least 90 seconds after the preceding aircraft. A vector or direct-to-fix clearance cancels the aircraft's previous approach and frees its slot.
+
+### Missed approaches
+
+Inside 2 NM, an aircraft goes around if it is more than 0.35 NM from the centerline, more than 15° off runway heading, faster than 165 kt, or more than 200 ft above or below the glide path. It also goes around if it reaches the threshold without meeting the landing limits or the runway is unavailable. In a regular shift you can select an aircraft on final and click **Go Around**.
+
+The radar marks the aircraft **GA** and the flight strip reads **Go-around**. Select it to see the purple route **BAYMS → SHELF → RELAY**. The aircraft climbs to at least 3,000 ft, targets 180 kt, and flies north from RELAY ready for vectors. You can also issue a vector or direct-to-fix clearance earlier to take over. Going around releases the runway slot.
+
+Select an active aircraft, then click a fix symbol or its label to clear direct. The dashed line shows the selected aircraft's remaining leg. The aircraft holds its heading after reaching the fix. A vector, a new direct clearance, or a successful runway approach clearance replaces its current guidance.
+
+## Repository map
+
+| Location | Purpose |
+|---|---|
+| `docs/GAME_PLAN.md` | Game vision, scope, player experience, systems, roadmap, risks |
+| `docs/IMPLEMENTATION_PLAN.md` | Architecture, ordered backlog, acceptance gates, validation |
+| `Unity/Assets/ATC/Core` | Canonical engine-independent simulation source |
+| `Unity/Assets/ATC/Presentation` | Unity adapter and prototype radar UI |
+| `Unity/Assets/ATC/Editor` | Scene-open and Windows-build menu commands |
+| `src/ATC.Core` | .NET project compiling the same source Unity uses |
+| `tests/ATC.Core.Checks` | Behavioral verification without an editor |
+
+## Next milestone
+
+Complete the manual four-arrival playtest and assess tutorial clarity. The next implementation milestone adds scheduled scenarios, predictive separation, runway occupancy, and go-arounds.

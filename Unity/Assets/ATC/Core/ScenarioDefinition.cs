@@ -1,0 +1,184 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace ATC.Core
+{
+    public enum ShiftDifficulty { Relaxed, Standard, Expert }
+
+    public sealed class ScenarioDefinition
+    {
+        private readonly IReadOnlyList<ScenarioArrival> arrivals;
+
+        public string Id { get; }
+        public string Name { get; }
+        public int ArrivalCount => arrivals.Count;
+        public int AdvanceNoticeSeconds { get; }
+
+        public ScenarioDefinition(string id, string name, int advanceNoticeSeconds, IEnumerable<ScenarioArrival> arrivals)
+        {
+            if (string.IsNullOrWhiteSpace(id) || id.Length > 40)
+                throw new ArgumentException("Scenario id must be 1–40 characters.");
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 60)
+                throw new ArgumentException("Scenario name must be 1–60 characters.");
+            if (advanceNoticeSeconds < 1 || advanceNoticeSeconds > 120)
+                throw new ArgumentException("Advance notice must be 1–120 seconds.");
+            if (arrivals == null) throw new ArgumentException("Supply a scenario arrivals list.");
+
+            ScenarioArrival[] ordered = arrivals.OrderBy(entry => entry?.AtSeconds).ToArray();
+            if (ordered.Length == 0 || ordered.Length > 64 || ordered.Any(entry => entry == null))
+                throw new ArgumentException("Provide 1–64 nonempty scheduled arrivals.");
+            if (ordered.Select(entry => entry.Callsign).Distinct(StringComparer.OrdinalIgnoreCase).Count() != ordered.Length)
+                throw new ArgumentException("Scheduled arrivals must have unique callsigns.");
+
+            Id = id;
+            Name = name;
+            AdvanceNoticeSeconds = advanceNoticeSeconds;
+            this.arrivals = Array.AsReadOnly(ordered);
+            ValidateEntries(ResolveEntries(null));
+        }
+
+        public Simulation CreateSimulation(int seed, ShiftDifficulty difficulty = ShiftDifficulty.Standard)
+        {
+            ScheduledEntry[] schedule = ResolveEntries(new Random(seed), difficulty);
+            ValidateEntries(schedule);
+            return new Simulation(schedule, NoticeSeconds(difficulty));
+        }
+
+        public int NoticeSeconds(ShiftDifficulty difficulty) => difficulty switch
+        {
+            ShiftDifficulty.Relaxed => Math.Min(120, AdvanceNoticeSeconds + 15),
+            ShiftDifficulty.Standard => AdvanceNoticeSeconds,
+            ShiftDifficulty.Expert => Math.Max(1, AdvanceNoticeSeconds - 15),
+            _ => throw new ArgumentOutOfRangeException(nameof(difficulty))
+        };
+
+        private ScheduledEntry[] ResolveEntries(Random random, ShiftDifficulty difficulty = ShiftDifficulty.Standard)
+        {
+            double spacing = difficulty switch
+            {
+                ShiftDifficulty.Relaxed => 1.25,
+                ShiftDifficulty.Standard => 1,
+                ShiftDifficulty.Expert => 0.85,
+                _ => throw new ArgumentOutOfRangeException(nameof(difficulty))
+            };
+            return arrivals.Select(entry =>
+            {
+                double Offset() => random == null || entry.JitterNm == 0
+                    ? 0 : (random.NextDouble() * 2 - 1) * entry.JitterNm;
+                var position = new Position(entry.Position.East + Offset(), entry.Position.North + Offset());
+                var flight = new Aircraft(entry.Callsign, position, entry.Heading, entry.Altitude, entry.Speed, entry.Performance);
+                return new ScheduledEntry(flight, (int)Math.Round(entry.AtSeconds * spacing), entry.Gate);
+            }).ToArray();
+        }
+
+        private static void ValidateEntries(ScheduledEntry[] schedule)
+        {
+            for (int i = 0; i < schedule.Length; i++)
+            for (int j = i + 1; j < schedule.Length; j++)
+            {
+                ScheduledEntry earlier = schedule[i], later = schedule[j];
+                Aircraft first = earlier.Flight, second = later.Flight;
+                Position projected = Navigation.Advance(first.Position, first.Heading, first.Speed,
+                    later.AtSeconds - earlier.AtSeconds);
+                if (Simulation.IsInSector(projected) && ScheduledEntry.ConflictsAtEntry(first, projected, second))
+                    throw new ArgumentException($"Unsafe entry at {later.AtSeconds}s: {second.Callsign} enters too close to {first.Callsign} on its initial track.");
+            }
+        }
+    }
+
+    public sealed class ScenarioArrival
+    {
+        public string Callsign { get; }
+        public int AtSeconds { get; }
+        public string Gate { get; }
+        public Position Position { get; }
+        public double Heading { get; }
+        public double Altitude { get; }
+        public double Speed { get; }
+        public double JitterNm { get; }
+        public AircraftPerformance Performance { get; }
+
+        public ScenarioArrival(string callsign, int atSeconds, string gate, Position position, double heading,
+            double altitude, double speed, double jitterNm = 0, AircraftPerformance performance = null)
+        {
+            string description = string.IsNullOrWhiteSpace(callsign) ? "Arrival" : callsign.Trim();
+            if (string.IsNullOrWhiteSpace(callsign) || description.Length > 12)
+                throw new ArgumentException("Arrival callsign must be 1–12 characters.");
+            if (string.IsNullOrWhiteSpace(gate) || gate.Trim().Length > 24)
+                throw new ArgumentException($"{description}: entry gate must be 1–24 characters.");
+            if (atSeconds < 0 || atSeconds > 3600)
+                throw new ArgumentException($"{description}: entry time must be 0–3600 seconds.");
+            if (!InRange(jitterNm, 0, 5) ||
+                !InRange(position.East, -Simulation.SectorHalfWidthNm + jitterNm, Simulation.SectorHalfWidthNm - jitterNm) ||
+                !InRange(position.North, -Simulation.SectorHalfWidthNm + jitterNm, Simulation.SectorHalfWidthNm - jitterNm))
+                throw new ArgumentException($"{description}: use 0–5 NM of jitter and keep all possible entry positions inside the sector.");
+            if (!InRange(heading, 0, 360) || !InRange(altitude, 2000, 15000) || !InRange(speed, 120, 300))
+                throw new ArgumentException($"{description}: use heading 0–360°, altitude 2000–15000 ft, and speed 120–300 kt.");
+
+            Callsign = description;
+            AtSeconds = atSeconds;
+            Gate = gate.Trim();
+            Position = position;
+            Heading = heading;
+            Altitude = altitude;
+            Speed = speed;
+            JitterNm = jitterNm;
+            Performance = performance ?? AircraftPerformance.Medium;
+        }
+
+        private static bool InRange(double value, double min, double max) => value >= min && value <= max;
+    }
+
+    public readonly struct ArrivalNotice
+    {
+        public string Callsign { get; }
+        public string Gate { get; }
+        public Position Position { get; }
+        public int AtSeconds { get; }
+        public bool Holding { get; }
+
+        internal ArrivalNotice(ScheduledEntry entry)
+        {
+            Callsign = entry.Flight.Callsign;
+            Gate = entry.Gate;
+            Position = entry.Flight.Position;
+            AtSeconds = entry.AtSeconds;
+            Holding = entry.Holding;
+        }
+    }
+
+    internal sealed class ScheduledEntry
+    {
+        public Aircraft Flight { get; }
+        public int AtSeconds { get; }
+        public string Gate { get; }
+        public bool Announced { get; set; }
+        public bool Holding { get; set; }
+
+        public ScheduledEntry(Aircraft flight, int atSeconds, string gate)
+        {
+            Flight = flight;
+            AtSeconds = atSeconds;
+            Gate = gate;
+        }
+
+        // Protect the initial entry for 12 seconds at the aircraft's current courses and altitudes.
+        internal static bool ConflictsAtEntry(Aircraft traffic, Position trafficPosition, Aircraft arrival)
+        {
+            if (Math.Abs(traffic.Altitude - arrival.Altitude) >= Simulation.VerticalSeparationFeet) return false;
+            Position relative = new Position(trafficPosition.East - arrival.Position.East,
+                trafficPosition.North - arrival.Position.North);
+            const double lookAhead = 12;
+            Position trafficEnd = Navigation.Advance(trafficPosition, traffic.Heading, traffic.Speed, lookAhead);
+            Position arrivalEnd = Navigation.Advance(arrival.Position, arrival.Heading, arrival.Speed, lookAhead);
+            double east = trafficEnd.East - arrivalEnd.East - relative.East;
+            double north = trafficEnd.North - arrivalEnd.North - relative.North;
+            double squared = east * east + north * north;
+            double fraction = squared == 0 ? 0 : Math.Max(0, Math.Min(1,
+                -(relative.East * east + relative.North * north) / squared));
+            var closest = new Position(relative.East + east * fraction, relative.North + north * fraction);
+            return closest.DistanceTo(default) < Simulation.HorizontalSeparationNm;
+        }
+    }
+}

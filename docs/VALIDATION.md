@@ -1,0 +1,70 @@
+# Starter validation
+
+## Verified locally
+
+The .NET 8 verification executable compiled the canonical simulation source as .NET Standard 2.1 with warnings treated as errors and completed **50 of 50 behavioral checks** successfully. It exercised both the four-arrival landing sequence and the all-exits outcome. Across 256 seeds, all flights started inside the sector with horizontal separation and GULF21 landed after the standard opening vector. Direct-to-fix checks cover turn capture, heading hold at the fix, and transitions between vector, direct, and approach guidance.
+
+Covered: navigation and units, shortest turns, bounded performance, target convergence, invalid commands, finite input validation, pause, fractional/fixed timesteps, acceleration equivalence, separation thresholds and episode recurrence, approach gate rejection, centerline and offset landing, the inner-gate energy case, sampled extremes of the accepted approach envelope, manual approach cancellation, runway crossing without clearance, sector exits, bounded histories, initial scenario safety and reproducibility, and invalid initial state.
+
+The approach envelope check samples lateral position, distance, heading, altitude offset and speed combinations; it is regression coverage, not a mathematical proof of all possible trajectories. During verification it exposed a near-threshold guidance issue. Final guidance now uses a look-ahead point continuing past the runway threshold, avoiding the singularity of steering directly at the threshold as the aircraft crosses it.
+
+Unity 6.3.0f1 imported the project and built the Windows x64 player after the unavailable text-rendering package was removed from the manifest. The standalone player rendered the radar at 1440 × 900 and 1920 × 1080, cycled through 1x, 2x, and 4x, and completed an all-exits shift at 16:14 with four exits, zero separation events, and −200 points. Restart reset the shift. GULF21 accepted a vector, rejected an early approach request, then accepted clearance inside the gate and landed for 100 points. In a second run, issuing a vector during final returned GULF21 to Controlled status.
+
+In the editor, Play, Stop, Play created one radar camera and one radar controller on each start. The scaled Game view confirmed the radar transform and wrapped log fixes. The clock froze while paused, and selecting a flight strip updated the clearance fields. In the rebuilt 1920 × 1080 player, clicking a target under a neighboring label selected the intended flight. Editing its heading and issuing an out-of-range value produced readable rejection feedback without advancing the clock.
+
+In the final 1440 × 900 build, a test vector intentionally brought two simulated aircraft below separation minima. Both targets and their connecting line turned red, the event log named the pair, and the score dropped by 25 points.
+
+In the direct-to build, both fix symbols and labels accepted clicks while paused. Two aircraft retained separate clearances. Switching selection hid the other aircraft's route, and GULF21 reported reaching HARBX after the shift resumed.
+
+The M2 Windows tutorial was played from the start screen through aircraft selection, vector entry, the separation question, direct to HARBX, and runway 18 approach clearance. It produced a successful debrief with one landing, zero exits, zero separation events, and 100 points. The four-arrival shift, options, and radar zoom were also exercised at 1280 × 720 with text set to 120%. At 1920 × 1080, the player reopened with effects muted and 120% text, and keyboard pan and aircraft selection worked. The test settings were returned to their original values afterward.
+
+The M3 scenario checks load the bundled Harbor Flow JSON, replay check-ins with the same seed under different frame timing, reject invalid scenario data, and release traffic at unrelated gates while an entry is held. In the Windows player, LONE42 was announced at 00:30, appeared at 01:15, and could be selected by its flight strip. Restart reset the clock and pending arrivals and reused the displayed seed.
+
+Performance checks cover the four distinct rates and deceleration, direct-to-fix capture, and sampled runway approach outcomes for all three profiles. Scenario checks confirm that Harbor Flow loads all three profiles, older entries default to Medium, and unknown names are rejected. At 1440 × 900 in the Windows player, the flight strips and clearance panel showed the correct profile for GULF21, LONE42, and COAST7.
+
+Predictive separation checks cover head-on, parallel, diverging, and tangent tracks, climbing and descending aircraft, level-off, horizon changes while paused, and sector exits. They verify that a warning does not affect the score and that an actual breach is penalized once even if another aircraft exits during the episode.
+
+In the 1440 × 900 Windows player, GULF21 and BAY315 showed a dashed yellow warning with 43 seconds to projected loss and a score of zero. The same pair switched to a solid red breach, its strips updated, and the score dropped to −25. The Options slider accepted Off while the breach was active and was then restored to 90 seconds.
+
+Runway checks verify the countdowns at pause and accelerated time, safe overlapping approaches, rejection of landings too close to booked or actual touchdowns, and the release of a reservation when a vector or direct clearance cancels an approach.
+
+In the 1440 × 900 Windows player, GULF21 landed at 07:07. The scope showed the red occupancy countdown with its callsign, changed to amber during the spacing interval, and returned to green after 90 seconds had elapsed.
+
+Go-around checks cover automatic detection before touchdown, controller instruction, runway slot release, and missed approach route completion for all three profiles. One replay flies an unstable arrival through all three fixes, vectors it back into the approach gate, and lands it for 100 points.
+
+In the 1440 × 900 Windows player, the **Go Around** button sent GULF21 onto the published route. Its purple **GA** radar tag and flight strip remained visible when COAST7 was selected, and the route and fix labels disappeared with the selection change.
+
+All three authored scenarios load in each difficulty across 64 seeds. Standard replays for seed 42 land every arrival without a breach in North Feeder, Harbor Flow, and Busy Bay. Progress checks round-trip a paused checkpoint containing vectors, approach, go-around, and direct commands. They also verify completion records, recovery from a damaged primary using its backup, and preservation of an unsupported future save.
+
+The 1440 × 900 Windows player changed Harbor Flow's notice from 45 to 30 seconds when switching from Standard to Expert. With an isolated save file, it resumed North Feeder paused at 16:35, landed the final arrival, and displayed a five-flight debrief at 17:38. The file stored the 500-point personal best and one clean completion, and the finished checkpoint was removed.
+
+Run `.\scripts\check.ps1` to reproduce. No third-party test packages are required.
+
+## Four-arrival replay
+
+The core checks use seed 49484 and the schedule below to verify **four landed, zero exited, zero separation events, and 400 points**. In the editor or player, starting positions vary each shift. Use the flight positions and approach fixes to time turns and clearances.
+
+| Clock | Flight | Clearance |
+|---|---|---|
+| 00:00 | GULF21 | Vector 180° / 3,000 ft / 180 kt |
+| 00:00 | LONE42 | Vector 270° / 7,000 ft / 170 kt |
+| 00:00 | COAST7 | Vector 000° / 6,000 ft / 140 kt |
+| 00:00 | BAY315 | Vector 090° / 9,000 ft / 140 kt |
+| 02:15 | GULF21 | Clear approach runway 18 |
+| 04:20 | BAY315 | Vector 180° / 3,000 ft / 140 kt |
+| 04:24 | LONE42 | Vector 180° / 3,300 ft / 170 kt |
+| 05:00 | COAST7 | Vector 090° / 6,000 ft / 140 kt |
+| 06:40 | LONE42 | Clear approach runway 18 |
+| 10:25 | BAY315 | Clear approach runway 18 |
+| 12:50 | COAST7 | Vector 180° / 3,000 ft / 140 kt |
+| 15:20 | COAST7 | Clear approach runway 18 |
+
+For the exit debrief, restart and let all four flights leave the sector on their initial headings. Expect zero landed and four exited, with 50 points deducted per exit and 25 per separation event. Verify that elapsed time freezes when the shift ends and that restarting resets time, score, and the selected flight.
+
+## Still pending
+
+- Full four-aircraft manual playthrough, including the landing debrief through the radar controls.
+- Interactive 2560 × 1440 layout checks. The local display cropped the oversized window.
+- Performance profiling and accessibility testing.
+
+M1 remains open until the editor and player gates in the implementation plan pass.

@@ -1,0 +1,812 @@
+using ATC.Core;
+
+var checks = new (string Name, Action Run)[]
+{
+    ("Cardinal headings and knots-to-NM conversion", () =>
+    {
+        foreach (var (h, east, north) in new[] { (0, 0, 1), (90, 1, 0), (180, 0, -1), (270, -1, 0) })
+        {
+            var p = Navigation.Advance(new Position(0, 0), h, 120, 30);
+            Near(east, p.East); Near(north, p.North);
+        }
+    }),
+    ("Heading normalization and shortest turn across north", () =>
+    {
+        Near(350, Navigation.Normalize(-10)); Near(0, Navigation.Normalize(360));
+        Near(20, Navigation.HeadingDelta(350, 10)); Near(-20, Navigation.HeadingDelta(10, 350));
+        var s = One(heading: 350); s.IssueVector("TEST1", 10, 3000, 180); s.Advance(1);
+        Near(353, s.Find("TEST1").Heading);
+    }),
+    ("Altitude and speed change at bounded rates", () =>
+    {
+        var s = One(); s.IssueVector("TEST1", 180, 6000, 220); s.Advance(10);
+        Near(3300, s.Find("TEST1").Altitude); Near(200, s.Find("TEST1").Speed);
+    }),
+    ("Targets do not overshoot", () =>
+    {
+        var s = One(); s.IssueVector("TEST1", 182, 3100, 185); s.Advance(10);
+        var a = s.Find("TEST1"); Near(182, a.Heading); Near(3100, a.Altitude); Near(185, a.Speed);
+    }),
+    ("Invalid commands are atomic", () =>
+    {
+        var s = One(); var a = s.Find("TEST1");
+        foreach (var (h, alt, spd) in new[] { (-1d, 3000d, 180d), (361d, 3000d, 180d),
+            (180d, 1999d, 180d), (180d, 15001d, 180d), (180d, 3000d, 119d),
+            (180d, 3000d, 301d), (double.NaN, 3000d, 180d), (180d, double.PositiveInfinity, 180d),
+            (180d, 3000d, double.NaN) })
+            True(!s.IssueVector("TEST1", h, alt, spd).Accepted);
+        Near(180, a.TargetHeading); Near(3000, a.TargetAltitude); Near(180, a.TargetSpeed);
+    }),
+    ("Unknown flight is rejected; lookup ignores case", () =>
+    {
+        var s = One(); True(!s.IssueVector("MISSING", 180, 3000, 180).Accepted);
+        True(s.IssueVector("test1", 360, 4000, 200).Accepted); Near(0, s.Find("TEST1").TargetHeading);
+    }),
+    ("Pause freezes position and simulation clock", () =>
+    {
+        var s = One(); s.Paused = true; s.Advance(20, 4);
+        Near(0, s.ElapsedSeconds); Near(20, s.Find("TEST1").Position.North);
+        s.Paused = false; s.Advance(1); Near(1, s.ElapsedSeconds);
+    }),
+    ("Fixed steps produce frame-partition independent results", () =>
+    {
+        var a = One(heading: 350); var b = One(heading: 350);
+        a.IssueVector("TEST1", 90, 5000, 250); b.IssueVector("TEST1", 90, 5000, 250);
+        for (int i = 0; i < 600; i++) a.Advance(1.0 / 60);
+        b.Advance(10);
+        Near(a.ElapsedSeconds, b.ElapsedSeconds); Near(a.Find("TEST1").Position.East, b.Find("TEST1").Position.East);
+        Near(a.Find("TEST1").Altitude, b.Find("TEST1").Altitude);
+    }),
+    ("Fractional frames accumulate into complete ticks", () =>
+    {
+        var s = One(); s.Advance(.04); Near(0, s.ElapsedSeconds);
+        s.Advance(.06); Near(.1, s.ElapsedSeconds);
+    }),
+    ("Time acceleration preserves flight dynamics", () =>
+    {
+        var a = One(); var b = One(); a.Advance(5, 4); b.Advance(20);
+        Near(a.Find("TEST1").Position.North, b.Find("TEST1").Position.North); Near(20, a.ElapsedSeconds);
+    }),
+    ("Invalid time inputs fail explicitly", () =>
+    {
+        var s = One(); Throws<ArgumentOutOfRangeException>(() => s.Advance(-1));
+        Throws<ArgumentOutOfRangeException>(() => s.Advance(double.NaN));
+        Throws<ArgumentOutOfRangeException>(() => s.Advance(61));
+        Throws<ArgumentOutOfRangeException>(() => s.Advance(1, 3));
+    }),
+    ("Separation requires BOTH horizontal and vertical breach", () =>
+    {
+        True(Pair(2.9, 999).Conflicts.Count == 1);
+        True(Pair(3, 999).Conflicts.Count == 0);
+        True(Pair(2.9, 1000).Conflicts.Count == 0);
+        True(Pair(10, 0).Conflicts.Count == 0);
+    }),
+    ("Sustained conflict is penalized once; recurrence is new event", () =>
+    {
+        var s = Pair(1, 0); s.Advance(10);
+        True(s.SeparationEvents == 1); True(s.Score == -25);
+        s.IssueVector("TEST2", 180, 5000, 180); s.Advance(40);
+        True(s.Conflicts.Count == 0);
+        s.IssueVector("TEST2", 180, 3000, 180); s.Advance(40);
+        True(s.SeparationEvents == 2); True(s.Score == -50);
+    }),
+    ("A converging pair warns within the selected horizon and then becomes a breach", () =>
+    {
+        var s = new Simulation(new[]
+        {
+            new Aircraft("WEST", new Position(-5, 20), 90, 3000, 180),
+            new Aircraft("EAST", new Position(5, 20), 270, 3000, 180)
+        }) { Paused = true };
+        var west = s.Find("WEST");
+        True(s.LookAheadSeconds == 90 && s.Warnings.Count == 1 && s.Conflicts.Count == 0);
+        True(s.Warnings[0].First == "WEST" && s.Warnings[0].Second == "EAST");
+        Near(70, s.Warnings[0].SecondsToLoss);
+        True(s.GetSeparationStatus(west) == SeparationStatus.Warning);
+        s.LookAheadSeconds = 60;
+        True(s.Warnings.Count == 0 && s.GetSeparationStatus(west) == SeparationStatus.Clear);
+        s.LookAheadSeconds = 75;
+        True(s.Warnings.Count == 1 && s.ElapsedSeconds == 0 && s.Score == 0 && s.SeparationEvents == 0);
+        Throws<ArgumentOutOfRangeException>(() => s.LookAheadSeconds = -1);
+        Throws<ArgumentOutOfRangeException>(() => s.LookAheadSeconds = Simulation.MaximumLookAheadSeconds + 1);
+        s.Paused = false;
+        Fly(s, 71);
+        True(s.Conflicts.Count == 1 && s.Warnings.Count == 0 && s.GetSeparationStatus(west) == SeparationStatus.Breach);
+        s.LookAheadSeconds = 0;
+        Fly(s, 5);
+        True(s.Conflicts.Count == 1 && s.SeparationEvents == 1 && s.Score == -25);
+        Fly(s, 60);
+        True(s.Warnings.Count == 0 && s.Conflicts.Count == 0 && s.GetSeparationStatus(west) == SeparationStatus.Clear);
+    }),
+    ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
+    {
+        var diverging = new Simulation(new[]
+        {
+            new Aircraft("WEST", new Position(-2, 20), 270, 3000, 180),
+            new Aircraft("EAST", new Position(2, 20), 90, 3000, 180)
+        });
+        var tangent = new Simulation(new[]
+        {
+            new Aircraft("FAST", new Position(0, 10), 0, 3000, 300),
+            new Aircraft("SLOW", new Position(3, 14), 0, 3000, 120)
+        });
+        var lateDescent = new Simulation(new[]
+        {
+            new Aircraft("WEST", new Position(-2, 20), 90, 3000, 180),
+            new Aircraft("EAST", new Position(2, 20), 270, 7000, 180)
+        }) { LookAheadSeconds = 180 };
+        True(lateDescent.IssueVector("EAST", 270, 3000, 180).Accepted);
+        True(diverging.Warnings.Count == 0 && tangent.Warnings.Count == 0 && lateDescent.Warnings.Count == 0);
+        True(Pair(2, 1000).Warnings.Count == 0 && Pair(4, 0).Warnings.Count == 0);
+    }),
+    ("Vertical warnings respect profile rates, level-off, and changes to a paused clearance", () =>
+    {
+        var s = new Simulation(new[]
+        {
+            new Aircraft("LOW", new Position(0, 20), 180, 3000, 180, AircraftPerformance.Light),
+            new Aircraft("HIGH", new Position(1, 20), 180, 6000, 180, AircraftPerformance.Heavy)
+        }) { Paused = true };
+        True(s.IssueVector("LOW", 180, 4000, 180).Accepted);
+        True(s.IssueVector("HIGH", 180, 5000, 180).Accepted);
+        True(s.Warnings.Count == 0);
+        True(s.IssueVector("LOW", 180, 6000, 180).Accepted);
+        True(s.IssueVector("HIGH", 180, 3000, 180).Accepted);
+        True(s.Warnings.Count == 1);
+        Near(2000 * 60 / (2300d + 1350), s.Warnings[0].SecondsToLoss);
+        s.LookAheadSeconds = 0;
+        True(s.Warnings.Count == 0 && s.Score == 0 && s.ElapsedSeconds == 0);
+        s.LookAheadSeconds = 90;
+        True(s.Warnings.Count == 1);
+        True(s.IssueVector("LOW", 180, 3000, 180).Accepted);
+        True(s.IssueVector("HIGH", 180, 6000, 180).Accepted);
+        True(s.Warnings.Count == 0);
+    }),
+    ("Predictions stop at the sector edge and an unrelated exit keeps breach identity", () =>
+    {
+        var exitBeforeLoss = new Simulation(new[]
+        {
+            new Aircraft("LOW", new Position(0, 29), 0, 3000, 180),
+            new Aircraft("HIGH", new Position(1, 29), 0, 5000, 180)
+        });
+        True(exitBeforeLoss.IssueVector("HIGH", 0, 3000, 180).Accepted);
+        True(exitBeforeLoss.Warnings.Count == 0);
+        var ongoingBreach = new Simulation(new[]
+        {
+            new Aircraft("EXIT", new Position(29.99, -10), 90, 3000, 180),
+            new Aircraft("LOW", new Position(0, 20), 180, 3000, 180),
+            new Aircraft("HIGH", new Position(1, 20), 180, 3000, 180)
+        });
+        Fly(ongoingBreach, 2);
+        True(ongoingBreach.Exited == 1 && ongoingBreach.Conflicts.Count == 1);
+        True(ongoingBreach.SeparationEvents == 1 && ongoingBreach.Score == -75);
+    }),
+    ("Approach gate rejects each unsafe condition", () =>
+    {
+        foreach (var (x, y, h, a, v) in new[] { (2d, 8d, 180d, 2400d, 180d),
+            (0d, 13d, 180d, 3900d, 180d), (0d, 3d, 180d, 2000d, 180d),
+            (0d, 8d, 140d, 2400d, 180d), (0d, 8d, 180d, 5000d, 180d),
+            (0d, 8d, 180d, 2400d, 220d), (0d, 4d, 180d, 4000d, 180d) })
+        {
+            var s = One(x, y, h, a, v); True(!s.ClearApproach("TEST1").Accepted);
+            True(s.Find("TEST1").Status == FlightStatus.Controlled);
+        }
+    }),
+    ("Aligned approach lands and awards exactly one score", () =>
+    {
+        var s = One(0, 8, 180, 2400, 180); True(s.ClearApproach("TEST1").Accepted);
+        True(!s.ClearApproach("TEST1").Accepted);
+        Fly(s, 240);
+        True(s.Find("TEST1").Status == FlightStatus.Landed); True(s.Landed == 1); True(s.Score == 100);
+        True(s.Finished); double time = s.ElapsedSeconds; s.Advance(60);
+        True(s.Score == 100); Near(time, s.ElapsedSeconds);
+        True(!s.IssueVector("TEST1", 180, 3000, 180).Accepted);
+    }),
+    ("Runway counts down occupancy and spacing while safely staggered finals land", () =>
+    {
+        var s = new Simulation(new[]
+        {
+            new Aircraft("FIRST", new Position(0, 4), 180, 1200, 140),
+            new Aircraft("SECOND", new Position(0, 8), 180, 2400, 140)
+        });
+        True(s.Runway18Status == RunwayStatus.Clear && s.Runway18Occupant == null);
+        True(s.ClearApproach("SECOND").Accepted && s.ClearApproach("FIRST").Accepted);
+        while (s.Landed == 0 && s.ElapsedSeconds < 120) s.Advance(0.1);
+        double firstTouchdown = s.ElapsedSeconds;
+        True(s.Landed == 1 && s.Runway18Status == RunwayStatus.Occupied);
+        True(s.Runway18Occupant?.Callsign == "FIRST");
+        Near(Simulation.RunwayOccupancySeconds, s.Runway18StatusSecondsRemaining);
+        s.Paused = true;
+        s.Advance(20, 4);
+        Near(firstTouchdown, s.ElapsedSeconds);
+        Near(Simulation.RunwayOccupancySeconds, s.Runway18StatusSecondsRemaining);
+        s.Paused = false;
+        s.Advance((Simulation.RunwayOccupancySeconds - 0.1) / 4, 4);
+        True(s.Runway18Status == RunwayStatus.Occupied);
+        s.Advance(0.1);
+        True(s.Runway18Status == RunwayStatus.Spacing && s.Runway18Occupant == null);
+        Near(Simulation.MinimumLandingIntervalSeconds - Simulation.RunwayOccupancySeconds, s.Runway18StatusSecondsRemaining);
+        s.Advance(Simulation.MinimumLandingIntervalSeconds - Simulation.RunwayOccupancySeconds);
+        True(s.Runway18Status == RunwayStatus.Clear);
+        Near(0, s.Runway18StatusSecondsRemaining);
+        Fly(s, 30);
+        True(s.Landed == 2 && s.Score == 200 && s.Finished && s.Runway18Occupant?.Callsign == "SECOND");
+        True(s.ElapsedSeconds - firstTouchdown >= Simulation.MinimumLandingIntervalSeconds);
+    }),
+    ("Unsafe touchdown slots are rejected and vectors or direct clearances release reservations", () =>
+    {
+        var s = new Simulation(new[]
+        {
+            new Aircraft("FIRST", new Position(0, 5), 180, 1500, 140),
+            new Aircraft("SECOND", new Position(0, 8), 180, 3000, 140)
+        }) { Paused = true };
+        True(s.ClearApproach("FIRST").Accepted);
+        var rejected = s.ClearApproach("SECOND");
+        True(!rejected.Accepted && rejected.Message.Contains("FIRST") && s.Find("SECOND").Status == FlightStatus.Controlled);
+        True(!s.IssueVector("FIRST", 361, 3000, 140).Accepted);
+        True(!s.ClearApproach("SECOND").Accepted);
+        True(s.IssueVector("FIRST", 90, 3000, 140).Accepted && s.ClearApproach("SECOND").Accepted);
+        True(!s.ClearApproach("FIRST").Accepted);
+        True(s.ClearDirect("SECOND", "HARBX").Accepted && s.ClearApproach("FIRST").Accepted);
+    }),
+    ("An occupied runway rejects a short interval and accepts an arrival landing after the interval", () =>
+    {
+        var s = new Simulation(new[]
+        {
+            new Aircraft("FIRST", new Position(0, 4), 180, 1200, 140),
+            new Aircraft("FAST", new Position(0, 10.0045), 180, 1300, 210, AircraftPerformance.Heavy),
+            new Aircraft("LATER", new Position(0, 12), 180, 2500, 140)
+        });
+        True(s.ClearApproach("FIRST").Accepted);
+        while (s.Landed == 0 && s.ElapsedSeconds < 120) s.Advance(0.1);
+        True(s.Runway18Status == RunwayStatus.Occupied);
+        var rejected = s.ClearApproach("FAST");
+        True(!rejected.Accepted && rejected.Message.Contains("landed recently") && s.Find("FAST").Status == FlightStatus.Controlled);
+        True(s.ClearApproach("LATER").Accepted);
+    }),
+    ("Offset approach captures centerline before landing", () =>
+    {
+        var s = One(1.4, 10, 170, 3000, 200); True(s.ClearApproach("TEST1").Accepted);
+        Fly(s, 360); True(s.Landed == 1);
+    }),
+    ("A high, fast, aligned inner-gate arrival can stabilize and land", () =>
+    {
+        var s = One(0, 4, 180, 2000, 210); True(s.ClearApproach("TEST1").Accepted);
+        Fly(s, 240);
+        var a = s.Find("TEST1");
+        if (s.Landed != 1) throw new Exception($"Status {a.Status}; position {a.Position.East:F3}/{a.Position.North:F3}; heading {a.Heading:F1}; altitude {a.Altitude:F1}");
+    }),
+    ("Direct clearance preserves assigned altitude and speed and holds heading at the fix", () =>
+    {
+        var s = One(0, 16);
+        var a = s.Find("TEST1");
+        True(s.IssueVector("TEST1", 140, 3200, 210).Accepted);
+        True(s.ClearDirect("test1", "harbx").Accepted);
+        True(a.DirectFix?.Name == "HARBX" && a.Status == FlightStatus.Controlled);
+        Near(3200, a.TargetAltitude);
+        Near(210, a.TargetSpeed);
+        for (int i = 0; i < 180 && a.DirectFix != null; i++) s.Advance(1);
+        True(a.DirectFix == null && a.Position.DistanceTo(ApproachFix.Runway18[0].Position) < 0.35);
+        True(s.Messages.Count(message => message.Contains("reached HARBX")) == 1);
+        double heading = a.Heading;
+        s.Advance(30);
+        Near(heading, a.Heading);
+        True(a.Status == FlightStatus.Controlled && s.Landed == 0);
+    }),
+    ("Performance profiles apply distinct rates to vectors and speed reductions", () =>
+    {
+        foreach (var (profile, turn, climb, descent, acceleration) in new[]
+        {
+            (AircraftPerformance.Light, 4.5, 2300d, 2400d, 3d),
+            (AircraftPerformance.Medium, 3d, 1800d, 1800d, 2d),
+            (AircraftPerformance.Heavy, 2.2, 1250d, 1350d, 1.3)
+        })
+        {
+            var outbound = One(performance: profile);
+            True(outbound.IssueVector("TEST1", 270, 6000, 250).Accepted);
+            Fly(outbound, 10);
+            var climbing = outbound.Find("TEST1");
+            Near(180 + turn * 10, climbing.Heading);
+            Near(3000 + climb / 6, climbing.Altitude);
+            Near(180 + acceleration * 10, climbing.Speed);
+
+            var inbound = One(altitude: 6000, speed: 220, performance: profile);
+            True(inbound.IssueVector("TEST1", 90, 3000, 180).Accepted);
+            Fly(inbound, 10);
+            var descending = inbound.Find("TEST1");
+            Near(180 - turn * 10, descending.Heading);
+            Near(6000 - descent / 6, descending.Altitude);
+            Near(220 - acceleration * 10, descending.Speed);
+        }
+        True(One().Find("TEST1").Performance == AircraftPerformance.Medium);
+    }),
+    ("Direct clearance captures fixes through close and wide turns", () =>
+    {
+        foreach (var profile in new[] { AircraftPerformance.Light, AircraftPerformance.Medium, AircraftPerformance.Heavy })
+        foreach (double distance in new[] { 0.30, 0.8, 1.5, 2.4, 4.0, 10.0 })
+        foreach (int radial in new[] { 0, 45, 90, 135, 180, 225, 270, 315 })
+        foreach (int heading in new[] { 0, 45, 90, 135, 180, 225, 270, 315 })
+        foreach (double speed in new[] { 120d, 300d })
+        {
+            // At 3600 seconds, distance in NM equals the knots passed to Advance.
+            Position start = Navigation.Advance(new Position(0, 8), radial, distance, 3600);
+            var s = One(start.East, start.North, heading, speed: speed, performance: profile);
+            var a = s.Find("TEST1");
+            True(s.ClearDirect("TEST1", "DUNES").Accepted);
+            for (int i = 0; i < 450 && a.DirectFix != null; i++) s.Advance(1);
+            if (a.DirectFix != null || !a.IsActive)
+                throw new Exception($"{profile.Name} missed DUNES at {distance} NM, radial {radial}, heading {heading}, {speed} kt.");
+        }
+    }),
+    ("Direct, vector and approach clearances replace the prior guidance only when valid", () =>
+    {
+        var s = One(0, 8, 180, 2400);
+        var a = s.Find("TEST1");
+        True(!s.ClearDirect("UNKNOWN", "HARBX").Accepted);
+        True(s.ClearDirect("TEST1", "HARBX").Accepted);
+        True(!s.ClearDirect("TEST1", "UNKNOWN").Accepted && a.DirectFix?.Name == "HARBX");
+        True(!s.IssueVector("TEST1", 361, 3000, 180).Accepted && a.DirectFix?.Name == "HARBX");
+        True(s.ClearDirect("TEST1", "INLET").Accepted && a.DirectFix?.Name == "INLET");
+        True(s.IssueVector("TEST1", 180, 2400, 180).Accepted && a.DirectFix == null);
+        True(s.ClearDirect("TEST1", "HARBX").Accepted);
+        True(s.ClearApproach("TEST1").Accepted && a.Status == FlightStatus.Approach && a.DirectFix == null);
+        s.Advance(10);
+        double altitude = a.Altitude;
+        double speed = a.Speed;
+        True(s.ClearDirect("TEST1", "INLET").Accepted && a.Status == FlightStatus.Controlled);
+        Near(altitude, a.TargetAltitude);
+        Near(speed, a.TargetSpeed);
+    }),
+    ("Manual vector cancels approach", () =>
+    {
+        var s = One(0, 8, 180, 2400, 180); s.ClearApproach("TEST1");
+        s.IssueVector("TEST1", 90, 3000, 200); True(s.Find("TEST1").Status == FlightStatus.Controlled);
+        s.Advance(1); Near(177, s.Find("TEST1").Heading);
+    }),
+    ("Accepted approach envelope produces a landing or go-around across sampled extremes", () =>
+    {
+        foreach (var profile in new[] { AircraftPerformance.Light, AircraftPerformance.Medium, AircraftPerformance.Heavy })
+        foreach (double x in new[] { -1.5, 0, 1.5 })
+        foreach (double y in new[] { 4d, 8d, 12d })
+        foreach (double h in new[] { 155d, 180d, 205d })
+        foreach (double offset in new[] { -900d, 0, 900d })
+        foreach (double v in new[] { 120d, 180d, 210d })
+        {
+            double a = y * 300 + offset;
+            var s = One(x, y, h, a, v, profile);
+            if (!s.ClearApproach("TEST1").Accepted) continue;
+            var flight = s.Find("TEST1");
+            for (int i = 0; i < 420 && flight.Status == FlightStatus.Approach; i++) s.Advance(1);
+            if (flight.Status != FlightStatus.Landed && flight.Status != FlightStatus.GoAround)
+                throw new Exception($"{profile.Name} failed approach x={x}, y={y}, h={h}, alt={a}, speed={v}");
+        }
+    }),
+    ("An unstable final goes around automatically, flies all legs, and can be resequenced to land", () =>
+    {
+        var s = One(-1.5, 4, 155, 300, 120, AircraftPerformance.Light);
+        True(s.ClearApproach("TEST1").Accepted);
+        var flight = s.Find("TEST1");
+        for (int i = 0; i < 120 && flight.Status == FlightStatus.Approach; i++) s.Advance(1);
+        True(flight.Status == FlightStatus.GoAround && flight.Position.North > 0);
+        True(s.Landed == 0 && s.Score == 0 && s.Runway18Status == RunwayStatus.Clear);
+        True(flight.DirectFix?.Name == "BAYMS" && flight.TargetAltitude == 3000);
+        var legs = new HashSet<string>();
+        for (int i = 0; i < 850 && flight.Status == FlightStatus.GoAround; i++)
+        {
+            legs.Add(flight.DirectFix!.Name);
+            s.Advance(1);
+        }
+        True(legs.SetEquals(new[] { "BAYMS", "SHELF", "RELAY" }));
+        True(flight.Status == FlightStatus.Controlled && flight.DirectFix == null && flight.Position.DistanceTo(new Position(8, 12)) < 0.35);
+        True(s.Messages.Count(message => message.Contains("GO-AROUND: unstable final")) == 1);
+        True(s.Messages.Any(message => message.Contains("ready for vectors")));
+        Near(0, flight.TargetHeading);
+        Near(3000, flight.Altitude);
+
+        True(s.IssueVector("TEST1", 270, 3300, 160).Accepted);
+        for (int i = 0; i < 240 && flight.Position.East > 0.9; i++) s.Advance(1);
+        True(s.IssueVector("TEST1", 180, 3300, 160).Accepted);
+        for (int i = 0; i < 150 && (flight.Position.North > 11.6 || Math.Abs(flight.Heading - 180) > 1); i++) s.Advance(1);
+        True(s.ClearApproach("TEST1").Accepted);
+        Fly(s, 360);
+        True(s.Landed == 1 && s.Score == 100);
+    }),
+    ("An instructed go-around releases its runway slot and accepts a sequencing vector", () =>
+    {
+        var s = new Simulation(new[]
+        {
+            new Aircraft("FIRST", new Position(0, 5), 180, 1500, 140),
+            new Aircraft("SECOND", new Position(0, 8), 180, 3000, 140)
+        }) { Paused = true };
+        True(!s.GoAround("FIRST").Accepted);
+        True(s.ClearApproach("FIRST").Accepted && !s.ClearApproach("SECOND").Accepted);
+        True(s.GoAround("FIRST").Accepted && s.ClearApproach("SECOND").Accepted);
+        True(!s.GoAround("FIRST").Accepted && !s.ClearApproach("FIRST").Accepted);
+        True(s.Find("FIRST").Status == FlightStatus.GoAround);
+        True(s.IssueVector("FIRST", 90, 3000, 180).Accepted);
+        True(s.Find("FIRST").Status == FlightStatus.Controlled && s.Find("FIRST").DirectFix == null);
+        True(s.Runway18Status == RunwayStatus.Clear && s.ElapsedSeconds == 0);
+    }),
+    ("Every performance profile completes the published missed approach route", () =>
+    {
+        foreach (var profile in new[] { AircraftPerformance.Light, AircraftPerformance.Medium, AircraftPerformance.Heavy })
+        {
+            var s = One(1.4, 10, 170, 3500, 200, profile);
+            True(s.ClearApproach("TEST1").Accepted && s.GoAround("TEST1").Accepted);
+            var flight = s.Find("TEST1");
+            Near(3500, flight.TargetAltitude);
+            for (int i = 0; i < 930 && flight.Status == FlightStatus.GoAround; i++) s.Advance(1);
+            True(flight.Status == FlightStatus.Controlled && flight.Position.DistanceTo(new Position(8, 12)) < 0.35);
+            Near(3500, flight.Altitude);
+            True(s.Landed == 0 && s.Exited == 0);
+        }
+    }),
+    ("Flying over runway without clearance does not land", () =>
+    {
+        var s = One(0, 1, 180, 100, 140); s.Advance(40);
+        True(s.Landed == 0); True(s.Find("TEST1").IsActive);
+    }),
+    ("Sector exit is counted once and rejects later commands", () =>
+    {
+        var s = One(29.99, 0, 90); s.Advance(1);
+        True(s.Exited == 1); True(s.Score == -50); True(s.Finished);
+        s.Advance(60); True(s.Exited == 1); True(!s.ClearApproach("TEST1").Accepted);
+    }),
+    ("Trails and message history remain bounded", () =>
+    {
+        var s = One(); s.IssueVector("TEST1", 0, 3000, 120); Fly(s, 120);
+        True(s.Find("TEST1").Trail.Count == 12);
+        for (int i = 0; i < 50; i++) s.IssueVector("MISSING", 0, 3000, 120);
+        True(s.Messages.Count == 30);
+    }),
+    ("Seeded arrival positions reproduce exactly and vary by seed", () =>
+    {
+        var first = Simulation.CoastalArrival(42);
+        var replay = Simulation.CoastalArrival(42);
+        var different = Simulation.CoastalArrival(43);
+        for (int i = 0; i < first.Aircraft.Count; i++)
+        {
+            var position = first.Aircraft[i].Position;
+            Near(position.East, replay.Aircraft[i].Position.East);
+            Near(position.North, replay.Aircraft[i].Position.North);
+            True(position.DistanceTo(different.Aircraft[i].Position) > 0);
+        }
+    }),
+    ("Randomized arrivals start inside the sector with horizontal separation", () =>
+    {
+        for (int seed = 0; seed < 256; seed++)
+        {
+            var shift = Simulation.CoastalArrival(seed);
+            True(shift.Aircraft.Count == 4 && shift.Conflicts.Count == 0 && shift.Score == 0);
+            for (int i = 0; i < shift.Aircraft.Count; i++)
+            {
+                var position = shift.Aircraft[i].Position;
+                True(Math.Abs(position.East) < 30 && Math.Abs(position.North) < 30);
+                for (int j = i + 1; j < shift.Aircraft.Count; j++)
+                    True(position.DistanceTo(shift.Aircraft[j].Position) >= Simulation.HorizontalSeparationNm);
+            }
+
+            True(shift.IssueVector("GULF21", 180, 3000, 180).Accepted);
+            while (shift.Find("GULF21").Position.North > 11 && shift.ElapsedSeconds < 240)
+                shift.Advance(1);
+            True(shift.ClearApproach("GULF21").Accepted);
+            Fly(shift, 420);
+            True(shift.Find("GULF21").Status == FlightStatus.Landed);
+        }
+    }),
+    ("Coastal shift can land all four arrivals without a separation breach", () =>
+    {
+        var shift = Simulation.CoastalArrival(49484);
+        var actions = new (int Time, string Flight, (int Heading, int Altitude, int Speed)? Vector)[]
+        {
+            (0, "GULF21", (180, 3000, 180)),
+            (0, "LONE42", (270, 7000, 170)),
+            (0, "COAST7", (0, 6000, 140)),
+            (0, "BAY315", (90, 9000, 140)),
+            (135, "GULF21", null),
+            (260, "BAY315", (180, 3000, 140)),
+            (264, "LONE42", (180, 3300, 170)),
+            (300, "COAST7", (90, 6000, 140)),
+            (400, "LONE42", null),
+            (625, "BAY315", null),
+            (770, "COAST7", (180, 3000, 140)),
+            (920, "COAST7", null),
+        };
+        int previousTime = 0;
+        foreach (var (time, callsign, vector) in actions)
+        {
+            Fly(shift, time - previousTime);
+            previousTime = time;
+            CommandResult result = vector is { } target
+                ? shift.IssueVector(callsign, target.Heading, target.Altitude, target.Speed)
+                : shift.ClearApproach(callsign);
+            if (!result.Accepted)
+            {
+                var flight = shift.Find(callsign);
+                throw new Exception($"At {time}s, {callsign} at {flight.Position.East:F2} E / {flight.Position.North:F2} N, {flight.Heading:F0}°, {flight.Altitude:F0} ft: {result.Message}");
+            }
+        }
+        Fly(shift, 420);
+        True(shift.Finished && shift.Landed == 4 && shift.Exited == 0);
+        True(shift.SeparationEvents == 0 && shift.Score == 400);
+    }),
+    ("Uncontrolled coastal shift ends with all four arrivals accounted for as exits", () =>
+    {
+        var shift = Simulation.CoastalArrival(49484);
+        Fly(shift, 1500);
+        True(shift.Finished && shift.Landed == 0 && shift.Exited == 4);
+        True(shift.Score == -200 - 25 * shift.SeparationEvents);
+        double finishTime = shift.ElapsedSeconds;
+        shift.Advance(60);
+        Near(finishTime, shift.ElapsedSeconds);
+    }),
+    ("Harbor Flow JSON reproduces seeded check-ins independent of frame timing", () =>
+    {
+        string json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "HarborFlow.json"));
+        var definition = ScenarioJson.Parse(json);
+        True(definition.Id == "harbor-flow" && definition.Name == "Harbor Flow" && definition.ArrivalCount == 6);
+        var first = definition.CreateSimulation(42);
+        var replay = definition.CreateSimulation(42);
+        var different = definition.CreateSimulation(43);
+        True(first.TotalFlights == 6 && first.PendingArrivals == 5 && first.Aircraft.Count == 1);
+        True(first.Find("GULF21").Position.DistanceTo(different.Find("GULF21").Position) > 0);
+        True(!first.TryGetNextArrival(out _));
+        Fly(first, 30);
+        True(first.TryGetNextArrival(out var notice) && notice.Callsign == "LONE42" && notice.Gate == "EAST" && notice.AtSeconds == 75);
+        Fly(first, 45);
+        replay.Advance(18.75, 4);
+        True(first.Aircraft.Count == 2 && first.PendingArrivals == 4 && first.TotalFlights == 6);
+        Near(75, first.ElapsedSeconds);
+        for (int i = 0; i < first.Aircraft.Count; i++)
+            Near(0, first.Aircraft[i].Position.DistanceTo(replay.Aircraft[i].Position));
+        True(first.Messages.SequenceEqual(replay.Messages));
+        Fly(first, 1500);
+        True(first.Finished && first.Exited == 6 && first.PendingArrivals == 0);
+        True(first.Find("GULF21").Performance == AircraftPerformance.Medium);
+        True(first.Find("LONE42").Performance == AircraftPerformance.Heavy);
+        True(first.Find("COAST7").Performance == AircraftPerformance.Light);
+    }),
+    ("Scenario profile is optional and unknown names are rejected", () =>
+    {
+        string json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "HarborFlow.json"));
+        var legacy = ScenarioJson.Parse(json.Replace("\"performance\": \"heavy\", ", "")).CreateSimulation(42);
+        Fly(legacy, 75);
+        True(legacy.Find("LONE42").Performance == AircraftPerformance.Medium);
+        Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("\"heavy\"", "\"unknown\"")));
+    }),
+    ("All three authored scenarios open on every difficulty across representative seeds", () =>
+    {
+        foreach (var (file, count) in new[] { ("NorthFeeder", 5), ("HarborFlow", 6), ("BusyBay", 7) })
+        {
+            var definition = ReadScenario(file);
+            True(definition.ArrivalCount == count);
+            foreach (var difficulty in Enum.GetValues<ShiftDifficulty>())
+            for (int seed = 0; seed < 64; seed++)
+            {
+                var s = definition.CreateSimulation(seed, difficulty);
+                True(s.TotalFlights == count && s.Aircraft.Count == 1 && s.Conflicts.Count == 0);
+            }
+        }
+        var harbor = ReadScenario("HarborFlow");
+        var relaxed = harbor.CreateSimulation(42, ShiftDifficulty.Relaxed);
+        var standard = harbor.CreateSimulation(42);
+        var expert = harbor.CreateSimulation(42, ShiftDifficulty.Expert);
+        Fly(relaxed, 75); Fly(standard, 75); Fly(expert, 75);
+        True(relaxed.Find("LONE42") == null);
+        Near(75, standard.Find("LONE42").CheckInSeconds);
+        Near(64, expert.Find("LONE42").CheckInSeconds);
+        True(harbor.NoticeSeconds(ShiftDifficulty.Relaxed) == 60 && harbor.NoticeSeconds(ShiftDifficulty.Expert) == 30);
+    }),
+    ("North Feeder and Busy Bay can land every arrival in a standard shift", () =>
+    {
+        foreach (string file in new[] { "NorthFeeder", "BusyBay" })
+        {
+            var s = ReadScenario(file).CreateSimulation(42);
+            var vectored = new HashSet<string>();
+            while (!s.Finished && s.ElapsedSeconds < 1200)
+            {
+                foreach (var flight in s.Aircraft)
+                {
+                    if (!flight.IsActive || flight.Status == FlightStatus.Approach) continue;
+                    if (vectored.Add(flight.Callsign))
+                        True(s.IssueVector(flight.Callsign, flight.Heading, 3300, 180).Accepted);
+                    if (flight.Position.North <= 11.9 && flight.Position.North > 9 && Math.Abs(flight.Position.East) <= 1.5)
+                        s.ClearApproach(flight.Callsign);
+                }
+                s.Advance(1);
+            }
+            if (!s.Finished || s.ElapsedSeconds < 600 || s.Landed != s.TotalFlights || s.SeparationEvents != 0)
+                throw new Exception($"{file} at {s.ElapsedSeconds}s: {s.Landed}/{s.TotalFlights} landed, {s.Exited} exits, " +
+                    $"{s.SeparationEvents} breaches. " + string.Join(", ", s.Aircraft.Select(f => $"{f.Callsign} {f.Status} {f.Position.East:0.0}/{f.Position.North:0.0}")));
+        }
+    }),
+    ("Harbor Flow can land all six arrivals in a standard shift", () =>
+    {
+        var s = ReadScenario("HarborFlow").CreateSimulation(42);
+        var routed = new HashSet<string>();
+        var turned = new HashSet<string>();
+        var intercepts = new Dictionary<string, (int North, int Speed, double Turn)>
+        {
+            ["LONE42"] = (9, 260, 1.2),
+            ["COAST7"] = (8, 255, 0.65),
+            ["BAY315"] = (9, 175, 0.45),
+            ["WAVE64"] = (9, 170, 0.65)
+        };
+        while (!s.Finished && s.ElapsedSeconds < 1200)
+        {
+            foreach (Aircraft flight in s.Aircraft)
+            {
+                if (flight.Status != FlightStatus.Controlled) continue;
+                if (routed.Add(flight.Callsign))
+                {
+                    if (intercepts.TryGetValue(flight.Callsign, out var intercept))
+                        True(s.IssueVector(flight.Callsign, Navigation.Bearing(flight.Position, new Position(0, intercept.North)),
+                            2600, intercept.Speed).Accepted);
+                    else if (flight.Callsign == "JETTY8")
+                        True(s.IssueVector(flight.Callsign, 0, 4600, 120).Accepted);
+                }
+                if (intercepts.TryGetValue(flight.Callsign, out var vector) &&
+                    Math.Abs(flight.Position.East) <= vector.Turn && turned.Add(flight.Callsign))
+                    True(s.IssueVector(flight.Callsign, 180, 2400, 180).Accepted);
+                if (flight.Callsign == "JETTY8" && s.ElapsedSeconds - flight.CheckInSeconds >= 115 && turned.Add(flight.Callsign))
+                    True(s.IssueVector(flight.Callsign, 180, 3000, 120).Accepted);
+                if ((flight.Callsign == "GULF21" || turned.Contains(flight.Callsign)) &&
+                    flight.Position.North <= 11.5 && flight.Position.North >= 4.5 &&
+                    Math.Abs(flight.Position.East) < 1.05 && Math.Abs(flight.Heading - 180) < 10 && flight.Speed <= 205)
+                    s.ClearApproach(flight.Callsign);
+            }
+            s.Advance(1);
+        }
+        if (!s.Finished || s.Landed != 6 || s.SeparationEvents != 0)
+            throw new Exception($"Harbor Flow: {s.Landed}/6 landed, {s.SeparationEvents} breaches. " +
+                string.Join(", ", s.Aircraft.Select(f => $"{f.Callsign} {f.Status} {f.CompletionSeconds:0}s " +
+                    $"{f.Position.East:0.0}/{f.Position.North:0.0}")) + " " + string.Join(" / ",
+                    s.Messages.Where(m => m.Contains("SEPARATION") || m.Contains("landed"))));
+    }),
+    ("Versioned progress preserves checkpoint commands, results, and a usable backup", () =>
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"atc-progress-{Guid.NewGuid():N}.json");
+        try
+        {
+            var file = new ProgressFile(path);
+            var data = file.Load();
+            var definition = new ScenarioDefinition("replay", "Replay", 45, new[]
+            {
+                new ScenarioArrival("ONE", 0, "NORTH", new Position(0, 10), 180, 3000, 180)
+            });
+            var original = definition.CreateSimulation(73, ShiftDifficulty.Expert);
+            True(original.IssueVector("ONE", 180, 3000, 180).Accepted);
+            True(original.ClearApproach("ONE").Accepted);
+            Fly(original, 9);
+            True(original.GoAround("ONE").Accepted);
+            True(original.ClearDirect("ONE", "HARBX").Accepted);
+            original.Advance(12.5, 2);
+            var entry = data.GetOrCreate(definition.Id, ShiftDifficulty.Expert);
+            entry.Checkpoint = original.CreateCheckpoint(73);
+            file.Save(data);
+            var loaded = new ProgressFile(path).Load();
+            var restored = loaded.Find(definition.Id, ShiftDifficulty.Expert).Checkpoint.Restore(definition, ShiftDifficulty.Expert);
+            True(restored.Paused && restored.ElapsedTicks == original.ElapsedTicks && restored.RecordedCommandCount == 4);
+            True(restored.GoArounds == 1 && restored.Find("ONE").GoArounds == 1);
+            Near(0, restored.Find("ONE").Position.DistanceTo(original.Find("ONE").Position));
+            Near(original.Find("ONE").Altitude, restored.Find("ONE").Altitude);
+            True(restored.Find("ONE").DirectFix == original.Find("ONE").DirectFix);
+            True(restored.Messages.SequenceEqual(original.Messages));
+            True(loaded.Find(definition.Id, ShiftDifficulty.Standard) == null);
+
+            var completed = One(0, 8, 180, 2400, 180);
+            True(completed.ClearApproach("TEST1").Accepted);
+            Fly(completed, 240);
+            loaded.Find(definition.Id, ShiftDifficulty.Expert).RecordResult(completed);
+            file.Save(loaded);
+            var saved = new ProgressFile(path).Load().Find(definition.Id, ShiftDifficulty.Expert);
+            True(saved.Completed == 1 && saved.CleanShifts == 1 && saved.BestScore == 100 && saved.Checkpoint == null);
+            File.WriteAllText(path, "{truncated");
+            var recovery = new ProgressFile(path);
+            var backup = recovery.Load();
+            True(recovery.CanWrite && recovery.LoadNotice.Contains("backup"));
+            True(backup.Find(definition.Id, ShiftDifficulty.Expert).Checkpoint.Seed == 73);
+            recovery.Save(loaded);
+            True(new ProgressFile(path).Load().Find(definition.Id, ShiftDifficulty.Expert).Completed == 1);
+            string future = File.ReadAllText(path).Replace("\"Version\":1", "\"Version\":2");
+            File.WriteAllText(path, future);
+            var newer = new ProgressFile(path);
+            newer.Load();
+            True(!newer.CanWrite && newer.LoadNotice.Contains("version 2"));
+            newer.Save(data);
+            True(File.ReadAllText(path) == future);
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(path + ".bak");
+        }
+    }),
+    ("Malformed scenario JSON, missing fields, incompatible versions, and invalid entries are rejected", () =>
+    {
+        string json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "HarborFlow.json"));
+        Throws<FormatException>(() => ScenarioJson.Parse("{"));
+        Throws<FormatException>(() => ScenarioJson.Parse(json + "garbage"));
+        Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("\"version\": 1", "\"version\": 2")));
+        Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("\"eastNm\": 0,", "")));
+        Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("\"northNm\": 17.5", "\"northNm\": 30")));
+        Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("JETTY8", "gulf21")));
+        Throws<ArgumentException>(() => new ScenarioDefinition("unsafe", "Unsafe entry", 30, new[]
+        {
+            new ScenarioArrival("EARLY", 0, "WEST", new Position(-5, 10), 90, 3000, 180),
+            new ScenarioArrival("LATE", 60, "EAST", new Position(0, 10), 270, 3000, 180)
+        }));
+    }),
+    ("An empty sector remains open for announced traffic and emits check-in exactly at its tick", () =>
+    {
+        var definition = new ScenarioDefinition("later", "Delayed traffic", 10, new[]
+        {
+            new ScenarioArrival("LATE1", 30, "EAST", new Position(15, 10), 270, 3000, 180)
+        });
+        var shift = definition.CreateSimulation(0);
+        True(!shift.Finished && shift.Aircraft.Count == 0 && shift.Find("LATE1") == null);
+        shift.Paused = true;
+        shift.Advance(30, 4);
+        Near(0, shift.ElapsedSeconds);
+        shift.Paused = false;
+        shift.Advance(20);
+        True(shift.TryGetNextArrival(out var notice) && notice.Callsign == "LATE1" && !notice.Holding);
+        shift.Advance(9.9);
+        True(shift.Aircraft.Count == 0);
+        shift.Advance(0.1);
+        True(shift.Aircraft.Count == 1 && shift.PendingArrivals == 0 && !shift.TryGetNextArrival(out _));
+        Near(15, shift.Find("LATE1").Position.East);
+        True(shift.Messages.Count(message => message.Contains("LATE1 checked in")) == 1);
+    }),
+    ("A blocked arrival holds once, while another gate can release traffic independently", () =>
+    {
+        var definition = new ScenarioDefinition("hold", "Entry hold", 20, new[]
+        {
+            new ScenarioArrival("EARLY", 0, "CENTER", new Position(0, 0), 90, 3000, 180),
+            new ScenarioArrival("BLOCKED", 120, "NORTH", new Position(0, 4), 180, 3000, 180),
+            new ScenarioArrival("OTHER", 120, "WEST", new Position(-22, 18), 90, 5000, 180)
+        });
+        var shift = definition.CreateSimulation(0);
+        True(shift.IssueVector("EARLY", 0, 3000, 180).Accepted);
+        Fly(shift, 120);
+        True(shift.Find("BLOCKED") == null && shift.Find("OTHER") != null && shift.PendingArrivals == 1);
+        True(shift.TryGetNextArrival(out var hold) && hold.Holding && hold.Callsign == "BLOCKED");
+        Fly(shift, 90);
+        True(shift.Find("BLOCKED") != null && shift.PendingArrivals == 0 && shift.SeparationEvents == 0);
+        True(shift.Messages.Count(message => message.Contains("BLOCKED holding")) == 1);
+        True(shift.Messages.Count(message => message.Contains("BLOCKED checked in")) == 1);
+    }),
+    ("Rejects duplicate callsigns and invalid initial values", () =>
+    {
+        Throws<ArgumentException>(() => new Simulation(Array.Empty<Aircraft>()));
+        Throws<ArgumentException>(() => new Simulation(new[] { new Aircraft("A", new Position(), 0, 3000, 180), new Aircraft("a", new Position(), 0, 3000, 180) }));
+        Throws<ArgumentOutOfRangeException>(() => new Aircraft("A", new Position(double.NaN, 0), 0, 3000, 180));
+        Throws<ArgumentOutOfRangeException>(() => new Aircraft("A", new Position(), 0, -1, 180));
+    })
+};
+int failures = 0;
+foreach (var check in checks)
+{
+    try { check.Run(); Console.WriteLine("PASS " + check.Name); }
+    catch (Exception e) { failures++; Console.Error.WriteLine("FAIL " + check.Name + ": " + e.Message); }
+}
+Console.WriteLine($"\n{checks.Length - failures}/{checks.Length} checks passed.");
+return failures == 0 ? 0 : 1;
+
+static Simulation One(double x = 0, double y = 20, double heading = 180, double altitude = 3000,
+    double speed = 180, AircraftPerformance? performance = null)
+    => new(new[] { new Aircraft("TEST1", new Position(x, y), heading, altitude, speed, performance) });
+static ScenarioDefinition ReadScenario(string asset) =>
+    ScenarioJson.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, asset + ".json")));
+static Simulation Pair(double horizontal, double vertical) => new(new[]
+{
+    new Aircraft("TEST1", new Position(0, 20), 180, 3000, 180),
+    new Aircraft("TEST2", new Position(horizontal, 20), 180, 3000 + vertical, 180)
+});
+static void Fly(Simulation s, int seconds) { for (int i = 0; i < seconds; i++) s.Advance(1); }
+static void Near(double expected, double actual)
+{ if (Math.Abs(expected - actual) > 1e-7) throw new Exception($"Expected {expected}, got {actual}."); }
+static void True(bool condition) { if (!condition) throw new Exception("Condition failed."); }
+static void Throws<T>(Action action) where T : Exception
+{
+    try { action(); } catch (T) { return; }
+    throw new Exception("Expected " + typeof(T).Name);
+}

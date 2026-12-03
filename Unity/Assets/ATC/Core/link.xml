@@ -1,0 +1,10 @@
+<linker>
+  <assembly fullname="ATC.Core">
+    <type fullname="ATC.Core.ScenarioJsonDocument" preserve="all" />
+    <type fullname="ATC.Core.ScenarioJsonArrival" preserve="all" />
+    <type fullname="ATC.Core.ProgressDocument" preserve="all" />
+    <type fullname="ATC.Core.ShiftProgress" preserve="all" />
+    <type fullname="ATC.Core.ShiftCheckpoint" preserve="all" />
+    <type fullname="ATC.Core.ShiftCommand" preserve="all" />
+  </assembly>
+</linker>

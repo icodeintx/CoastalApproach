@@ -1,0 +1,12 @@
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]in/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+Builds/
+Artifacts/
+.vs/
+*.csproj.user
+*.slnx.user
+*.log

@@ -1,0 +1,45 @@
+.atc-button {
+    background-color: #182f3b;
+    color: #dfebef;
+    border-color: #365361;
+    border-width: 1px;
+    border-radius: 3px;
+    padding-left: 5px;
+    padding-right: 5px;
+    -unity-font-style: bold;
+}
+
+.unity-button.atc-button:hover,
+.unity-button.atc-button:focus {
+    background-color: #244654;
+    border-color: #6fe8da;
+}
+
+.unity-button.atc-button:active,
+.unity-button.atc-button.selected {
+    background-color: #244c51;
+    border-color: #6fe8da;
+    color: #aff8ed;
+}
+
+.unity-button.atc-button:disabled {
+    background-color: #152630;
+    border-color: #2c414c;
+    color: #a1b2ba;
+    opacity: 0.6;
+}
+
+.atc-field .unity-text-field__input {
+    background-color: #0a171e;
+    color: #dfebef;
+    border-color: #4c6774;
+    border-width: 1px;
+    border-radius: 3px;
+    -unity-text-align: middle-center;
+    --unity-cursor-color: #dfebef;
+    --unity-selection-color: #387783;
+}
+
+.atc-field .unity-text-field__input:focus {
+    border-color: #6fe8da;
+}

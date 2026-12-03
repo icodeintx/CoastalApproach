@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "busy-bay",
+  "name": "Busy Bay",
+  "advanceNoticeSeconds": 40,
+  "arrivals": [
+    { "callsign": "BAY302", "performance": "medium", "atSeconds": 0, "gate": "NORTHWEST", "eastNm": -5, "northNm": 19.5, "heading": 155, "altitudeFt": 3300, "speedKt": 195, "jitterNm": 0.35 },
+    { "callsign": "OCEAN64", "performance": "heavy", "atSeconds": 110, "gate": "NORTHEAST", "eastNm": 5, "northNm": 19.5, "heading": 205, "altitudeFt": 3900, "speedKt": 210, "jitterNm": 0.35 },
+    { "callsign": "TERN7", "performance": "light", "atSeconds": 236, "gate": "NORTH", "eastNm": -0.3, "northNm": 20.5, "heading": 180, "altitudeFt": 3500, "speedKt": 185, "jitterNm": 0.35 },
+    { "callsign": "COAST44", "performance": "medium", "atSeconds": 360, "gate": "NORTHEAST", "eastNm": 5, "northNm": 19.5, "heading": 205, "altitudeFt": 3400, "speedKt": 195, "jitterNm": 0.35 },
+    { "callsign": "CAPE88", "performance": "heavy", "atSeconds": 487, "gate": "NORTHWEST", "eastNm": -5, "northNm": 19.5, "heading": 155, "altitudeFt": 3900, "speedKt": 205, "jitterNm": 0.35 },
+    { "callsign": "JETTY2", "performance": "light", "atSeconds": 614, "gate": "NORTHEAST", "eastNm": 5, "northNm": 19.5, "heading": 205, "altitudeFt": 3400, "speedKt": 190, "jitterNm": 0.35 },
+    { "callsign": "REEF16", "performance": "heavy", "atSeconds": 795, "gate": "NORTH", "eastNm": 0.3, "northNm": 17, "heading": 180, "altitudeFt": 4700, "speedKt": 190, "jitterNm": 0.35 }
+  ]
+}
