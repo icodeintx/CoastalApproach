@@ -18,6 +18,7 @@ namespace ATC.Core
         private double takeoffElapsed;
         private bool followsExitRoute;
         public int MissedApproachLeg { get; private set; } = -1;
+        public RunwayEnd AssignedRunway { get; private set; } = RunwayEnd.Runway18;
         public string Callsign { get; }
         public AircraftPerformance Performance { get; }
         public Position Position { get; private set; }
@@ -99,11 +100,23 @@ namespace ATC.Core
             Status = DepartureGate == null ? FlightStatus.Controlled : FlightStatus.Departure;
         }
 
-        internal void BeginTakeoff()
+        internal void BeginTakeoff(RunwayEnd runway)
         {
-            Position = default;
+            AssignedRunway = runway;
+            Position = runway.Threshold();
+            Heading = TargetHeading = runway.Course();
             TargetSpeed = Performance.LiftoffKnots;
             Status = FlightStatus.TakingOff;
+        }
+
+        internal void SetHoldingRunway(RunwayEnd runway)
+        {
+            if (AssignedRunway == runway) return;
+            AssignedRunway = runway;
+            Position = runway.AtDistance(0, -0.75);
+            Heading = TargetHeading = runway.Course();
+            trail.Clear();
+            trail.Add(Position);
         }
 
         internal void ResumeExitRoute()
@@ -125,10 +138,10 @@ namespace ATC.Core
 
         internal void BeginGoAround()
         {
-            Assign(180, Math.Max(3000, Altitude), 180);
+            Assign(AssignedRunway.Course(), Math.Max(3000, Altitude), 180);
             Status = FlightStatus.GoAround;
             MissedApproachLeg = 0;
-            GuideToFix(ApproachFix.Runway18Missed[0]);
+            GuideToFix(AssignedRunway.MissedFixes()[0]);
         }
 
         private void GuideToFix(ApproachFix fix)
@@ -150,8 +163,9 @@ namespace ATC.Core
         private double HeadingTo(Position waypoint) =>
             Wind.HeadingForTrack(Navigation.Bearing(Position, waypoint), Airspeed);
 
-        internal void ClearApproach()
+        internal void ClearApproach(RunwayEnd runway)
         {
+            AssignedRunway = runway;
             DirectFix = null;
             directTurn = 0;
             finalElapsed = 0;
@@ -160,15 +174,15 @@ namespace ATC.Core
 
         internal void Land() => Status = FlightStatus.Landed;
 
-        internal int PredictLandingStep()
+        internal int PredictLandingStep(RunwayEnd runway)
         {
             var motion = new Motion(this);
             const int maximumSteps = (int)(FinalTimeLimitSeconds / Simulation.StepSeconds);
             for (int step = 1; step <= maximumSteps; step++)
             {
                 double previousNorth = motion.Position.North;
-                AdvanceOnFinal(ref motion, Simulation.StepSeconds);
-                ApproachOutcome outcome = AssessFinal(previousNorth, motion);
+                AdvanceOnFinal(ref motion, runway, Simulation.StepSeconds);
+                ApproachOutcome outcome = AssessFinal(previousNorth, motion, runway);
                 if (outcome != ApproachOutcome.Continuing)
                     return outcome == ApproachOutcome.Touchdown ? step : 0;
                 if (!Simulation.IsInSector(motion.Position)) return 0;
@@ -183,8 +197,8 @@ namespace ATC.Core
             {
                 takeoffElapsed = Math.Min(Performance.TakeoffRollSeconds, takeoffElapsed + seconds);
                 Speed = Performance.LiftoffKnots * takeoffElapsed / Performance.TakeoffRollSeconds;
-                Position = new Position(0, -Speed * takeoffElapsed / 7200);
-                GroundVelocity = new Position(0, -Speed);
+                Position = AssignedRunway.AtDistance(-Speed * takeoffElapsed / 7200);
+                GroundVelocity = default(Wind).GroundVelocity(Heading, Speed);
                 if (takeoffElapsed + 1e-8 >= Performance.TakeoffRollSeconds)
                 {
                     Status = FlightStatus.Departure;
@@ -201,15 +215,16 @@ namespace ATC.Core
             if (Status == FlightStatus.Approach)
             {
                 finalElapsed += seconds;
-                (TargetHeading, TargetAltitude) = AdvanceOnFinal(ref motion, seconds);
+                (TargetHeading, TargetAltitude) = AdvanceOnFinal(ref motion, AssignedRunway, seconds);
                 TargetSpeed = FinalSpeedKnots;
             }
             else
             {
-                if (DepartureGate != null && Position.North <= -ExitGate.InitialClimbNm)
+                if (DepartureGate != null && AssignedRunway.DistanceToThreshold(Position.North) <= -ExitGate.InitialClimbNm)
                     InitialClimbComplete = true;
                 if (followsExitRoute)
-                    TargetHeading = InitialClimbComplete ? HeadingTo(DepartureGate.Position) : Wind.HeadingForTrack(180, Airspeed);
+                    TargetHeading = InitialClimbComplete ? HeadingTo(DepartureGate.Position) :
+                        Wind.HeadingForTrack(AssignedRunway.Course(), Airspeed);
                 if (DirectFix != null)
                 {
                     TargetHeading = HeadingTo(DirectFix.Position);
@@ -237,17 +252,18 @@ namespace ATC.Core
                 MissedApproachLeg = -1;
             }
             if (Status != FlightStatus.Approach) return ApproachOutcome.Continuing;
-            ApproachOutcome outcome = AssessFinal(previousNorth, motion);
+            ApproachOutcome outcome = AssessFinal(previousNorth, motion, AssignedRunway);
             return outcome == ApproachOutcome.Continuing && finalElapsed + 1e-8 >= FinalTimeLimitSeconds
                 ? ApproachOutcome.Missed : outcome;
         }
 
-        private (double Heading, double Altitude) AdvanceOnFinal(ref Motion motion, double seconds)
+        private (double Heading, double Altitude) AdvanceOnFinal(ref Motion motion, RunwayEnd runway, double seconds)
         {
-            double track = Navigation.Bearing(motion.Position, new Position(0, motion.Position.North - 1.5));
+            double distance = runway.DistanceToThreshold(motion.Position.North);
+            double track = Navigation.Bearing(motion.Position, runway.AtDistance(distance - 1.5));
             double nextAirspeed = Navigation.MoveTowards(motion.Speed, FinalSpeedKnots, Performance.AccelerationKnotsPerSecond * seconds);
             double heading = Wind.HeadingForTrack(track, nextAirspeed);
-            double altitude = Math.Max(0, motion.Position.North * 300);
+            double altitude = Math.Max(0, distance * 300);
             AdvanceMotion(ref motion, heading, altitude, FinalSpeedKnots, 0, seconds);
             return (heading, altitude);
         }
@@ -268,16 +284,16 @@ namespace ATC.Core
                 Navigation.AdvanceWithVelocity(motion.Position, motion.GroundVelocity, seconds);
         }
 
-        private ApproachOutcome AssessFinal(double previousNorth, Motion motion)
+        private ApproachOutcome AssessFinal(double previousNorth, Motion motion, RunwayEnd runway)
         {
             double lateral = Math.Abs(motion.Position.East);
             double track = Wind.IsCalm ? motion.Heading : Navigation.Bearing(default, motion.GroundVelocity);
             double groundSpeed = Wind.IsCalm ? motion.Speed : motion.GroundVelocity.DistanceTo(default);
-            double alignment = Math.Abs(Navigation.HeadingDelta(track, 180));
-            double distance = motion.Position.North;
+            double alignment = Math.Abs(Navigation.HeadingDelta(track, runway.Course()));
+            double distance = runway.DistanceToThreshold(motion.Position.North);
             if (distance <= 0)
             {
-                return previousNorth > 0 && lateral <= 0.3 && alignment <= 15 &&
+                return runway.DistanceToThreshold(previousNorth) > 0 && lateral <= 0.3 && alignment <= 15 &&
                     motion.Altitude <= 200 && motion.Speed <= 160 && groundSpeed <= 160 ? ApproachOutcome.Touchdown : ApproachOutcome.Missed;
             }
             if (distance <= StabilityGateNm && (lateral > 0.35 || alignment > 15 || motion.Speed > 165 || groundSpeed > 165 ||
@@ -308,12 +324,13 @@ namespace ATC.Core
             if (Status == FlightStatus.GoAround)
             {
                 int nextLeg = MissedApproachLeg + 1;
-                if (nextLeg < ApproachFix.Runway18Missed.Count)
+                IReadOnlyList<ApproachFix> route = AssignedRunway.MissedFixes();
+                if (nextLeg < route.Count)
                 {
                     MissedApproachLeg = nextLeg;
-                    GuideToFix(ApproachFix.Runway18Missed[nextLeg]);
+                    GuideToFix(route[nextLeg]);
                 }
-                else Assign(Wind.HeadingForTrack(0, TargetSpeed), TargetAltitude, TargetSpeed);
+                else Assign(Wind.HeadingForTrack(Navigation.Normalize(AssignedRunway.Course() + 180), TargetSpeed), TargetAltitude, TargetSpeed);
                 return;
             }
             DirectFix = null;

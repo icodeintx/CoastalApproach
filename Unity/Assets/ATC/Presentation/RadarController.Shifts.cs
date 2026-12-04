@@ -20,7 +20,7 @@ namespace ATC.Presentation
             "Sequence arrivals from the north and leave room between touchdowns.",
             "Bring mixed traffic in from five gates and build a landing sequence.",
             "Merge faster arrivals from both sides of final while keeping the runway moving.",
-            "Share runway 18 between incoming traffic and departures headed for the exit gates."
+            "Share the runway between incoming traffic and departures headed for the exit gates."
         };
         private static readonly (string Label, int Width)[] DebriefColumns =
         {

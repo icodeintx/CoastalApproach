@@ -33,9 +33,9 @@ namespace ATC.Presentation
         private RadarScope scope;
         private ScrollView stripList;
         private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
-        private Button resumeDepartureButton;
+        private Button resumeDepartureButton, runwayChangeButton;
         private Label directLabel;
-        private Label windLabel, groundReadout;
+        private Label windLabel, groundReadout, activeRunwayLabel;
         private Label clock, clearanceTitle, guidance, feedback, overlayTitle, overlayBody, arrivalStatus;
         private Button primaryOverlay, secondaryOverlay, thirdOverlay;
         private Action primaryAction, secondaryAction, thirdAction;
@@ -131,8 +131,8 @@ namespace ATC.Presentation
         {
             game = Place(canvas, new VisualElement(), 0, 0, 1440, 900);
             AddLabel(game, "COASTAL APPROACH", 24, 19, 650, 36, 30, Cyan, true);
-            AddLabel(game, "BAY FIELD   /   RUNWAY 18", 24, 62, 460, 24, 15, Muted);
-            windLabel = AddLabel(game, "", 271, 62, 340, 24, 15, Cyan, true);
+            activeRunwayLabel = AddLabel(game, "", 24, 62, 286, 24, 15, Muted);
+            windLabel = AddLabel(game, "", 318, 62, 290, 24, 15, Cyan, true);
             clock = AddLabel(game, "", 632, 28, 780, 28, 17, Color.white, true);
             pauseButton = AddButton(game, "PAUSE", 632, 61, 111, 35, TogglePause);
             timeButton = AddButton(game, "TIME 1x", 751, 61, 102, 35, CycleTime);
@@ -148,6 +148,9 @@ namespace ATC.Presentation
             VisualElement sidebar = Place(game, new VisualElement(), 898, 116, 518, 740);
             sidebar.style.backgroundColor = Panel;
             AddLabel(sidebar, "FLIGHT STRIPS", 18, 11, 300, 29, 16, Muted, true);
+            runwayChangeButton = AddButton(sidebar, "", 207, 12, 176, 28,
+                () => Report(simulation.ChangeRunway(OtherRunway)), 13);
+            runwayChangeButton.tooltip = "Reverse runway direction. Aircraft cleared for final will fly their current missed approach.";
             AddButton(sidebar, "RESTART", 390, 12, 110, 28, RestartShift, 13);
             arrivalStatus = AddLabel(sidebar, "", 18, 42, 482, 23, 13, Amber, true);
             stripList = Place(sidebar, new ScrollView(ScrollViewMode.Vertical), 18, 48, 482, 134);
@@ -175,8 +178,9 @@ namespace ATC.Presentation
             directLabel = AddLabel(sidebar, "DIRECT TO", 18, 401, 94, 34, 13, Muted, true);
             for (int i = 0; i < directButtons.Length; i++)
             {
-                string fix = ApproachFix.Runway18[i].Name;
-                directButtons[i] = AddButton(sidebar, fix, 111 + 131 * i, 405, 127, 31, () => IssueDirect(fix), 13);
+                int fixIndex = i;
+                directButtons[i] = AddButton(sidebar, "", 111 + 131 * i, 405, 127, 31,
+                    () => IssueDirect(simulation.ActiveRunway.ArrivalFixes()[fixIndex].Name), 13);
             }
 
             resumeDepartureButton = AddButton(sidebar, "RESUME EXIT ROUTE", 111, 405, 258, 31,
@@ -305,6 +309,9 @@ namespace ATC.Presentation
             else if (Time.unscaledTime >= nextCheckpointTime) SaveActiveCheckpoint();
         }
 
+        private RunwayEnd OtherRunway => simulation.ActiveRunway == RunwayEnd.Runway18
+            ? RunwayEnd.Runway36 : RunwayEnd.Runway18;
+
         private void Refresh()
         {
             Aircraft flight = selection.Flight;
@@ -329,8 +336,16 @@ namespace ATC.Presentation
             SetVisible(directLabel, !departure);
             SetVisible(resumeDepartureButton, departure);
             resumeDepartureButton.SetEnabled(departure && vectorAvailable && !flight.FollowsExitRoute);
-            foreach (Button button in directButtons)
+            RunwayEnd runway = simulation.ActiveRunway;
+            activeRunwayLabel.text = $"BAY FIELD   /   RUNWAY {runway.Designator()} ACTIVE";
+            runwayChangeButton.text = $"SWITCH TO RWY {OtherRunway.Designator()}";
+            SetVisible(runwayChangeButton, lesson == null);
+            runwayChangeButton.SetEnabled(!simulation.Finished);
+            IReadOnlyList<ApproachFix> fixes = runway.ArrivalFixes();
+            for (int i = 0; i < directButtons.Length; i++)
             {
+                Button button = directButtons[i];
+                button.text = fixes[i].Name;
                 SetVisible(button, !departure);
                 button.SetEnabled(active && !departure && allowsDirect);
             }
@@ -355,12 +370,12 @@ namespace ATC.Presentation
             assignedValues[2].text = flight == null ? "—" : $"{flight.TargetSpeed:0}";
 
             guidance.text = departure ? DepartureGuidance(flight) : flight?.Status == FlightStatus.GoAround
-                ? $"Following the missed approach via {flight.DirectFix.Name}. Vector now or resequence from RELAY."
+                ? $"Following RWY {flight.AssignedRunway.Designator()} missed approach via {flight.DirectFix.Name}. Vector now or resequence after the route."
                 : lesson?.Prompt ?? (helpOpen
                 ? "Keep 3 NM horizontal OR 1,000 ft vertical spacing. N selects next, V edits vector, Ctrl+Enter sends it, A clears approach, P pauses, and Home centers the map."
                 : simulation.DepartureCount > 0
-                    ? "Sequence landings and takeoffs on runway 18, then hand off departures at their exit gates."
-                    : "Land all arrivals without a loss of separation. Runway 18 capture is between HARBX and INLET.");
+                    ? $"Sequence landings and takeoffs on runway {runway.Designator()}, then hand off departures at their exit gates."
+                    : $"Land all arrivals without a loss of separation. Runway {runway.Designator()} capture is between {fixes[0].Name} and {fixes[2].Name}.");
             bool quiz = lesson?.Current == TrainingLesson.Step.Separation;
             SetVisible(answerA, quiz);
             SetVisible(answerB, quiz);
@@ -380,9 +395,9 @@ namespace ATC.Presentation
             if (flight.Status == FlightStatus.HandedOff) return $"Transferred via {flight.DepartureGate.Name}.";
             if (flight.Status == FlightStatus.Exited) return $"Left the sector without a handoff at {flight.DepartureGate.Name}.";
             if (flight.Status == FlightStatus.HoldingShort)
-                return $"Holding short of runway 18 for {flight.DepartureGate.Name}. Use Clear Takeoff when there is a gap in arrivals.";
+                return $"Holding short of runway {simulation.ActiveRunway.Designator()} for {flight.DepartureGate.Name}. Use Clear Takeoff when there is a gap in arrivals.";
             if (flight.Status == FlightStatus.TakingOff)
-                return $"Runway 18 in use. After liftoff, climb to 5,000 ft and fly to {flight.DepartureGate.Name}.";
+                return $"Runway {flight.AssignedRunway.Designator()} in use. After liftoff, climb to 5,000 ft and fly to {flight.DepartureGate.Name}.";
             if (simulation.CanHandOff(flight))
                 return $"Ready for handoff at {flight.DepartureGate.Name}. Use Hand Off to transfer the flight.";
             return $"Exit gate {flight.DepartureGate.Name}. Hand off within 3 NM at or above 4,000 ft, on course through the gate.";

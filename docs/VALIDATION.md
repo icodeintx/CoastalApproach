@@ -44,6 +44,10 @@ The Windows player restored a Bay Operations checkpoint at 10:20. CAPE12 handed 
 
 The wind-enabled Bay Operations replay with seed 42 completed under wind from 250° at 20 kt with three landings, two handoffs, zero separation breaches, and 500 points. Separate checks cover crosswind drift, headwind and tailwind groundspeeds, wind-adjusted alerts and sector exits, a crabbed crosswind landing, a tailwind go-around, landing reservations, direct-to capture, and restoration of both calm and windy checkpoints.
 
+The runway-change checks switch at less than 0.4 NM on runway 18 final, verify that the aircraft flies all three original missed-approach legs, and test the reverse switch and northbound descent forecasts. A windy mixed-traffic replay switches to runway 36 for a landing and takeoff, verifies shared runway protection, hands off the departure, and resequences the missed arrival to runway 18. The shift finishes with two landings, one handoff, one go-around, zero separation breaches, and 300 points. Checkpoints replay the selected runway and the missed route.
+
+In the 1440 × 900 Windows player, switching to runway 36 with GULF27 cleared and established on runway 18 final replaced the approach fixes with SANDS, TIDAL, and JETTY. GULF27 changed from FINAL to GA, and the selected route and event log showed the runway 18 missed approach via BAYMS, SHELF, and RELAY.
+
 Run `.\scripts\check.ps1` to reproduce. No third-party test packages are required.
 
 ## Four-arrival replay

@@ -273,28 +273,28 @@ var checks = new (string Name, Action Run)[]
             new Aircraft("FIRST", new Position(0, 4), 180, 1200, 140),
             new Aircraft("SECOND", new Position(0, 8), 180, 2400, 140)
         });
-        True(s.Runway18Status == RunwayStatus.Clear && s.Runway18Occupant == null);
+        True(s.ActiveRunwayStatus == RunwayStatus.Clear && s.ActiveRunwayOccupant == null);
         True(s.ClearApproach("SECOND").Accepted && s.ClearApproach("FIRST").Accepted);
         while (s.Landed == 0 && s.ElapsedSeconds < 120) s.Advance(0.1);
         double firstTouchdown = s.ElapsedSeconds;
-        True(s.Landed == 1 && s.Runway18Status == RunwayStatus.Occupied);
-        True(s.Runway18Occupant?.Callsign == "FIRST");
-        Near(Simulation.RunwayOccupancySeconds, s.Runway18StatusSecondsRemaining);
+        True(s.Landed == 1 && s.ActiveRunwayStatus == RunwayStatus.Occupied);
+        True(s.ActiveRunwayOccupant?.Callsign == "FIRST");
+        Near(Simulation.RunwayOccupancySeconds, s.ActiveRunwayStatusSecondsRemaining);
         s.Paused = true;
         s.Advance(20, 4);
         Near(firstTouchdown, s.ElapsedSeconds);
-        Near(Simulation.RunwayOccupancySeconds, s.Runway18StatusSecondsRemaining);
+        Near(Simulation.RunwayOccupancySeconds, s.ActiveRunwayStatusSecondsRemaining);
         s.Paused = false;
         s.Advance((Simulation.RunwayOccupancySeconds - 0.1) / 4, 4);
-        True(s.Runway18Status == RunwayStatus.Occupied);
+        True(s.ActiveRunwayStatus == RunwayStatus.Occupied);
         s.Advance(0.1);
-        True(s.Runway18Status == RunwayStatus.Spacing && s.Runway18Occupant == null);
-        Near(Simulation.MinimumLandingIntervalSeconds - Simulation.RunwayOccupancySeconds, s.Runway18StatusSecondsRemaining);
+        True(s.ActiveRunwayStatus == RunwayStatus.Spacing && s.ActiveRunwayOccupant == null);
+        Near(Simulation.MinimumLandingIntervalSeconds - Simulation.RunwayOccupancySeconds, s.ActiveRunwayStatusSecondsRemaining);
         s.Advance(Simulation.MinimumLandingIntervalSeconds - Simulation.RunwayOccupancySeconds);
-        True(s.Runway18Status == RunwayStatus.Clear);
-        Near(0, s.Runway18StatusSecondsRemaining);
+        True(s.ActiveRunwayStatus == RunwayStatus.Clear);
+        Near(0, s.ActiveRunwayStatusSecondsRemaining);
         Fly(s, 30);
-        True(s.Landed == 2 && s.Score == 200 && s.Finished && s.Runway18Occupant?.Callsign == "SECOND");
+        True(s.Landed == 2 && s.Score == 200 && s.Finished && s.ActiveRunwayOccupant?.Callsign == "SECOND");
         True(s.ElapsedSeconds - firstTouchdown >= Simulation.MinimumLandingIntervalSeconds);
     }),
     ("Unsafe touchdown slots are rejected and vectors or direct clearances release reservations", () =>
@@ -323,7 +323,7 @@ var checks = new (string Name, Action Run)[]
         });
         True(s.ClearApproach("FIRST").Accepted);
         while (s.Landed == 0 && s.ElapsedSeconds < 120) s.Advance(0.1);
-        True(s.Runway18Status == RunwayStatus.Occupied);
+        True(s.ActiveRunwayStatus == RunwayStatus.Occupied);
         var rejected = s.ClearApproach("FAST");
         True(!rejected.Accepted && rejected.Message.Contains("landed recently") && s.Find("FAST").Status == FlightStatus.Controlled);
         True(s.ClearApproach("LATER").Accepted);
@@ -494,7 +494,7 @@ var checks = new (string Name, Action Run)[]
         var flight = s.Find("TEST1");
         for (int i = 0; i < 120 && flight.Status == FlightStatus.Approach; i++) s.Advance(1);
         True(flight.Status == FlightStatus.GoAround && flight.Position.North > 0);
-        True(s.Landed == 0 && s.Score == 0 && s.Runway18Status == RunwayStatus.Clear);
+        True(s.Landed == 0 && s.Score == 0 && s.ActiveRunwayStatus == RunwayStatus.Clear);
         True(flight.DirectFix?.Name == "BAYMS" && flight.TargetAltitude == 3000);
         var legs = new HashSet<string>();
         for (int i = 0; i < 850 && flight.Status == FlightStatus.GoAround; i++)
@@ -531,7 +531,49 @@ var checks = new (string Name, Action Run)[]
         True(s.Find("FIRST").Status == FlightStatus.GoAround);
         True(s.IssueVector("FIRST", 90, 3000, 180).Accepted);
         True(s.Find("FIRST").Status == FlightStatus.Controlled && s.Find("FIRST").DirectFix == null);
-        True(s.Runway18Status == RunwayStatus.Clear && s.ElapsedSeconds == 0);
+        True(s.ActiveRunwayStatus == RunwayStatus.Clear && s.ElapsedSeconds == 0);
+    }),
+    ("Changing runway on short final cancels the landing and preserves the original missed route", () =>
+    {
+        var s = One(0, 4, 180, 1200, 140);
+        var flight = s.Find("TEST1");
+        True(s.ClearApproach("TEST1").Accepted);
+        Fly(s, 95);
+        True(flight.Status == FlightStatus.Approach && flight.Position.North < 0.4);
+        s.Paused = true;
+        long revision = s.StateRevision;
+        True(s.ChangeRunway(RunwayEnd.Runway36).Accepted && s.StateRevision > revision);
+        True(flight.Status == FlightStatus.GoAround && flight.AssignedRunway == RunwayEnd.Runway18);
+        True(flight.DirectFix?.Name == "BAYMS" && flight.GoArounds == 1 && s.GoArounds == 1);
+        True(s.ActiveRunwayStatus == RunwayStatus.Clear && s.Landed == 0 && s.Score == 0);
+        True(!s.ChangeRunway(RunwayEnd.Runway36).Accepted && !s.ChangeRunway((RunwayEnd)27).Accepted);
+        True(!s.ClearApproach("TEST1").Accepted && s.ElapsedSeconds == 95);
+        s.Paused = false;
+        var legs = new HashSet<string>();
+        for (int i = 0; i < 720 && flight.Status == FlightStatus.GoAround; i++)
+        {
+            legs.Add(flight.DirectFix!.Name);
+            s.Advance(1);
+        }
+        True(legs.SetEquals(new[] { "BAYMS", "SHELF", "RELAY" }));
+        True(s.Landed == 0 && flight.Status == FlightStatus.Controlled && s.ActiveRunway == RunwayEnd.Runway36);
+        True(!s.ClearDirect("TEST1", "HARBX").Accepted && s.ClearDirect("TEST1", "SANDS").Accepted);
+    }),
+    ("Runway 36 final projects descent northbound and can be sent around when switching back", () =>
+    {
+        var runway = RunwayEnd.Runway36;
+        var s = new Simulation(new[]
+        {
+            new Aircraft("FINAL", runway.AtDistance(8), 0, 2400, 140),
+            new Aircraft("LOW", runway.AtDistance(8, 2), 0, 1000, 140)
+        });
+        True(s.ChangeRunway(runway).Accepted && s.ClearApproach("FINAL").Accepted);
+        True(s.Warnings.Count == 1);
+        Near(400d / (140d / 3600 * 300), s.Warnings[0].SecondsToLoss);
+        True(s.ChangeRunway(RunwayEnd.Runway18).Accepted);
+        var flight = s.Find("FINAL");
+        True(flight.Status == FlightStatus.GoAround && flight.DirectFix?.Name == "COVEM");
+        True(s.Warnings.Count == 0);
     }),
     ("Every performance profile completes the published missed approach route", () =>
     {
@@ -695,7 +737,7 @@ var checks = new (string Name, Action Run)[]
             var flight = s.Find("DEP1");
             True(flight.Status == FlightStatus.HoldingShort && !flight.IsAirborne && !s.Finished);
             True(!s.IssueVector("DEP1", 180, 5000, 190).Accepted && !s.HandOff("DEP1").Accepted);
-            True(s.ClearTakeoff("DEP1").Accepted && s.Runway18Occupant == flight);
+            True(s.ClearTakeoff("DEP1").Accepted && s.ActiveRunwayOccupant == flight);
             True(!s.ClearTakeoff("DEP2").Accepted && !s.ClearTakeoff("DEP1").Accepted);
             Fly(s, roll - 1);
             True(flight.Status == FlightStatus.TakingOff && s.Conflicts.Count == 0);
@@ -707,7 +749,7 @@ var checks = new (string Name, Action Run)[]
             Fly(s, 10);
             Near(climb / 6, flight.Altitude);
             Near(180, flight.Heading);
-            True(s.Runway18Status == RunwayStatus.Spacing && s.Runway18Occupant == null);
+            True(s.ActiveRunwayStatus == RunwayStatus.Spacing && s.ActiveRunwayOccupant == null);
         }
     }),
     ("A takeoff waits for imminent arrivals and uses the gap after runway occupancy", () =>
@@ -720,10 +762,72 @@ var checks = new (string Name, Action Run)[]
         Fly(s, 175);
         True(!s.ClearTakeoff("DEP").Accepted && s.Find("DEP").Status == FlightStatus.HoldingShort);
         Fly(s, 55);
-        True(s.Landed == 1 && s.Runway18Status == RunwayStatus.Occupied && !s.ClearTakeoff("DEP").Accepted);
+        True(s.Landed == 1 && s.ActiveRunwayStatus == RunwayStatus.Occupied && !s.ClearTakeoff("DEP").Accepted);
         Fly(s, 21);
-        True(s.Runway18Status == RunwayStatus.Spacing && s.ClearTakeoff("DEP").Accepted);
-        True(s.Runway18Occupant == s.Find("DEP"));
+        True(s.ActiveRunwayStatus == RunwayStatus.Spacing && s.ClearTakeoff("DEP").Accepted);
+        True(s.ActiveRunwayOccupant == s.Find("DEP"));
+    }),
+    ("A windy mixed shift switches to 36 for landing and takeoff and keeps physical runway protection", () =>
+    {
+        var runway = RunwayEnd.Runway36;
+        var wind = new Wind(250, 20);
+        var definition = new ScenarioDefinition("runway-change", "Runway Change", 45,
+            new[]
+            {
+                new ScenarioArrival("NORTH", 0, "NORTH", new Position(0, 7), 180, 2100, 140),
+                new ScenarioArrival("SOUTH", 0, "SOUTH", runway.AtDistance(10), wind.HeadingForTrack(0, 140), 3000, 140)
+            },
+            new[] { new ScenarioDeparture("DEP", 0, "WEST OUT") }, wind: wind);
+        var s = definition.CreateSimulation(42);
+        True(s.ClearApproach("NORTH").Accepted);
+        Fly(s, 55);
+        True(s.Find("NORTH").Status == FlightStatus.Approach && s.ChangeRunway(runway).Accepted);
+        True(s.ClearApproach("SOUTH").Accepted && s.Find("SOUTH").AssignedRunway == runway);
+        var restored = s.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(restored.ActiveRunway == runway && restored.Find("NORTH").DirectFix?.Name == "BAYMS");
+        True(restored.Find("SOUTH").Status == FlightStatus.Approach && restored.GoArounds == 1);
+
+        var arrival = s.Find("SOUTH");
+        for (int i = 0; i < 300 && s.Landed == 0; i++) s.Advance(1);
+        True(s.Landed == 1 && arrival.Status == FlightStatus.Landed && s.ActiveRunwayOccupant == arrival);
+        True(Math.Abs(arrival.Position.North - runway.Threshold().North) < 0.01);
+        True(!s.ChangeRunway(RunwayEnd.Runway18).Accepted && !s.ClearTakeoff("DEP").Accepted);
+        Fly(s, Simulation.RunwayOccupancySeconds);
+        True(s.ActiveRunwayStatus == RunwayStatus.Spacing);
+        double remaining = s.ActiveRunwayStatusSecondsRemaining;
+        True(s.ChangeRunway(RunwayEnd.Runway18).Accepted && s.ChangeRunway(runway).Accepted);
+        Near(remaining, s.ActiveRunwayStatusSecondsRemaining);
+        var dep = s.Find("DEP");
+        True(dep.AssignedRunway == runway && s.ClearTakeoff("DEP").Accepted);
+        Near(runway.Threshold().North, dep.Position.North);
+        True(!s.ChangeRunway(RunwayEnd.Runway18).Accepted);
+        Fly(s, (int)dep.Performance.TakeoffRollSeconds + 1);
+        True(dep.Status == FlightStatus.Departure && dep.Position.North > runway.Threshold().North);
+        True(!s.ChangeRunway(RunwayEnd.Runway18).Accepted);
+        var missed = s.Find("NORTH");
+        for (int i = 0; i < 660 && missed.Status == FlightStatus.GoAround; i++) s.Advance(1);
+        True(missed.Status == FlightStatus.Controlled && s.ChangeRunway(RunwayEnd.Runway18).Accepted);
+        True(s.IssueVector("NORTH", wind.HeadingForTrack(270, 160), 3300, 160).Accepted);
+        for (int i = 0; i < 260 && missed.Position.East > 0.8; i++)
+        {
+            if (s.CanHandOff(dep)) True(s.HandOff("DEP").Accepted);
+            s.Advance(1);
+        }
+        True(s.IssueVector("NORTH", wind.HeadingForTrack(180, 160), 3300, 160).Accepted);
+        for (int i = 0; i < 200 && (missed.Position.North > 11.6 ||
+            Math.Abs(Navigation.HeadingDelta(missed.GroundTrack, 180)) > 3); i++)
+        {
+            if (s.CanHandOff(dep)) True(s.HandOff("DEP").Accepted);
+            s.Advance(1);
+        }
+        True(s.ClearApproach("NORTH").Accepted);
+        for (int i = 0; i < 420 && !s.Finished; i++)
+        {
+            if (s.CanHandOff(dep)) True(s.HandOff("DEP").Accepted);
+            s.Advance(1);
+        }
+        True(s.CleanShift && s.Landed == 2 && s.HandedOff == 1 && s.GoArounds == 1);
+        True(s.Score == 2 * Simulation.LandingPoints + Simulation.HandoffPoints);
     }),
     ("Only an outbound, altitude-qualified gate handoff earns points, once", () =>
     {
@@ -788,7 +892,7 @@ var checks = new (string Name, Action Run)[]
                 Near(20, restored.Wind.Knots);
                 Near(0, original.Position.DistanceTo(replay.Position));
                 Near(original.Altitude, replay.Altitude);
-                Near(s.Runway18StatusSecondsRemaining, restored.Runway18StatusSecondsRemaining);
+                Near(s.ActiveRunwayStatusSecondsRemaining, restored.ActiveRunwayStatusSecondsRemaining);
             }
             if (!checkedHandoffReplay && s.HandedOff == 1 && !s.Finished)
             {
@@ -908,7 +1012,8 @@ var checks = new (string Name, Action Run)[]
             True(original.IssueVector("ONE", 180, 3000, 180).Accepted);
             True(original.ClearApproach("ONE").Accepted);
             Fly(original, 9);
-            True(original.GoAround("ONE").Accepted);
+            True(original.ChangeRunway(RunwayEnd.Runway36).Accepted);
+            True(original.ChangeRunway(RunwayEnd.Runway18).Accepted);
             True(original.ClearDirect("ONE", "HARBX").Accepted);
             original.Advance(12.5, 2);
             var entry = data.GetOrCreate(definition.Id, ShiftDifficulty.Expert);
@@ -916,7 +1021,7 @@ var checks = new (string Name, Action Run)[]
             file.Save(data);
             var loaded = new ProgressFile(path).Load();
             var restored = loaded.Find(definition.Id, ShiftDifficulty.Expert).Checkpoint.Restore(definition, ShiftDifficulty.Expert);
-            True(restored.Paused && restored.ElapsedTicks == original.ElapsedTicks && restored.RecordedCommandCount == 4);
+            True(restored.Paused && restored.ElapsedTicks == original.ElapsedTicks && restored.RecordedCommandCount == 5);
             True(restored.GoArounds == 1 && restored.Find("ONE").GoArounds == 1);
             Near(250, restored.Wind.FromDegrees);
             Near(20, restored.Wind.Knots);

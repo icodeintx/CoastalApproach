@@ -164,7 +164,7 @@ namespace ATC.Presentation
             Aircraft selectedFlight = simulation.Find(selected);
             if (hits.Count == 0 && selectedFlight?.IsAirborne == true && selectedFlight.DepartureGate == null)
             {
-                foreach (ApproachFix fix in ApproachFix.Runway18)
+                foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes())
                 {
                     if (!FixHitArea(Map(fix.Position)).Contains(point)) continue;
                     direct(fix);
@@ -261,20 +261,22 @@ namespace ATC.Presentation
 
         private void DrawRunway()
         {
-            Vector2 threshold = Map(RunwayThreshold);
+            RunwayEnd runway = simulation.ActiveRunway;
+            Vector2 threshold = Map(runway.Threshold());
             float halfWidth = (float)ApproachFix.GateHalfWidthNm;
-            Vector2 gate = Map(new Position(-halfWidth, ApproachFix.OuterGateNm));
-            Fill(new Rect(gate.x, gate.y, 2 * halfWidth * PixelsPerNm,
-                (ApproachFix.OuterGateNm - ApproachFix.InnerGateNm) * PixelsPerNm), new Color(0.20f, 0.60f, 0.50f, 0.13f));
+            Vector2 outerGate = Map(runway.AtDistance(ApproachFix.OuterGateNm, -halfWidth));
+            Vector2 innerGate = Map(runway.AtDistance(ApproachFix.InnerGateNm, halfWidth));
+            Fill(new Rect(outerGate.x, Mathf.Min(outerGate.y, innerGate.y), innerGate.x - outerGate.x,
+                Mathf.Abs(outerGate.y - innerGate.y)), new Color(0.20f, 0.60f, 0.50f, 0.13f));
             for (int nm = 1; nm <= ApproachFix.OuterGateNm; nm++)
-                Line(Map(new Position(0, nm)), Map(new Position(0, nm + 0.45)), graduation);
+                Line(Map(runway.AtDistance(nm)), Map(runway.AtDistance(nm + 0.45)), graduation);
             Aircraft flight = simulation.Find(selected);
-            foreach (ApproachFix fix in ApproachFix.Runway18)
+            foreach (ApproachFix fix in runway.ArrivalFixes())
             {
                 Vector2 point = Map(fix.Position);
-                double miles = fix.Position.North;
+                double miles = Math.Round(runway.DistanceToThreshold(fix.Position.North));
                 if (miles == ApproachFix.InnerGateNm || miles == ApproachFix.OuterGateNm)
-                    Line(Map(new Position(-halfWidth, miles)), Map(new Position(halfWidth, miles)), airportLine);
+                    Line(Map(runway.AtDistance(miles, -halfWidth)), Map(runway.AtDistance(miles, halfWidth)), airportLine);
                 bool highlighted = flight != null && flight.IsActive &&
                     flight.DepartureGate == null &&
                     (flight.DirectFix == fix || FixHitArea(point).Contains(pointer));
@@ -282,9 +284,10 @@ namespace ATC.Presentation
                 Text(point.x + 19, point.y - 9, 100, 18, $"{fix.Name}  {miles:0} NM", mapLabel, highlighted ? amber : muted);
             }
             Color runwayColor = RunwayColor();
-            Line(threshold, Map(new Position(0, -1.4)), runwayColor, 3);
+            Line(Map(RunwayEnd.Runway18.Threshold()), Map(RunwayEnd.Runway36.Threshold()), runwayColor, 3);
             Line(threshold + Vector2.left * 3, threshold + Vector2.right * 3, runwayColor);
-            Text(threshold.x + 18, threshold.y + 2, 146, 18, "BAY FIELD  18/36", mapLabel, muted);
+            Vector2 field = Map(RunwayThreshold);
+            Text(field.x + 18, field.y + 2, 146, 18, "BAY FIELD  18/36", mapLabel, muted);
         }
 
         private void DrawExitGates(Aircraft flight)
@@ -373,12 +376,14 @@ namespace ATC.Presentation
             Fill(new Rect(0, 701, ScopeBounds.width, 39), new Color(0.037f, 0.091f, 0.102f));
             Fill(new Rect(0, 701, ScopeBounds.width, 1), grid);
             Aircraft flight = simulation.Find(selected);
+            string activeRunway = simulation.ActiveRunway.Designator();
             if (flight != null && flight.IsActive)
             {
-                double range = RunwayThreshold.DistanceTo(flight.Position);
-                string bearing = range < 0.05 ? "—" : FormatBearing(Navigation.Bearing(RunwayThreshold, flight.Position));
+                Position threshold = simulation.ActiveRunway.Threshold();
+                double range = threshold.DistanceTo(flight.Position);
+                string bearing = range < 0.05 ? "—" : FormatBearing(Navigation.Bearing(threshold, flight.Position));
                 Text(15, 702, 547, 20,
-                    $"{flight.Callsign}    FROM RWY 18  {bearing} / {range:0.0} NM    ALT {flight.Altitude:0} FT", tagData, amber);
+                    $"{flight.Callsign}    FROM RWY {activeRunway}  {bearing} / {range:0.0} NM    ALT {flight.Altitude:0} FT", tagData, amber);
                 string target = flight.DepartureGate != null
                     ? $"{(simulation.CanHandOff(flight) ? "HANDOFF READY" : flight.Status == FlightStatus.HoldingShort ? "HOLDING SHORT" : "EXIT")} · {flight.DepartureGate.Name}"
                     : flight.Status == FlightStatus.GoAround ? $"GO-AROUND VIA {flight.DirectFix.Name}" :
@@ -390,19 +395,19 @@ namespace ATC.Presentation
             else if (flight != null)
                 Text(15, 708, 547, 24, $"{flight.Callsign}    " +
                     (flight.Status == FlightStatus.HandedOff ? "HANDED OFF" : flight.Status.ToString().ToUpperInvariant()), tagData, amber);
-            double remaining = Math.Ceiling(simulation.Runway18StatusSecondsRemaining);
-            string runway = simulation.Runway18Status switch
+            double remaining = Math.Ceiling(simulation.ActiveRunwayStatusSecondsRemaining);
+            string runway = simulation.ActiveRunwayStatus switch
             {
-                RunwayStatus.Occupied => $"RWY 18 OCCUPIED · {simulation.Runway18Occupant.Callsign} · {remaining:0}s",
-                RunwayStatus.Spacing => simulation.DepartureCount == 0 ? $"RWY 18 SPACING · CLEAR IN {remaining:0}s" :
-                    $"RWY 18 SPACING · ARRIVALS IN {remaining:0}s",
-                _ => simulation.DepartureCount == 0 ? "RWY 18 CLEAR FOR NEXT ARRIVAL" : "RWY 18 CLEAR"
+                RunwayStatus.Occupied => $"RWY {activeRunway} OCCUPIED · {simulation.ActiveRunwayOccupant.Callsign} · {remaining:0}s",
+                RunwayStatus.Spacing => simulation.DepartureCount == 0 ? $"RWY {activeRunway} SPACING · CLEAR IN {remaining:0}s" :
+                    $"RWY {activeRunway} SPACING · ARRIVALS IN {remaining:0}s",
+                _ => simulation.DepartureCount == 0 ? $"RWY {activeRunway} CLEAR FOR NEXT ARRIVAL" : $"RWY {activeRunway} CLEAR"
             };
             Text(540, 702, 308, 20, runway, tagData, RunwayColor());
             Text(540, 721, 295, 18, "ALT ×100 FT   ↑↓ TREND   CLICK FIX", tagData, muted);
         }
 
-        private Color RunwayColor() => simulation.Runway18Status switch
+        private Color RunwayColor() => simulation.ActiveRunwayStatus switch
         {
             RunwayStatus.Occupied => red,
             RunwayStatus.Spacing => amber,
@@ -429,7 +434,7 @@ namespace ATC.Presentation
             tagObstacles.Clear();
             for (int bearing = 0; bearing < 360; bearing += 30)
                 tagObstacles.Add(BearingLabel(bearing));
-            foreach (ApproachFix fix in ApproachFix.Runway18)
+            foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes())
                 tagObstacles.Add(FixHitArea(Map(fix.Position)));
             if (simulation.DepartureCount > 0)
                 foreach (ExitGate gate in ExitGate.All)
@@ -514,7 +519,7 @@ namespace ATC.Presentation
             {
                 if (!flight.InitialClimbComplete)
                 {
-                    Vector2 climbEnd = Map(new Position(0, -ExitGate.InitialClimbNm));
+                    Vector2 climbEnd = Map(flight.AssignedRunway.AtDistance(-ExitGate.InitialClimbNm));
                     DrawDashedLeg(point, climbEnd, outboundRoute);
                     point = climbEnd;
                 }
@@ -523,15 +528,17 @@ namespace ATC.Presentation
             }
             if (flight.Status == FlightStatus.GoAround)
             {
-                for (int i = flight.MissedApproachLeg; i < ApproachFix.Runway18Missed.Count; i++)
+                IReadOnlyList<ApproachFix> route = flight.AssignedRunway.MissedFixes();
+                for (int i = flight.MissedApproachLeg; i < route.Count; i++)
                 {
-                    ApproachFix waypoint = ApproachFix.Runway18Missed[i];
+                    ApproachFix waypoint = route[i];
                     Vector2 next = Map(waypoint.Position);
                     Color legColor = i == flight.MissedApproachLeg ? missedRoute :
                         new Color(missedRoute.r, missedRoute.g, missedRoute.b, 0.62f);
                     DrawDashedLeg(point, next, legColor);
                     DrawFixSymbol(next, legColor);
-                    Text(next.x + 10, next.y + 3, 82, 18, waypoint.Name, mapLabel, legColor);
+                    float labelX = flight.AssignedRunway == simulation.ActiveRunway ? next.x + 10 : next.x - 84;
+                    Text(labelX, next.y + 3, 82, 18, waypoint.Name, mapLabel, legColor);
                     point = next;
                 }
                 return;

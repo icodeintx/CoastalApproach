@@ -7,7 +7,7 @@ using System.Runtime.Serialization.Json;
 
 namespace ATC.Core
 {
-    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture }
+    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange }
 
     [DataContract]
     public sealed class ShiftCommand
@@ -19,9 +19,10 @@ namespace ATC.Core
         [DataMember] public double Altitude { get; private set; }
         [DataMember] public double Speed { get; private set; }
         [DataMember(EmitDefaultValue = false)] public string Fix { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public RunwayEnd Runway { get; private set; }
 
         internal ShiftCommand(long tick, ShiftCommandKind kind, string callsign, double heading,
-            double altitude, double speed, string fix)
+            double altitude, double speed, string fix, RunwayEnd runway = default)
         {
             Tick = tick;
             Kind = kind;
@@ -30,6 +31,7 @@ namespace ATC.Core
             Altitude = altitude;
             Speed = speed;
             Fix = fix;
+            Runway = runway;
         }
 
         internal CommandResult Apply(Simulation model) => Kind switch
@@ -41,6 +43,7 @@ namespace ATC.Core
             ShiftCommandKind.Takeoff => model.ClearTakeoff(Callsign),
             ShiftCommandKind.Handoff => model.HandOff(Callsign),
             ShiftCommandKind.ResumeDeparture => model.ResumeDepartureRoute(Callsign),
+            ShiftCommandKind.RunwayChange => model.ChangeRunway(Runway),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
     }
@@ -74,7 +77,9 @@ namespace ATC.Core
             foreach (ShiftCommand command in commands)
             {
                 if (command == null || command.Tick < previous || command.Tick > Tick ||
-                    string.IsNullOrWhiteSpace(command.Callsign) || command.Callsign.Length > 12 ||
+                    (command.Kind == ShiftCommandKind.RunwayChange
+                        ? !Enum.IsDefined(typeof(RunwayEnd), command.Runway)
+                        : string.IsNullOrWhiteSpace(command.Callsign) || command.Callsign.Length > 12) ||
                     !Enum.IsDefined(typeof(ShiftCommandKind), command.Kind) ||
                     !Navigation.IsFinite(command.Heading) || !Navigation.IsFinite(command.Altitude) ||
                     !Navigation.IsFinite(command.Speed))
@@ -92,8 +97,9 @@ namespace ATC.Core
             foreach (ShiftCommand command in commands)
             {
                 AdvanceTo(model, command.Tick);
-                if (!command.Apply(model).Accepted)
-                    throw new FormatException($"Saved clearance for {command.Callsign} could not be replayed.");
+                CommandResult result = command.Apply(model);
+                if (!result.Accepted)
+                    throw new FormatException($"Saved {command.Kind} command could not be replayed. {result.Message}");
             }
             AdvanceTo(model, Tick);
             if (model.Finished) throw new FormatException("The saved shift has already ended.");

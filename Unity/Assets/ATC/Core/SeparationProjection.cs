@@ -19,8 +19,9 @@ namespace ATC.Core
 
             if (flight.Status == FlightStatus.Approach)
             {
-                // Project nominal glide slope along current southbound track, limited by the profile.
-                verticalSpeed = Math.Max(-flight.Performance.DescentFeetPerMinute / 60, Math.Min(0, velocity.North * 300));
+                // Project the glide slope along the assigned runway's inbound direction.
+                double distanceRate = flight.AssignedRunway == RunwayEnd.Runway18 ? velocity.North : -velocity.North;
+                verticalSpeed = Math.Max(-flight.Performance.DescentFeetPerMinute / 60, Math.Min(0, distanceRate * 300));
                 levelOffSeconds = verticalSpeed < 0 ? -flight.Altitude / verticalSpeed : 0;
             }
             else

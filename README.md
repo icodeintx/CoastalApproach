@@ -1,12 +1,12 @@
 # Coastal Approach — ATC
 
-A single-player air traffic control game built in C# and Unity. Sequence arrivals, keep aircraft separated, and land traffic on runway 18 at the fictional Bay Field.
+A single-player air traffic control game built in C# and Unity. Sequence arrivals, keep aircraft separated, and land traffic at the fictional Bay Field.
 
 ![Coastal Approach radar with aircraft tags, approach fixes, and the clearance panel](docs/images/radar-scope.jpg)
 
 [Play in Unity](#start-in-unity) · [Run the simulation checks](#verify-without-unity) · [Contribute](CONTRIBUTING.md)
 
-Start with the guided tutorial, work four arrivals in Coastal Shift, or choose a scheduled scenario with adjustable difficulty. Issue vectors and direct-to clearances, watch for predicted separation losses, and manage runway occupancy and go-arounds. In Bay Operations, share runway 18 with departures and transfer them at their exit gates. Scheduled shifts can be resumed from local checkpoints, and each completed shift has an aircraft-by-aircraft debrief.
+Start with the guided tutorial, work four arrivals in Coastal Shift, or choose a scheduled scenario with adjustable difficulty. Issue vectors and direct-to clearances, watch for predicted separation losses, and manage runway occupancy and go-arounds. In Bay Operations, share the active runway with departures and transfer them at their exit gates. Scheduled shifts can be resumed from local checkpoints, and each completed shift has an aircraft-by-aircraft debrief.
 
 This is an entertainment simulation with simplified rules. The [validation notes](docs/VALIDATION.md) describe verified behavior, and the [implementation plan](docs/IMPLEMENTATION_PLAN.md) tracks the roadmap.
 
@@ -111,9 +111,15 @@ HARBX, DUNES, and INLET mark 12, 8, and 4 NM from the runway 18 threshold. The c
 
 The runway indicator at the bottom right of the scope shows **Occupied** with the aircraft and countdown, **Spacing** with the time until the runway is ready, or **Clear for next arrival**. The runway symbol also changes color. Approach clearance checks projected touchdowns, so you can clear the next arrival before the runway is free if it will land at least 90 seconds after the preceding aircraft. A vector or direct-to-fix clearance cancels the aircraft's previous approach and frees its slot.
 
+### Changing runways
+
+In Coastal Shift or a scheduled shift, use **Switch to RWY 36** above the flight strips to reverse the runway. Runway 36 arrivals approach from the south via SANDS, TIDAL, and JETTY. Arrivals already cleared for final go around on the runway they were cleared to land on. The radar draws that missed route when you select the aircraft. Vector it back toward the active approach when you have room to resequence it.
+
+The runway must be unoccupied and any departure must finish its initial climb before you can switch. The landing spacing countdown carries across both ends of the same runway. Scheduled shifts preserve the active runway and missed approaches when resumed.
+
 ### Departures and handoffs
 
-In **Scheduled Shift → Bay Operations**, select a departure marked **Holding short** and click **Clear Takeoff**. The departure occupies runway 18 during its roll. A takeoff requires an unoccupied runway, a clear initial departure corridor, and room for 90 seconds between liftoff and the next scheduled touchdown. You can use a gap after the previous arrival vacates while its landing interval is still counting down.
+In **Scheduled Shift → Bay Operations**, select a departure marked **Holding short** and click **Clear Takeoff**. The departure occupies the active runway during its roll. A takeoff requires an unoccupied runway, a clear initial departure corridor, and room for 90 seconds between liftoff and the next scheduled touchdown. You can use a gap after the previous arrival vacates while its landing interval is still counting down.
 
 The takeoff roll uses a fixed profile on the runway. Once airborne, the departure climbs toward 5,000 ft and 190 kt airspeed, tracks the runway centerline direction for the first 5 NM, then follows its assigned exit route. After the initial climb you can vector it or select **Resume Exit Route**. The selected route and exit gate appear on the scope.
 
@@ -123,7 +129,7 @@ Click **Hand Off** within 3 NM of the assigned exit gate, at or above 4,000 ft a
 
 Inside 2 NM, an aircraft goes around if it is more than 0.35 NM from the centerline, has a ground track more than 15° off the runway bearing, exceeds 165 kt airspeed or ground speed, or is more than 200 ft above or below the glide path. It also goes around if it reaches the threshold without meeting the landing limits or the runway is unavailable. In a regular shift you can select an aircraft on final and click **Go Around**.
 
-The radar marks the aircraft **GA** and the flight strip reads **Go-around**. Select it to see the purple route **BAYMS → SHELF → RELAY**. The aircraft climbs to at least 3,000 ft, targets 180 kt, and flies north from RELAY ready for vectors. You can also issue a vector or direct-to-fix clearance earlier to take over. Going around releases the runway slot.
+The radar marks the aircraft **GA** and the flight strip reads **Go-around**. Select it to see the purple route **BAYMS → SHELF → RELAY** for runway 18 or **COVEM → POINT → SHOAL** for runway 36. The aircraft climbs to at least 3,000 ft and targets 180 kt. You can resequence it after the last fix or issue a vector or direct-to-fix clearance earlier. Going around releases the runway slot.
 
 Select an active aircraft, then click a fix symbol or its label to clear direct. The dashed line shows the selected aircraft's remaining leg. The aircraft holds its heading after reaching the fix. A vector, a new direct clearance, or a successful runway approach clearance replaces its current guidance.
 
