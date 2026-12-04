@@ -1,20 +1,14 @@
 # Coastal Approach — ATC
 
-A single-player air traffic control game built in C# and Unity. Working title: **Coastal Approach**. The first prototype is a fictional coastal approach sector with four arrivals and one runway.
+A single-player air traffic control game built in C# and Unity. Sequence arrivals, keep aircraft separated, and land traffic on runway 18 at the fictional Bay Field.
 
-## What exists
+![Coastal Approach radar with aircraft tags, approach fixes, and the clearance panel](docs/images/radar-scope.jpg)
 
-- Engine-independent C# simulation using a fixed 0.1-second timestep.
-- Four arrivals with randomized starting positions and fixed turn, climb/descent, and acceleration limits.
-- Heading, altitude, and speed clearances with input validation.
-- Direct-to-fix clearances from the radar, with a route line for the selected aircraft.
-- Simplified runway 18 approach capture, descent, and landing.
-- Current separation detection, one penalty per conflict episode, landing/exit scoring, and a shift-complete state.
-- North-up radar with a fictional coastline, Bay Field airport layout, named approach fixes, 10 NM range rings, a graduated bearing scale, and live flight data tags.
-- Flight strips, target selection, event log, pause, 1x/2x/4x time, and restart.
-- Offline .NET verification harness; no NuGet dependencies.
+[Play in Unity](#start-in-unity) · [Run the simulation checks](#verify-without-unity) · [Contribute](CONTRIBUTING.md)
 
-**Status:** the Windows build includes a guided tutorial, the four-arrival Coastal Shift, and three scheduled scenarios. See [validation](docs/VALIDATION.md) for verified behaviors. This is an entertainment simulation with deliberately simplified rules.
+Start with the guided tutorial, work four arrivals in Coastal Shift, or choose from three scheduled scenarios with adjustable difficulty. Issue vectors and direct-to clearances, watch for predicted separation losses, and manage runway occupancy and go-arounds. Scheduled shifts can be resumed from local checkpoints, and each completed shift has an aircraft-by-aircraft debrief.
+
+This is an entertainment simulation with simplified rules. The [validation notes](docs/VALIDATION.md) describe verified behavior, and the [implementation plan](docs/IMPLEMENTATION_PLAN.md) tracks the roadmap.
 
 ## Start in Unity
 
@@ -125,10 +119,6 @@ Select an active aircraft, then click a fix symbol or its label to clear direct.
 | `Unity/Assets/ATC/Editor` | Scene-open and Windows-build menu commands |
 | `src/ATC.Core` | .NET project compiling the same source Unity uses |
 | `tests/ATC.Core.Checks` | Behavioral verification without an editor |
-
-## Next milestone
-
-Complete the manual four-arrival playtest and assess tutorial clarity. The next implementation milestone adds scheduled scenarios, predictive separation, runway occupancy, and go-arounds.
 
 ## License
 
