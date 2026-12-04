@@ -3,6 +3,7 @@
   "id": "bay-operations",
   "name": "Bay Operations",
   "advanceNoticeSeconds": 45,
+  "wind": { "fromDegrees": 250, "knots": 20 },
   "arrivals": [
     { "callsign": "GULF27", "performance": "medium", "atSeconds": 0, "gate": "NORTH", "eastNm": 0, "northNm": 14, "heading": 180, "altitudeFt": 3100, "speedKt": 180, "jitterNm": 0.35 },
     { "callsign": "TERN45", "performance": "light", "atSeconds": 175, "gate": "NORTH", "eastNm": 0.25, "northNm": 17, "heading": 180, "altitudeFt": 3300, "speedKt": 175, "jitterNm": 0.35 },

@@ -2,7 +2,7 @@
 
 ## Verified locally
 
-The .NET 8 verification executable compiled the canonical simulation source as .NET Standard 2.1 with warnings treated as errors and completed **55 of 55 behavioral checks** successfully. It exercised both the four-arrival landing sequence and the all-exits outcome. Across 256 seeds, all flights started inside the sector with horizontal separation and GULF21 landed after the standard opening vector. Direct-to-fix checks cover turn capture, heading hold at the fix, and transitions between vector, direct, and approach guidance.
+The .NET 8 verification executable compiled the canonical simulation source as .NET Standard 2.1 with warnings treated as errors and completed **61 of 61 behavioral checks** successfully. It exercised both the four-arrival landing sequence and the all-exits outcome. Across 256 seeds, all flights started inside the sector with horizontal separation and GULF21 landed after the standard opening vector. Direct-to-fix checks cover turn capture, heading hold at the fix, and transitions between vector, direct, and approach guidance.
 
 Covered: navigation and units, shortest turns, bounded performance, target convergence, invalid commands, finite input validation, pause, fractional/fixed timesteps, acceleration equivalence, separation thresholds and episode recurrence, approach gate rejection, centerline and offset landing, the inner-gate energy case, sampled extremes of the accepted approach envelope, manual approach cancellation, runway crossing without clearance, sector exits, bounded histories, initial scenario safety and reproducibility, and invalid initial state.
 
@@ -41,6 +41,8 @@ The 1440 × 900 Windows player changed Harbor Flow's notice from 45 to 30 second
 Bay Operations seed 42 at Standard completes with three landings, two handoffs, zero separation breaches, and 500 points. Departure checks cover all three roll and climb profiles, takeoff rejection for an occupied runway or an imminent arrival, the protected initial climb corridor, the handoff altitude and gate limits, and replay of clearance and handoff commands from checkpoints.
 
 The Windows player restored a Bay Operations checkpoint at 10:20. CAPE12 handed off through WEST OUT and earned 100 points. Clearing OCEAN87 for takeoff showed the EAST OUT route and occupied runway 18 for its 34-second heavy-aircraft roll.
+
+The wind-enabled Bay Operations replay with seed 42 completed under wind from 250° at 20 kt with three landings, two handoffs, zero separation breaches, and 500 points. Separate checks cover crosswind drift, headwind and tailwind groundspeeds, wind-adjusted alerts and sector exits, a crabbed crosswind landing, a tailwind go-around, landing reservations, direct-to capture, and restoration of both calm and windy checkpoints.
 
 Run `.\scripts\check.ps1` to reproduce. No third-party test packages are required.
 

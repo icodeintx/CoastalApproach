@@ -97,7 +97,7 @@ Acceptance: three complete 10–20 minute scenarios; same seed and commands repr
 ### M4 — expanded operations
 
 1. Implemented runway 18 takeoffs, Light/Medium/Heavy departure profiles, routing and scored handoffs at exit gates, and the mixed Bay Operations shift.
-2. Add wind as a distinction between heading/airspeed and track/ground speed. Extend projection and approach logic consistently.
+2. Implemented steady scenario wind, separate heading and airspeed from ground track and speed, and applied wind to separation forecasts, procedures, and touchdown reservations. Bay Operations exercises wind in mixed traffic.
 3. Add runway changes and test aircraft already established on final.
 4. Add holds, traffic intent, configurable disruptions and an operations tutorial.
 5. Evaluate richer airport maps and optional radio readbacks only after mixed traffic is enjoyable.

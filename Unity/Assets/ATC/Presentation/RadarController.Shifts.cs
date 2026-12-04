@@ -155,7 +155,7 @@ namespace ATC.Presentation
             setupDetails.text = scheduledScenario == null ? "" :
                 $"{ScenarioDescriptions[scenarioIndex]}\n{scheduledScenario.ArrivalCount} arrivals" +
                 (scheduledScenario.DepartureCount == 0 ? "" : $" · {scheduledScenario.DepartureCount} departures") +
-                $" · {scheduledScenario.NoticeSeconds(difficulty)}s check-in notice";
+                $" · {scheduledScenario.NoticeSeconds(difficulty)}s check-in notice · {DescribeWind(scheduledScenario.Wind)}";
             ShiftProgress record = scheduledScenario == null ? null : progress.Find(scheduledScenario.Id, difficulty);
             ShiftCheckpoint checkpoint = record?.Checkpoint;
             setupProgress.text = RecordSummary(record) + (checkpoint == null ? "" :
@@ -175,11 +175,11 @@ namespace ATC.Presentation
                 setupNotice.text = "Enter a whole-number traffic seed from −2,147,483,648 to 2,147,483,647.";
         }
 
-        private void StartScheduled(int seed)
+        private void StartScheduled(int seed, Wind? windOverride = null)
         {
             try
             {
-                LaunchScheduled(scheduledScenario.CreateSimulation(seed, difficulty), seed, false);
+                LaunchScheduled(scheduledScenario.CreateSimulation(seed, difficulty, windOverride), seed, false);
             }
             catch (ArgumentException error)
             {
@@ -317,6 +317,9 @@ namespace ATC.Presentation
             ShiftDifficulty.Expert => "Expert brings arrivals 15% closer together.",
             _ => "Standard uses the scenario’s published arrival spacing."
         };
+
+        private static string DescribeWind(Wind wind) =>
+            wind.IsCalm ? "Wind calm" : $"Wind from {Math.Round(wind.FromDegrees) % 360:000}° at {wind.Knots:0.#} kt";
 
         private static string RecordSummary(ShiftProgress record) => record == null || record.Completed == 0
             ? "No completed shifts yet."

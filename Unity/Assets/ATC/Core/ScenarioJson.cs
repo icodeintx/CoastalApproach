@@ -42,7 +42,8 @@ namespace ATC.Core
                         entry.Callsign, entry.AtSeconds, entry.Gate, new Position(entry.EastNm, entry.NorthNm),
                         entry.Heading, entry.AltitudeFt, entry.SpeedKt, entry.JitterNm, ParsePerformance(entry.Callsign, entry.Performance))),
                     document.Departures?.Select(entry => entry == null ? null : new ScenarioDeparture(
-                        entry.Callsign, entry.AtSeconds, entry.ExitGate, ParsePerformance(entry.Callsign, entry.Performance))));
+                        entry.Callsign, entry.AtSeconds, entry.ExitGate, ParsePerformance(entry.Callsign, entry.Performance))),
+                    document.Wind == null ? default : new Wind(document.Wind.FromDegrees, document.Wind.Knots));
             }
             catch (ArgumentException ex)
             {
@@ -71,6 +72,14 @@ namespace ATC.Core
         [DataMember(Name = "advanceNoticeSeconds", IsRequired = true)] public int AdvanceNoticeSeconds { get; set; }
         [DataMember(Name = "arrivals", IsRequired = true)] public ScenarioJsonArrival[] Arrivals { get; set; }
         [DataMember(Name = "departures")] public ScenarioJsonDeparture[] Departures { get; set; }
+        [DataMember(Name = "wind")] public ScenarioJsonWind Wind { get; set; }
+    }
+
+    [DataContract]
+    internal sealed class ScenarioJsonWind
+    {
+        [DataMember(Name = "fromDegrees", IsRequired = true)] public double FromDegrees { get; set; }
+        [DataMember(Name = "knots", IsRequired = true)] public double Knots { get; set; }
     }
 
     [DataContract]

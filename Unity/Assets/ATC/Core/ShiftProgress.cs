@@ -51,18 +51,25 @@ namespace ATC.Core
         [DataMember(IsRequired = true)] public int Seed { get; private set; }
         [DataMember(IsRequired = true)] public long Tick { get; private set; }
         [DataMember(IsRequired = true)] private ShiftCommand[] commands;
+        [DataMember(EmitDefaultValue = false)] public double WindFromDegrees { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public double WindKnots { get; private set; }
 
-        internal ShiftCheckpoint(int seed, long tick, ShiftCommand[] commands)
+        internal ShiftCheckpoint(int seed, long tick, ShiftCommand[] commands, Wind wind)
         {
             Seed = seed;
             Tick = tick;
             this.commands = commands;
+            WindFromDegrees = wind.FromDegrees;
+            WindKnots = wind.Knots;
         }
 
         internal void Validate()
         {
             if (Tick < 0 || Tick > 216000 || commands == null || commands.Length > 8192)
                 throw new FormatException("The saved shift exceeds the supported checkpoint size.");
+            if (!Navigation.IsFinite(WindFromDegrees) || WindFromDegrees < 0 || WindFromDegrees > 360 ||
+                !Navigation.IsFinite(WindKnots) || WindKnots < 0 || WindKnots > Wind.MaximumKnots)
+                throw new FormatException("The saved shift contains invalid wind.");
             long previous = 0;
             foreach (ShiftCommand command in commands)
             {
@@ -79,7 +86,8 @@ namespace ATC.Core
         public Simulation Restore(ScenarioDefinition scenario, ShiftDifficulty difficulty)
         {
             Validate();
-            Simulation model = scenario.CreateSimulation(Seed, difficulty);
+            // Checkpoints written before wind have both fields set to zero, preserving their calm replay.
+            Simulation model = scenario.CreateSimulation(Seed, difficulty, new Wind(WindFromDegrees, WindKnots));
             model.LookAheadSeconds = 0;
             foreach (ShiftCommand command in commands)
             {

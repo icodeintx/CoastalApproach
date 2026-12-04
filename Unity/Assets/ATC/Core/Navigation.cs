@@ -3,7 +3,7 @@ using System;
 namespace ATC.Core
 {
     // Coordinates: nautical miles east/north of runway 18's threshold.
-    // Headings: degrees clockwise from north. Wind is absent in milestone 1.
+    // Headings and tracks: degrees clockwise from north.
     public readonly struct Position
     {
         public double East { get; }
@@ -31,5 +31,9 @@ namespace ATC.Core
             return new Position(position.East + Math.Sin(radians) * distance,
                 position.North + Math.Cos(radians) * distance);
         }
+
+        public static Position AdvanceWithVelocity(Position position, Position velocityKnots, double seconds) =>
+            new Position(position.East + velocityKnots.East * (seconds / 3600),
+                position.North + velocityKnots.North * (seconds / 3600));
     }
 }

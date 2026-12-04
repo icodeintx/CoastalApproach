@@ -384,7 +384,7 @@ namespace ATC.Presentation
                     : flight.Status == FlightStatus.GoAround ? $"GO-AROUND VIA {flight.DirectFix.Name}" :
                     flight.DirectFix == null ? "TARGET" : $"DIRECT {flight.DirectFix.Name}";
                 Text(15, 721, 547, 18,
-                    $"{target}    {FormatBearing(flight.TargetHeading)}   {flight.TargetAltitude:0} FT   {flight.TargetSpeed:0} KT",
+                    $"{target}    {FormatBearing(flight.TargetHeading)} HDG   {flight.TargetAltitude:0} FT   {flight.TargetSpeed:0} KT AIR",
                     tagData, flight.Status == FlightStatus.GoAround ? missedRoute : muted);
             }
             else if (flight != null)
@@ -544,7 +544,7 @@ namespace ATC.Presentation
             }
 
             Color color = TargetColor(flight);
-            Vector2 end = Map(Navigation.Advance(flight.Position, flight.Heading, flight.Speed, 60));
+            Vector2 end = Map(Navigation.AdvanceWithVelocity(flight.Position, flight.GroundVelocity, 60));
             Vector2 direction = (end - point).normalized;
             Vector2 cross = new Vector2(-direction.y, direction.x);
             Line(point, end, color);
@@ -590,8 +590,8 @@ namespace ATC.Presentation
             else if (flight.DepartureGate != null && separation == SeparationStatus.Clear)
                 mode = flight.Status == FlightStatus.TakingOff ? "ROLL" : simulation.CanHandOff(flight) ? "XFER" : "DEP";
             Text(tag.x + 8, tag.y + 1 * textScale, TagWidth - 13, 19 * textScale, flight.Callsign, tagTitle, color);
-            Text(tag.x + 8, tag.y + 19 * textScale, TagWidth - 13, 18 * textScale, $"{flight.Altitude / 100:000} {trend}   {flight.Speed:000} KT", tagData, color);
-            Text(tag.x + 8, tag.y + 36 * textScale, TagWidth - 13, 18 * textScale, $"{FormatBearing(flight.Heading)} TRK   {mode}", tagData, muted);
+            Text(tag.x + 8, tag.y + 19 * textScale, TagWidth - 13, 18 * textScale, $"{flight.Altitude / 100:000} {trend}   {flight.GroundSpeed:000} GS", tagData, color);
+            Text(tag.x + 8, tag.y + 36 * textScale, TagWidth - 13, 18 * textScale, $"{FormatBearing(flight.GroundTrack)} TRK   {mode}", tagData, muted);
         }
 
         private void DrawTagConnection(Vector2 point, Rect tag, Color color, bool isSelected)

@@ -35,6 +35,7 @@ namespace ATC.Presentation
         private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
         private Button resumeDepartureButton;
         private Label directLabel;
+        private Label windLabel, groundReadout;
         private Label clock, clearanceTitle, guidance, feedback, overlayTitle, overlayBody, arrivalStatus;
         private Button primaryOverlay, secondaryOverlay, thirdOverlay;
         private Action primaryAction, secondaryAction, thirdAction;
@@ -131,6 +132,7 @@ namespace ATC.Presentation
             game = Place(canvas, new VisualElement(), 0, 0, 1440, 900);
             AddLabel(game, "COASTAL APPROACH", 24, 19, 650, 36, 30, Cyan, true);
             AddLabel(game, "BAY FIELD   /   RUNWAY 18", 24, 62, 460, 24, 15, Muted);
+            windLabel = AddLabel(game, "", 271, 62, 340, 24, 15, Cyan, true);
             clock = AddLabel(game, "", 632, 28, 780, 28, 17, Color.white, true);
             pauseButton = AddButton(game, "PAUSE", 632, 61, 111, 35, TogglePause);
             timeButton = AddButton(game, "TIME 1x", 751, 61, 102, 35, CycleTime);
@@ -152,16 +154,17 @@ namespace ATC.Presentation
             stripList.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
 
             clearanceTitle = AddLabel(sidebar, "", 18, 186, 482, 29, 18, Amber, true);
-            AddLabel(sidebar, "CURRENT", 18, 251, 100, 23, 13, Muted, true);
-            AddLabel(sidebar, "ASSIGNED", 18, 277, 100, 23, 13, Muted, true);
+            groundReadout = AddLabel(sidebar, "", 18, 216, 482, 22, 14, Cyan);
+            AddLabel(sidebar, "CURRENT", 18, 260, 100, 22, 13, Muted, true);
+            AddLabel(sidebar, "ASSIGNED", 18, 284, 100, 19, 13, Muted, true);
             AddLabel(sidebar, "VECTOR", 18, 306, 100, 30, 13, Muted, true);
-            string[] headers = { "HDG °", "ALT FT", "SPD KT" };
+            string[] headers = { "HDG °", "ALT FT", "AIRSPEED KT" };
             for (int i = 0; i < headers.Length; i++)
             {
                 int x = 120 + i * 127;
-                AddLabel(sidebar, headers[i], x, 224, 114, 23, 13, Muted, true);
-                currentValues[i] = AddLabel(sidebar, "", x, 251, 113, 23, 17, Color.white, true);
-                assignedValues[i] = AddLabel(sidebar, "", x, 277, 113, 23, 15, Cyan);
+                AddLabel(sidebar, headers[i], x, 239, 114, 19, 13, Muted, true);
+                currentValues[i] = AddLabel(sidebar, "", x, 260, 113, 22, 17, Color.white, true);
+                assignedValues[i] = AddLabel(sidebar, "", x, 284, 113, 19, 15, Cyan);
                 vectorFields[i] = Place(sidebar, new TextField { maxLength = 9 }, x, 305, 110, 35);
                 Normalize(vectorFields[i]);
                 vectorFields[i].AddToClassList("atc-field");
@@ -340,11 +343,13 @@ namespace ATC.Presentation
                 (simulation.DepartureCount == 0 ? "" : $"    HANDOFFS {simulation.HandedOff}/{simulation.DepartureCount}");
             clearanceTitle.text = flight == null ? "CLEARANCE" :
                 $"CLEARANCE   /   {flight.Callsign} · {flight.Performance.Name.ToUpperInvariant()}";
+            groundReadout.text = flight == null ? "" :
+                $"GROUND TRACK {Math.Round(flight.GroundTrack) % 360:000}°    ·    GROUND SPEED {flight.GroundSpeed:0} KT";
             RefreshTraffic();
 
             currentValues[0].text = flight == null ? "—" : $"{Math.Round(flight.Heading) % 360:000}°";
             currentValues[1].text = flight == null ? "—" : $"{flight.Altitude:0}";
-            currentValues[2].text = flight == null ? "—" : $"{flight.Speed:0}";
+            currentValues[2].text = flight == null ? "—" : $"{flight.Airspeed:0}";
             assignedValues[0].text = flight == null ? "—" : $"{Math.Round(flight.TargetHeading) % 360:000}°";
             assignedValues[1].text = flight == null ? "—" : $"{flight.TargetAltitude:0}";
             assignedValues[2].text = flight == null ? "—" : $"{flight.TargetSpeed:0}";
@@ -445,7 +450,7 @@ namespace ATC.Presentation
                 };
                 if (entry.Status == FlightStatus.GoAround && separation != SeparationStatus.Clear)
                     status = $"GA / {status}";
-                strip.text = $"{entry.Callsign} {entry.Performance.Abbreviation}      {entry.Altitude:00000} FT      {entry.Speed:000} KT      {status}";
+                strip.text = $"{entry.Callsign} {entry.Performance.Abbreviation}      {entry.Altitude:00000} FT      {entry.GroundSpeed:000} GS      {status}";
                 strip.EnableInClassList("selected", selection.Flight == entry);
                 strip.SetEnabled(entry.IsActive);
             }
@@ -463,6 +468,7 @@ namespace ATC.Presentation
         {
             lesson = tutorial;
             simulation = model;
+            windLabel.text = DescribeWind(model.Wind).ToUpperInvariant();
             simulation.LookAheadSeconds = lookAheadSeconds;
             scheduledSeed = seed;
             nextCheckpointTime = Time.unscaledTime + 15;
@@ -506,7 +512,7 @@ namespace ATC.Presentation
 
         private void RestartShift()
         {
-            if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value);
+            if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind);
             else Begin(lesson != null);
         }
 
@@ -651,7 +657,7 @@ namespace ATC.Presentation
         {
             helpOpen = !helpOpen;
             if (lesson != null)
-                SetFeedback("Heading in degrees, altitude in feet, speed in knots, and range in nautical miles.", true);
+                SetFeedback("Assign heading in degrees, altitude in feet, and airspeed in knots. Radar tags show ground track and speed.", true);
         }
 
         private void OnKeyDown(KeyDownEvent input)

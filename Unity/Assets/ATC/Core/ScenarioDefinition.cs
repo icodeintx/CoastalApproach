@@ -16,9 +16,10 @@ namespace ATC.Core
         public int ArrivalCount => arrivals.Count;
         public int DepartureCount => departures.Length;
         public int AdvanceNoticeSeconds { get; }
+        public Wind Wind { get; }
 
         public ScenarioDefinition(string id, string name, int advanceNoticeSeconds, IEnumerable<ScenarioArrival> arrivals,
-            IEnumerable<ScenarioDeparture> departures = null)
+            IEnumerable<ScenarioDeparture> departures = null, Wind wind = default)
         {
             if (string.IsNullOrWhiteSpace(id) || id.Length > 40)
                 throw new ArgumentException("Scenario id must be 1–40 characters.");
@@ -40,17 +41,19 @@ namespace ATC.Core
             Id = id;
             Name = name;
             AdvanceNoticeSeconds = advanceNoticeSeconds;
+            Wind = wind;
             this.arrivals = Array.AsReadOnly(ordered);
-            ValidateEntries(ResolveEntries(null));
+            ValidateEntries(ResolveEntries(null, ShiftDifficulty.Standard, Wind));
         }
 
-        public Simulation CreateSimulation(int seed, ShiftDifficulty difficulty = ShiftDifficulty.Standard)
+        public Simulation CreateSimulation(int seed, ShiftDifficulty difficulty = ShiftDifficulty.Standard, Wind? windOverride = null)
         {
-            ScheduledEntry[] schedule = ResolveEntries(new Random(seed), difficulty);
+            Wind wind = windOverride ?? Wind;
+            ScheduledEntry[] schedule = ResolveEntries(new Random(seed), difficulty, wind);
             ValidateEntries(schedule);
             var outbound = departures.Select(entry => new ScheduledEntry(new Aircraft(entry.Callsign, entry.Gate, entry.Performance),
                 ScaleEntryTime(entry.AtSeconds, difficulty), entry.Gate.Name));
-            return new Simulation(schedule, NoticeSeconds(difficulty), outbound);
+            return new Simulation(schedule, NoticeSeconds(difficulty), outbound, wind);
         }
 
         public int NoticeSeconds(ShiftDifficulty difficulty) => difficulty switch
@@ -73,7 +76,7 @@ namespace ATC.Core
             return (int)Math.Round(seconds * spacing);
         }
 
-        private ScheduledEntry[] ResolveEntries(Random random, ShiftDifficulty difficulty = ShiftDifficulty.Standard)
+        private ScheduledEntry[] ResolveEntries(Random random, ShiftDifficulty difficulty, Wind wind)
         {
             return arrivals.Select(entry =>
             {
@@ -81,6 +84,7 @@ namespace ATC.Core
                     ? 0 : (random.NextDouble() * 2 - 1) * entry.JitterNm;
                 var position = new Position(entry.Position.East + Offset(), entry.Position.North + Offset());
                 var flight = new Aircraft(entry.Callsign, position, entry.Heading, entry.Altitude, entry.Speed, entry.Performance);
+                flight.SetWind(wind);
                 return new ScheduledEntry(flight, ScaleEntryTime(entry.AtSeconds, difficulty), entry.Gate);
             }).ToArray();
         }
@@ -92,7 +96,7 @@ namespace ATC.Core
             {
                 ScheduledEntry earlier = schedule[i], later = schedule[j];
                 Aircraft first = earlier.Flight, second = later.Flight;
-                Position projected = Navigation.Advance(first.Position, first.Heading, first.Speed,
+                Position projected = Navigation.AdvanceWithVelocity(first.Position, first.GroundVelocity,
                     later.AtSeconds - earlier.AtSeconds);
                 if (Simulation.IsInSector(projected) && ScheduledEntry.ConflictsAtEntry(first, projected, second))
                     throw new ArgumentException($"Unsafe entry at {later.AtSeconds}s: {second.Callsign} enters too close to {first.Callsign} on its initial track.");
@@ -203,10 +207,8 @@ namespace ATC.Core
             Position relative = new Position(trafficPosition.East - arrival.Position.East,
                 trafficPosition.North - arrival.Position.North);
             const double lookAhead = 12;
-            Position trafficEnd = Navigation.Advance(trafficPosition, traffic.Heading, traffic.Speed, lookAhead);
-            Position arrivalEnd = Navigation.Advance(arrival.Position, arrival.Heading, arrival.Speed, lookAhead);
-            double east = trafficEnd.East - arrivalEnd.East - relative.East;
-            double north = trafficEnd.North - arrivalEnd.North - relative.North;
+            double east = (traffic.GroundVelocity.East - arrival.GroundVelocity.East) * (lookAhead / 3600);
+            double north = (traffic.GroundVelocity.North - arrival.GroundVelocity.North) * (lookAhead / 3600);
             double squared = east * east + north * north;
             double fraction = squared == 0 ? 0 : Math.Max(0, Math.Min(1,
                 -(relative.East * east + relative.North * north) / squared));

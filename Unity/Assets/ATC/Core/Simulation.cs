@@ -85,6 +85,7 @@ namespace ATC.Core
         public IReadOnlyList<Conflict> Conflicts { get; }
         public IReadOnlyList<SeparationWarning> Warnings { get; }
         public IReadOnlyList<string> Messages { get; }
+        public Wind Wind { get; }
         public double ElapsedSeconds => ticks * StepSeconds;
         public long ElapsedTicks => ticks;
         public int RecordedCommandCount => commands.Count;
@@ -131,14 +132,15 @@ namespace ATC.Core
             }
         }
 
-        private Simulation()
+        private Simulation(Wind wind)
         {
+            Wind = wind;
             Conflicts = conflicts.AsReadOnly();
             Warnings = warnings.AsReadOnly();
             Messages = messages.AsReadOnly();
         }
 
-        public Simulation(IEnumerable<Aircraft> flights) : this()
+        public Simulation(IEnumerable<Aircraft> flights, Wind wind = default) : this(wind)
         {
             if (flights == null) throw new ArgumentNullException(nameof(flights));
             aircraft = flights.ToList();
@@ -146,18 +148,20 @@ namespace ATC.Core
                 aircraft.Select(a => a.Callsign).Distinct(StringComparer.OrdinalIgnoreCase).Count() != aircraft.Count)
                 throw new ArgumentException("Provide nonempty flights with unique callsigns.", nameof(flights));
             aircraftView = aircraft.AsReadOnly();
+            foreach (Aircraft flight in aircraft) flight.SetWind(Wind);
             Log("Sector open. Select an aircraft and issue a clearance.");
             DetectSeparation();
         }
 
         internal Simulation(IEnumerable<ScheduledEntry> schedule, int advanceNoticeSeconds,
-            IEnumerable<ScheduledEntry> departures) : this()
+            IEnumerable<ScheduledEntry> departures, Wind wind) : this(wind)
         {
             recordsCommands = true;
             aircraft = new List<Aircraft>();
             aircraftView = aircraft.AsReadOnly();
             pending.AddRange(schedule);
             pendingDepartures.AddRange(departures);
+            foreach (ScheduledEntry entry in pendingDepartures) entry.Flight.SetWind(Wind);
             DepartureCount = pendingDepartures.Count;
             this.advanceNoticeSeconds = advanceNoticeSeconds;
             Log("Sector open. Scheduled traffic will check in at its entry gate.");
@@ -206,7 +210,7 @@ namespace ATC.Core
             if (!Navigation.IsFinite(heading) || heading < 0 || heading > 360 ||
                 !Navigation.IsFinite(altitude) || altitude < 2000 || altitude > 15000 ||
                 !Navigation.IsFinite(speed) || speed < 120 || speed > 300)
-                return Result(false, "Use heading 000-360, altitude 2000-15000 ft, speed 120-300 kt.");
+                return Result(false, "Use heading 000-360, altitude 2000-15000 ft, airspeed 120-300 kt.");
             flight.Assign(heading, altitude, speed);
             scheduledTouchdowns.Remove(flight);
             Record(ShiftCommandKind.Vector, flight, heading, altitude, speed);
@@ -224,9 +228,9 @@ namespace ATC.Core
                 return Result(false, "Aircraft is on the missed approach route. Vector it back to final before clearing approach.");
             if (flight.Position.North < ApproachFix.InnerGateNm || flight.Position.North > ApproachFix.OuterGateNm ||
                 Math.Abs(flight.Position.East) > ApproachFix.GateHalfWidthNm ||
-                Math.Abs(Navigation.HeadingDelta(flight.Heading, 180)) > 25 || flight.Altitude > 4000 ||
+                Math.Abs(Navigation.HeadingDelta(flight.GroundTrack, 180)) > 25 || flight.Altitude > 4000 ||
                 Math.Abs(flight.Altitude - flight.Position.North * 300) > 900 || flight.Speed > 210)
-                return Result(false, "RWY18: 4-12 NM north, within 1.5 NM of centerline, heading 155-205, speed <=210, altitude <=4000 and within 900 ft of 300 ft/NM.");
+                return Result(false, "RWY18: 4-12 NM north, within 1.5 NM of centerline, track 155-205, airspeed <=210, altitude <=4000 and within 900 ft of 300 ft/NM.");
             int stepsToLanding = flight.PredictLandingStep();
             if (stepsToLanding == 0)
             {
@@ -328,7 +332,7 @@ namespace ATC.Core
         {
             if (flight?.Status != FlightStatus.Departure || flight.Altitude < ExitGate.HandoffMinimumFeet ||
                 flight.Position.DistanceTo(flight.DepartureGate.Position) > ExitGate.HandoffRangeNm) return false;
-            Position velocity = Navigation.Advance(default, flight.Heading, 1, 3600);
+            Position velocity = flight.GroundVelocity;
             if (velocity.North >= 0) return false;
             double distanceSouth = flight.DepartureGate.Position.North - flight.Position.North;
             double crossingEast = flight.Position.East + velocity.East * distanceSouth / velocity.North;
@@ -516,7 +520,7 @@ namespace ATC.Core
             return new CommandResult(accepted, message);
         }
 
-        public ShiftCheckpoint CreateCheckpoint(int seed) => new ShiftCheckpoint(seed, ticks, commands.ToArray());
+        public ShiftCheckpoint CreateCheckpoint(int seed) => new ShiftCheckpoint(seed, ticks, commands.ToArray(), Wind);
 
         private void Record(ShiftCommandKind kind, Aircraft flight, double heading = 0, double altitude = 0,
             double speed = 0, string fix = null)

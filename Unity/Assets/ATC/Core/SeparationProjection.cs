@@ -13,7 +13,7 @@ namespace ATC.Core
         public SeparationProjection(Aircraft flight)
         {
             Flight = flight;
-            velocity = Navigation.Advance(default, flight.Heading, flight.Speed, 1);
+            velocity = Navigation.AdvanceWithVelocity(default, flight.GroundVelocity, 1);
             sectorExitSeconds = Math.Min(TimeToEdge(flight.Position.East, velocity.East),
                 TimeToEdge(flight.Position.North, velocity.North));
 

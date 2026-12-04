@@ -24,6 +24,14 @@ namespace ATC.Core
         public double Heading { get; private set; }
         public double Altitude { get; private set; }
         public double Speed { get; private set; }
+        public double Airspeed => Speed;
+        public double GroundTrack => Wind.IsCalm || Status is FlightStatus.HoldingShort or FlightStatus.TakingOff
+            ? Heading : Navigation.Bearing(default, GroundVelocity);
+        public double GroundSpeed => Wind.IsCalm || Status is FlightStatus.HoldingShort or FlightStatus.TakingOff
+            ? Airspeed : GroundVelocity.DistanceTo(default);
+        // East and north velocity components in knots.
+        public Position GroundVelocity { get; private set; }
+        public Wind Wind { get; private set; }
         public double TargetHeading { get; private set; }
         public double TargetAltitude { get; private set; }
         public double TargetSpeed { get; private set; }
@@ -68,8 +76,16 @@ namespace ATC.Core
             Altitude = TargetAltitude = altitude;
             Speed = TargetSpeed = speed;
             Status = gate == null ? FlightStatus.Controlled : FlightStatus.HoldingShort;
+            SetWind(default);
             trail.Add(position);
             Trail = trail.AsReadOnly();
+        }
+
+        internal void SetWind(Wind wind)
+        {
+            Wind = wind;
+            GroundVelocity = IsAirborne ? Wind.GroundVelocity(Heading, Airspeed) :
+                default(Wind).GroundVelocity(Heading, Airspeed);
         }
 
         internal void Assign(double heading, double altitude, double speed)
@@ -92,7 +108,7 @@ namespace ATC.Core
 
         internal void ResumeExitRoute()
         {
-            TargetHeading = Navigation.Bearing(Position, DepartureGate.Position);
+            TargetHeading = HeadingTo(DepartureGate.Position);
             TargetAltitude = Math.Max(Altitude, ExitGate.ClimbTargetFeet);
             TargetSpeed = ExitGate.DepartureSpeedKnots;
             followsExitRoute = true;
@@ -117,18 +133,22 @@ namespace ATC.Core
 
         private void GuideToFix(ApproachFix fix)
         {
-            double bearing = Navigation.Bearing(Position, fix.Position);
-            TargetHeading = bearing;
+            TargetHeading = HeadingTo(fix.Position);
             DirectFix = fix;
 
-            // If the fix is inside the shorter turn's circle, turn the other way to set up the intercept.
-            int shortTurn = Math.Sign(Navigation.HeadingDelta(Heading, bearing));
+            // Estimate the shorter turn in the air mass, translated by wind during the turn.
+            double headingChange = Navigation.HeadingDelta(Heading, TargetHeading);
+            int shortTurn = Math.Sign(headingChange);
             double maxSpeed = Math.Max(Speed, TargetSpeed);
             double secondsPerRadian = 180 / (Math.PI * Performance.TurnDegreesPerSecond);
             Position center = Navigation.Advance(Position, Heading + shortTurn * 90, maxSpeed, secondsPerRadian);
+            if (!Wind.IsCalm) center = Wind.Drift(center, Math.Abs(headingChange) / Performance.TurnDegreesPerSecond);
             double radius = maxSpeed * secondsPerRadian / 3600;
             directTurn = center.DistanceTo(fix.Position) < radius ? -shortTurn : 0;
         }
+
+        private double HeadingTo(Position waypoint) =>
+            Wind.HeadingForTrack(Navigation.Bearing(Position, waypoint), Airspeed);
 
         internal void ClearApproach()
         {
@@ -164,12 +184,14 @@ namespace ATC.Core
                 takeoffElapsed = Math.Min(Performance.TakeoffRollSeconds, takeoffElapsed + seconds);
                 Speed = Performance.LiftoffKnots * takeoffElapsed / Performance.TakeoffRollSeconds;
                 Position = new Position(0, -Speed * takeoffElapsed / 7200);
+                GroundVelocity = new Position(0, -Speed);
                 if (takeoffElapsed + 1e-8 >= Performance.TakeoffRollSeconds)
                 {
                     Status = FlightStatus.Departure;
                     TargetAltitude = ExitGate.ClimbTargetFeet;
                     TargetSpeed = ExitGate.DepartureSpeedKnots;
                     followsExitRoute = true;
+                    GroundVelocity = Wind.GroundVelocity(Heading, Airspeed);
                 }
                 return ApproachOutcome.Continuing;
             }
@@ -186,11 +208,11 @@ namespace ATC.Core
             {
                 if (DepartureGate != null && Position.North <= -ExitGate.InitialClimbNm)
                     InitialClimbComplete = true;
-                if (followsExitRoute && InitialClimbComplete)
-                    TargetHeading = Navigation.Bearing(Position, DepartureGate.Position);
+                if (followsExitRoute)
+                    TargetHeading = InitialClimbComplete ? HeadingTo(DepartureGate.Position) : Wind.HeadingForTrack(180, Airspeed);
                 if (DirectFix != null)
                 {
-                    TargetHeading = Navigation.Bearing(Position, DirectFix.Position);
+                    TargetHeading = HeadingTo(DirectFix.Position);
                     if (Math.Abs(Navigation.HeadingDelta(Heading, TargetHeading)) <= 1)
                         directTurn = 0;
                 }
@@ -200,6 +222,7 @@ namespace ATC.Core
             Heading = motion.Heading;
             Altitude = motion.Altitude;
             Speed = motion.Speed;
+            GroundVelocity = motion.GroundVelocity;
             CaptureDirectFix();
             trailElapsed += seconds;
             if (trailElapsed >= 5)
@@ -221,7 +244,9 @@ namespace ATC.Core
 
         private (double Heading, double Altitude) AdvanceOnFinal(ref Motion motion, double seconds)
         {
-            double heading = Navigation.Bearing(motion.Position, new Position(0, motion.Position.North - 1.5));
+            double track = Navigation.Bearing(motion.Position, new Position(0, motion.Position.North - 1.5));
+            double nextAirspeed = Navigation.MoveTowards(motion.Speed, FinalSpeedKnots, Performance.AccelerationKnotsPerSecond * seconds);
+            double heading = Wind.HeadingForTrack(track, nextAirspeed);
             double altitude = Math.Max(0, motion.Position.North * 300);
             AdvanceMotion(ref motion, heading, altitude, FinalSpeedKnots, 0, seconds);
             return (heading, altitude);
@@ -238,20 +263,24 @@ namespace ATC.Core
             double verticalRate = altitude >= motion.Altitude ? climbRate : Performance.DescentFeetPerMinute;
             motion.Altitude = Navigation.MoveTowards(motion.Altitude, altitude, verticalRate / 60 * seconds);
             motion.Speed = Navigation.MoveTowards(motion.Speed, speed, Performance.AccelerationKnotsPerSecond * seconds);
-            motion.Position = Navigation.Advance(motion.Position, motion.Heading, motion.Speed, seconds);
+            motion.GroundVelocity = Wind.GroundVelocity(motion.Heading, motion.Speed);
+            motion.Position = Wind.IsCalm ? Navigation.Advance(motion.Position, motion.Heading, motion.Speed, seconds) :
+                Navigation.AdvanceWithVelocity(motion.Position, motion.GroundVelocity, seconds);
         }
 
-        private static ApproachOutcome AssessFinal(double previousNorth, Motion motion)
+        private ApproachOutcome AssessFinal(double previousNorth, Motion motion)
         {
             double lateral = Math.Abs(motion.Position.East);
-            double alignment = Math.Abs(Navigation.HeadingDelta(motion.Heading, 180));
+            double track = Wind.IsCalm ? motion.Heading : Navigation.Bearing(default, motion.GroundVelocity);
+            double groundSpeed = Wind.IsCalm ? motion.Speed : motion.GroundVelocity.DistanceTo(default);
+            double alignment = Math.Abs(Navigation.HeadingDelta(track, 180));
             double distance = motion.Position.North;
             if (distance <= 0)
             {
                 return previousNorth > 0 && lateral <= 0.3 && alignment <= 15 &&
-                    motion.Altitude <= 200 && motion.Speed <= 160 ? ApproachOutcome.Touchdown : ApproachOutcome.Missed;
+                    motion.Altitude <= 200 && motion.Speed <= 160 && groundSpeed <= 160 ? ApproachOutcome.Touchdown : ApproachOutcome.Missed;
             }
-            if (distance <= StabilityGateNm && (lateral > 0.35 || alignment > 15 || motion.Speed > 165 ||
+            if (distance <= StabilityGateNm && (lateral > 0.35 || alignment > 15 || motion.Speed > 165 || groundSpeed > 165 ||
                 Math.Abs(motion.Altitude - distance * 300) > 200))
                 return ApproachOutcome.Unstable;
             return ApproachOutcome.Continuing;
@@ -260,11 +289,13 @@ namespace ATC.Core
         private struct Motion
         {
             public Position Position;
+            public Position GroundVelocity;
             public double Heading, Altitude, Speed;
 
             public Motion(Aircraft flight)
             {
                 Position = flight.Position;
+                GroundVelocity = flight.GroundVelocity;
                 Heading = flight.Heading;
                 Altitude = flight.Altitude;
                 Speed = flight.Speed;
@@ -282,7 +313,7 @@ namespace ATC.Core
                     MissedApproachLeg = nextLeg;
                     GuideToFix(ApproachFix.Runway18Missed[nextLeg]);
                 }
-                else Assign(0, TargetAltitude, TargetSpeed);
+                else Assign(Wind.HeadingForTrack(0, TargetSpeed), TargetAltitude, TargetSpeed);
                 return;
             }
             DirectFix = null;

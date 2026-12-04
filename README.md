@@ -32,7 +32,7 @@ Scroll on the radar to zoom, right-drag to pan, and click **Center Map** to rese
 
 A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. The flight strips also display **Warning** or **Breach**.
 
-In **Options → Separation warning look-ahead**, choose **Off** or 15–180 seconds in 15-second steps. The default is 90 seconds of simulation time. Forecasts update as aircraft move and when you change a clearance or the look-ahead while paused. They use current horizontal track and speed, assigned climbs and descents through level-off, and the nominal glide slope on approach. Switching warnings off keeps breach indications and penalties active.
+In **Options → Separation warning look-ahead**, choose **Off** or 15–180 seconds in 15-second steps. The default is 90 seconds of simulation time. Forecasts update as aircraft move and when you change a clearance or the look-ahead while paused. They use wind-adjusted ground velocity, assigned climbs and descents through level-off, and a glide-slope descent based on ground progress on final. Switching warnings off keeps breach indications and penalties active.
 
 ## Scheduled Shift
 
@@ -41,7 +41,7 @@ Choose **Scheduled Shift** to select a scenario:
 - **North Feeder** has five arrivals from the north to practice landing intervals.
 - **Harbor Flow** has six mixed aircraft entering from five gates.
 - **Busy Bay** has seven arrivals to merge and sequence from both sides of final.
-- **Bay Operations** has three arrivals and two departures sharing runway 18.
+- **Bay Operations** has three arrivals and two departures sharing runway 18 in a steady wind from 250° at 20 kt.
 
 **Relaxed** spaces check-ins 25% farther apart and adds 15 seconds of notice. **Expert** spaces them 15% closer and subtracts 15 seconds of notice. **Standard** uses the authored schedule. Keep the scenario, difficulty, seed, and clearances the same to replay the shift. Traffic holds outside a gate whenever check-in would break separation. Other gates can continue to release traffic.
 
@@ -52,6 +52,8 @@ The debrief shows elapsed time, score by category, landings, successful handoffs
 Scenario files live in [Scenarios](Unity/Assets/ATC/Presentation/Resources/Scenarios). Version 1 requires a scenario ID, display name, advance notice in seconds, and an arrivals array. Each entry specifies its callsign, gate, scheduled seconds, position east and north of runway 18 in NM, heading in degrees, altitude in feet, and speed in knots. Optional `jitterNm` bounds the seeded position variation on each axis. Optional `performance` accepts `light`, `medium`, or `heavy` and defaults to Medium. The loader rejects invalid entries, duplicate callsigns, and unsafe initial entry spacing.
 
 Scenarios can also include a `departures` array. Each departure has a `callsign`, a hold-short ready time in `atSeconds`, an `exitGate` of `WEST OUT`, `SOUTH OUT`, or `EAST OUT`, and an optional `performance` profile.
+
+An optional `wind` object defines steady wind for the whole sector with `fromDegrees` (0–360°) and `knots` (0–60 kt). Arrivals' `heading` and `speedKt` specify heading and airspeed. Missing wind settings and checkpoints written before wind use calm conditions.
 
 ### Aircraft performance
 
@@ -91,14 +93,14 @@ This is an executable test harness, so use `dotnet run`, not `dotnet test`. It e
 |---|---|
 | Coordinates | NM east/north of runway threshold; north is up |
 | Heading | Degrees clockwise from north; 360 normalizes to 000 |
-| Flight speed | Knots, treated as ground speed; no wind |
-| Manual altitude / speed | 2,000–15,000 ft; 120–300 kt |
+| Flight speed | Clearances use airspeed in knots. Radar tags and strips show ground speed (GS). |
+| Manual altitude / airspeed | 2,000–15,000 ft; 120–300 kt |
 | Sector boundary | ±30 NM east/north (square boundary) |
 | Separation breach | Less than 3 NM **and** less than 1,000 ft |
-| Approach capture | 4–12 NM north; within ±1.5 NM laterally; heading 155–205° |
-| Approach energy | At most 210 kt and 4,000 ft; altitude within 900 ft of 300 ft/NM |
-| Automatic final | 140 kt; 300 ft/NM descent to threshold |
-| Landing | Cleared, crossing threshold, within 0.3 NM laterally, ≤200 ft, ≤160 kt, heading within 15° of 180 |
+| Approach capture | 4–12 NM north; within ±1.5 NM laterally; ground track 155–205° |
+| Approach energy | At most 210 kt airspeed and 4,000 ft; altitude within 900 ft of 300 ft/NM |
+| Automatic final | 140 kt airspeed; wind-corrected centerline tracking and 300 ft/NM descent |
+| Landing | Cleared, crossing threshold, within 0.3 NM laterally, ≤200 ft, airspeed and ground speed ≤160 kt, track within 15° of 180 |
 | Runway 18 occupancy | 45 simulation seconds after touchdown |
 | Runway 18 landing interval | At least 90 simulation seconds between touchdowns |
 | Score | Landing +100; sector exit −50; new separation episode −25 |
@@ -113,13 +115,13 @@ The runway indicator at the bottom right of the scope shows **Occupied** with th
 
 In **Scheduled Shift → Bay Operations**, select a departure marked **Holding short** and click **Clear Takeoff**. The departure occupies runway 18 during its roll. A takeoff requires an unoccupied runway, a clear initial departure corridor, and room for 90 seconds between liftoff and the next scheduled touchdown. You can use a gap after the previous arrival vacates while its landing interval is still counting down.
 
-The departure climbs toward 5,000 ft and 190 kt, stays on runway heading for the first 5 NM, then follows its assigned exit route. After the initial climb you can vector it or select **Resume Exit Route**. The selected route and exit gate appear on the scope.
+The takeoff roll uses a fixed profile on the runway. Once airborne, the departure climbs toward 5,000 ft and 190 kt airspeed, tracks the runway centerline direction for the first 5 NM, then follows its assigned exit route. After the initial climb you can vector it or select **Resume Exit Route**. The selected route and exit gate appear on the scope.
 
 Click **Hand Off** within 3 NM of the assigned exit gate, at or above 4,000 ft and on course through the gate. A successful handoff earns 100 points. Leaving the sector before handoff costs 50 points.
 
 ### Missed approaches
 
-Inside 2 NM, an aircraft goes around if it is more than 0.35 NM from the centerline, more than 15° off runway heading, faster than 165 kt, or more than 200 ft above or below the glide path. It also goes around if it reaches the threshold without meeting the landing limits or the runway is unavailable. In a regular shift you can select an aircraft on final and click **Go Around**.
+Inside 2 NM, an aircraft goes around if it is more than 0.35 NM from the centerline, has a ground track more than 15° off the runway bearing, exceeds 165 kt airspeed or ground speed, or is more than 200 ft above or below the glide path. It also goes around if it reaches the threshold without meeting the landing limits or the runway is unavailable. In a regular shift you can select an aircraft on final and click **Go Around**.
 
 The radar marks the aircraft **GA** and the flight strip reads **Go-around**. Select it to see the purple route **BAYMS → SHELF → RELAY**. The aircraft climbs to at least 3,000 ft, targets 180 kt, and flies north from RELAY ready for vectors. You can also issue a vector or direct-to-fix clearance earlier to take over. Going around releases the runway slot.
 

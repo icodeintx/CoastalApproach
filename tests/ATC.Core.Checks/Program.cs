@@ -10,6 +10,24 @@ var checks = new (string Name, Action Run)[]
             Near(east, p.East); Near(north, p.North);
         }
     }),
+    ("Wind changes ground track and speed while vectors still assign heading and airspeed", () =>
+    {
+        var wind = new Wind(270, 30);
+        var s = One(x: 0, y: 0, heading: 0, wind: wind);
+        var flight = s.Find("TEST1");
+        True(s.IssueVector("TEST1", 0, 3000, 180).Accepted);
+        s.Advance(60);
+        Near(0, flight.Heading);
+        Near(180, flight.Airspeed);
+        Near(Math.Atan2(30, 180) * 180 / Math.PI, flight.GroundTrack);
+        Near(Math.Sqrt(180 * 180 + 30 * 30), flight.GroundSpeed);
+        Near(0.5, flight.Position.East);
+        Near(3, flight.Position.North);
+        var intoWind = One(heading: 180, wind: new Wind(180, 30));
+        var downwind = One(heading: 180, wind: new Wind(0, 30));
+        Near(150, intoWind.Find("TEST1").GroundSpeed);
+        Near(210, downwind.Find("TEST1").GroundSpeed);
+    }),
     ("Heading normalization and shortest turn across north", () =>
     {
         Near(350, Navigation.Normalize(-10)); Near(0, Navigation.Normalize(360));
@@ -198,6 +216,35 @@ var checks = new (string Name, Action Run)[]
         True(ongoingBreach.Exited == 1 && ongoingBreach.Conflicts.Count == 1);
         True(ongoingBreach.SeparationEvents == 1 && ongoingBreach.Score == -75);
     }),
+    ("Wind-adjusted separation prediction clips tracks at the sector boundary", () =>
+    {
+        Simulation PairAtEdge(Wind wind) => new(new[]
+        {
+            new Aircraft("NORTH", new Position(29, 5), 180, 3000, 180),
+            new Aircraft("SOUTH", new Position(29, -5), 0, 3000, 180)
+        }, wind);
+        var calm = PairAtEdge(default);
+        var drifting = PairAtEdge(new Wind(270, 60));
+        True(calm.Warnings.Count == 1);
+        Near(70, calm.Warnings[0].SecondsToLoss);
+        True(drifting.Warnings.Count == 0);
+        Fly(drifting, 80);
+        True(drifting.Exited == 2 && drifting.SeparationEvents == 0);
+    }),
+    ("Headwind changes the projected descent time to a separation loss on final", () =>
+    {
+        Simulation ParallelOnFinal(Wind wind) => new(new[]
+        {
+            new Aircraft("FINAL", new Position(0, 8), 180, 2400, 140),
+            new Aircraft("LOW", new Position(2, 8), 180, 1000, 140)
+        }, wind);
+        var calm = ParallelOnFinal(default);
+        var headwind = ParallelOnFinal(new Wind(180, 20));
+        True(calm.ClearApproach("FINAL").Accepted && headwind.ClearApproach("FINAL").Accepted);
+        True(calm.Warnings.Count == 1 && headwind.Warnings.Count == 1);
+        Near(400 * 3600.0 / (140 * 300), calm.Warnings[0].SecondsToLoss);
+        Near(40, headwind.Warnings[0].SecondsToLoss);
+    }),
     ("Approach gate rejects each unsafe condition", () =>
     {
         foreach (var (x, y, h, a, v) in new[] { (2d, 8d, 180d, 2400d, 180d),
@@ -281,6 +328,39 @@ var checks = new (string Name, Action Run)[]
         True(!rejected.Accepted && rejected.Message.Contains("landed recently") && s.Find("FAST").Status == FlightStatus.Controlled);
         True(s.ClearApproach("LATER").Accepted);
     }),
+    ("Crosswind final crabs onto the centerline and excessive tailwind triggers a go-around", () =>
+    {
+        var crosswind = new Wind(270, 60);
+        var crossing = One(0.8, 8, crosswind.HeadingForTrack(180, 130), 2400, 130, wind: crosswind);
+        var flight = crossing.Find("TEST1");
+        True(Math.Abs(flight.Heading - 180) > 25 && crossing.ClearApproach("TEST1").Accepted);
+        Fly(crossing, 165);
+        True(flight.Status == FlightStatus.Approach && Math.Abs(flight.Heading - 180) > 15);
+        True(Math.Abs(flight.GroundTrack - 180) < 2 && Math.Abs(flight.Position.East) < 0.06);
+        Fly(crossing, 140);
+        True(crossing.Landed == 1 && crossing.GoArounds == 0);
+
+        var tailwind = One(0, 8, 180, 2400, 140, wind: new Wind(0, 35));
+        True(tailwind.ClearApproach("TEST1").Accepted);
+        Fly(tailwind, 200);
+        True(tailwind.GoArounds == 1 && tailwind.Landed == 0 && tailwind.Find("TEST1").Status == FlightStatus.GoAround);
+    }),
+    ("Wind-adjusted touchdown predictions protect landing intervals", () =>
+    {
+        Simulation Finals(Wind wind) => new(new[]
+        {
+            new Aircraft("FIRST", new Position(0, 4), 180, 1200, 140),
+            new Aircraft("SECOND", new Position(0, 7.65), 180, 2295, 140)
+        }, wind);
+        var calm = Finals(default);
+        var tailwind = Finals(new Wind(0, 15));
+        True(calm.ClearApproach("FIRST").Accepted && calm.ClearApproach("SECOND").Accepted);
+        True(tailwind.ClearApproach("FIRST").Accepted);
+        True(!tailwind.ClearApproach("SECOND").Accepted);
+        Fly(calm, 300);
+        Fly(tailwind, 100);
+        True(calm.Landed == 2 && tailwind.Landed == 1);
+    }),
     ("Offset approach captures centerline before landing", () =>
     {
         var s = One(1.4, 10, 170, 3000, 200); True(s.ClearApproach("TEST1").Accepted);
@@ -309,6 +389,15 @@ var checks = new (string Name, Action Run)[]
         s.Advance(30);
         Near(heading, a.Heading);
         True(a.Status == FlightStatus.Controlled && s.Landed == 0);
+    }),
+    ("Direct-to-fix guidance corrects for wind and captures the fix", () =>
+    {
+        var s = One(2, 17, 195, wind: new Wind(270, 35));
+        var flight = s.Find("TEST1");
+        True(s.ClearDirect("TEST1", "HARBX").Accepted);
+        for (int i = 0; i < 180 && flight.DirectFix != null; i++) s.Advance(1);
+        True(flight.IsActive && flight.DirectFix == null);
+        True(flight.Position.DistanceTo(ApproachFix.Runway18[0].Position) < 0.35);
     }),
     ("Performance profiles apply distinct rates to vectors and speed reductions", () =>
     {
@@ -664,14 +753,22 @@ var checks = new (string Name, Action Run)[]
         Fly(missed, 120);
         True(missed.Finished && !missed.CleanShift && missed.Exited == 1 && missed.Score == -Simulation.ExitPenalty);
     }),
-    ("Bay Operations lands and hands off all flights without a breach and replays a departure checkpoint", () =>
+    ("Windy Bay Operations lands and hands off all flights without a breach and replays checkpoints", () =>
     {
         string json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "BayOperations.json"));
         Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("WEST OUT", "UNLISTED")));
         Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("CAPE12", "GULF27")));
+        Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("\"knots\": 20", "\"knots\": 61")));
         var definition = ReadScenario("BayOperations");
         True(definition.ArrivalCount == 3 && definition.DepartureCount == 2);
         var s = definition.CreateSimulation(42);
+        Near(250, s.Wind.FromDegrees);
+        Near(20, s.Wind.Knots);
+        var oldCalm = definition.CreateSimulation(42, windOverride: default(Wind));
+        Fly(oldCalm, 12);
+        var restoredCalm = oldCalm.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(restoredCalm.Wind.IsCalm);
+        Near(0, oldCalm.Find("GULF27").Position.DistanceTo(restoredCalm.Find("GULF27").Position));
         bool checkedHandoffReplay = false;
         for (int i = 0; i < 1350 && !s.Finished; i++)
         {
@@ -688,6 +785,7 @@ var checks = new (string Name, Action Run)[]
                 var restored = s.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
                 Aircraft original = s.Find("CAPE12"), replay = restored.Find("CAPE12");
                 True(restored.Paused && original.Status == FlightStatus.Departure && replay.Status == original.Status);
+                Near(20, restored.Wind.Knots);
                 Near(0, original.Position.DistanceTo(replay.Position));
                 Near(original.Altitude, replay.Altitude);
                 Near(s.Runway18StatusSecondsRemaining, restored.Runway18StatusSecondsRemaining);
@@ -805,7 +903,7 @@ var checks = new (string Name, Action Run)[]
             var definition = new ScenarioDefinition("replay", "Replay", 45, new[]
             {
                 new ScenarioArrival("ONE", 0, "NORTH", new Position(0, 10), 180, 3000, 180)
-            });
+            }, wind: new Wind(250, 20));
             var original = definition.CreateSimulation(73, ShiftDifficulty.Expert);
             True(original.IssueVector("ONE", 180, 3000, 180).Accepted);
             True(original.ClearApproach("ONE").Accepted);
@@ -820,6 +918,8 @@ var checks = new (string Name, Action Run)[]
             var restored = loaded.Find(definition.Id, ShiftDifficulty.Expert).Checkpoint.Restore(definition, ShiftDifficulty.Expert);
             True(restored.Paused && restored.ElapsedTicks == original.ElapsedTicks && restored.RecordedCommandCount == 4);
             True(restored.GoArounds == 1 && restored.Find("ONE").GoArounds == 1);
+            Near(250, restored.Wind.FromDegrees);
+            Near(20, restored.Wind.Knots);
             Near(0, restored.Find("ONE").Position.DistanceTo(original.Find("ONE").Position));
             Near(original.Find("ONE").Altitude, restored.Find("ONE").Altitude);
             True(restored.Find("ONE").DirectFix == original.Find("ONE").DirectFix);
@@ -926,8 +1026,8 @@ Console.WriteLine($"\n{checks.Length - failures}/{checks.Length} checks passed."
 return failures == 0 ? 0 : 1;
 
 static Simulation One(double x = 0, double y = 20, double heading = 180, double altitude = 3000,
-    double speed = 180, AircraftPerformance? performance = null)
-    => new(new[] { new Aircraft("TEST1", new Position(x, y), heading, altitude, speed, performance) });
+    double speed = 180, AircraftPerformance? performance = null, Wind wind = default)
+    => new(new[] { new Aircraft("TEST1", new Position(x, y), heading, altitude, speed, performance) }, wind);
 static ScenarioDefinition ReadScenario(string asset) =>
     ScenarioJson.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, asset + ".json")));
 static Simulation Pair(double horizontal, double vertical) => new(new[]
