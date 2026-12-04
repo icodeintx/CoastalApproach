@@ -129,3 +129,7 @@ Select an active aircraft, then click a fix symbol or its label to clear direct.
 ## Next milestone
 
 Complete the manual four-arrival playtest and assess tutorial clarity. The next implementation milestone adds scheduled scenarios, predictive separation, runway occupancy, and go-arounds.
+
+## License
+
+Coastal Approach's original source code, project assets, and documentation are available under the [MIT License](LICENSE). Unity's Editor and Runtime are governed separately by the [Unity Editor Software Terms](https://unity.com/legal/editor-terms-of-service/software).
