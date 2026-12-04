@@ -33,6 +33,8 @@ namespace ATC.Presentation
         private RadarScope scope;
         private ScrollView stripList;
         private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
+        private Button resumeDepartureButton;
+        private Label directLabel;
         private Label clock, clearanceTitle, guidance, feedback, overlayTitle, overlayBody, arrivalStatus;
         private Button primaryOverlay, secondaryOverlay, thirdOverlay;
         private Action primaryAction, secondaryAction, thirdAction;
@@ -167,13 +169,15 @@ namespace ATC.Presentation
             }
             vectorButton = AddButton(sidebar, "ISSUE VECTOR", 18, 349, 228, 39, IssueVector);
             approachButton = AddButton(sidebar, "CLEAR APPROACH", 254, 349, 246, 39, UseApproachButton);
-            AddLabel(sidebar, "DIRECT TO", 18, 401, 94, 34, 13, Muted, true);
+            directLabel = AddLabel(sidebar, "DIRECT TO", 18, 401, 94, 34, 13, Muted, true);
             for (int i = 0; i < directButtons.Length; i++)
             {
                 string fix = ApproachFix.Runway18[i].Name;
                 directButtons[i] = AddButton(sidebar, fix, 111 + 131 * i, 405, 127, 31, () => IssueDirect(fix), 13);
             }
 
+            resumeDepartureButton = AddButton(sidebar, "RESUME EXIT ROUTE", 111, 405, 258, 31,
+                () => Report(simulation.ResumeDepartureRoute(selection.Flight.Callsign)), 13);
             feedback = AddLabel(sidebar, "", 18, 443, 482, 56, 14, Amber, wrap: true);
             guidance = AddLabel(sidebar, "", 18, 508, 482, 73, 15, Cyan, wrap: true);
             answerA = AddButton(sidebar, "3 NM HORIZONTAL", 18, 581, 228, 32, () => AnswerSeparation(true), 13);
@@ -302,20 +306,38 @@ namespace ATC.Presentation
         {
             Aircraft flight = selection.Flight;
             bool active = flight?.IsActive == true && !simulation.Finished;
+            bool departure = flight?.DepartureGate != null;
             bool allowsVector = lesson == null || lesson.Current == TrainingLesson.Step.Vector;
             bool allowsDirect = lesson == null || lesson.Current == TrainingLesson.Step.Direct;
-            vectorButton.SetEnabled(active && allowsVector);
-            bool canGoAround = lesson == null && flight?.Status == FlightStatus.Approach;
-            approachButton.text = canGoAround ? "GO AROUND" : "CLEAR APPROACH";
-            approachButton.SetEnabled(active && flight.Status != FlightStatus.GoAround &&
+            bool vectorAvailable = active && flight.CanVector && allowsVector;
+            vectorButton.SetEnabled(vectorAvailable);
+            approachButton.text = flight?.Status switch
+            {
+                FlightStatus.HoldingShort => "CLEAR TAKEOFF",
+                FlightStatus.TakingOff => "TAKEOFF ROLL",
+                FlightStatus.Departure => $"HAND OFF · {flight.DepartureGate.Name}",
+                FlightStatus.HandedOff => "HANDED OFF",
+                FlightStatus.Exited when departure => "DEPARTURE EXITED",
+                FlightStatus.Approach when lesson == null => "GO AROUND",
+                _ => "CLEAR APPROACH"
+            };
+            approachButton.SetEnabled(active && flight.Status != FlightStatus.GoAround && flight.Status != FlightStatus.TakingOff &&
                 (lesson == null || lesson.Current == TrainingLesson.Step.Approach));
-            foreach (Button button in directButtons) button.SetEnabled(active && allowsDirect);
-            foreach (TextField field in vectorFields) field.SetEnabled(active && allowsVector);
+            SetVisible(directLabel, !departure);
+            SetVisible(resumeDepartureButton, departure);
+            resumeDepartureButton.SetEnabled(departure && vectorAvailable && !flight.FollowsExitRoute);
+            foreach (Button button in directButtons)
+            {
+                SetVisible(button, !departure);
+                button.SetEnabled(active && !departure && allowsDirect);
+            }
+            foreach (TextField field in vectorFields) field.SetEnabled(vectorAvailable);
             pauseButton.SetEnabled(!simulation.Finished && (lesson?.CanPause ?? true));
             pauseButton.text = simulation.Paused ? "RESUME" : "PAUSE";
             timeButton.text = $"TIME {timeScale}x";
             fullscreenButton.text = Screen.fullScreen ? "WINDOWED" : "FULLSCREEN";
-            clock.text = $"{TimeSpan.FromSeconds(simulation.ElapsedSeconds):mm\\:ss}    SCORE {simulation.Score}    LANDED {simulation.Landed}/{simulation.TotalFlights}";
+            clock.text = $"{TimeSpan.FromSeconds(simulation.ElapsedSeconds):mm\\:ss}    SCORE {simulation.Score}    LANDED {simulation.Landed}/{simulation.ArrivalCount}" +
+                (simulation.DepartureCount == 0 ? "" : $"    HANDOFFS {simulation.HandedOff}/{simulation.DepartureCount}");
             clearanceTitle.text = flight == null ? "CLEARANCE" :
                 $"CLEARANCE   /   {flight.Callsign} · {flight.Performance.Name.ToUpperInvariant()}";
             RefreshTraffic();
@@ -327,11 +349,13 @@ namespace ATC.Presentation
             assignedValues[1].text = flight == null ? "—" : $"{flight.TargetAltitude:0}";
             assignedValues[2].text = flight == null ? "—" : $"{flight.TargetSpeed:0}";
 
-            guidance.text = flight?.Status == FlightStatus.GoAround
+            guidance.text = departure ? DepartureGuidance(flight) : flight?.Status == FlightStatus.GoAround
                 ? $"Following the missed approach via {flight.DirectFix.Name}. Vector now or resequence from RELAY."
                 : lesson?.Prompt ?? (helpOpen
                 ? "Keep 3 NM horizontal OR 1,000 ft vertical spacing. N selects next, V edits vector, Ctrl+Enter sends it, A clears approach, P pauses, and Home centers the map."
-                : "Land all arrivals without a loss of separation. Runway 18 capture is between HARBX and INLET.");
+                : simulation.DepartureCount > 0
+                    ? "Sequence landings and takeoffs on runway 18, then hand off departures at their exit gates."
+                    : "Land all arrivals without a loss of separation. Runway 18 capture is between HARBX and INLET.");
             bool quiz = lesson?.Current == TrainingLesson.Step.Separation;
             SetVisible(answerA, quiz);
             SetVisible(answerB, quiz);
@@ -344,6 +368,19 @@ namespace ATC.Presentation
             long scopeStart = benchmark == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
             scope.Refresh(simulation, flight, textScale);
             benchmark?.FinishScope(scopeStart);
+        }
+
+        private string DepartureGuidance(Aircraft flight)
+        {
+            if (flight.Status == FlightStatus.HandedOff) return $"Transferred via {flight.DepartureGate.Name}.";
+            if (flight.Status == FlightStatus.Exited) return $"Left the sector without a handoff at {flight.DepartureGate.Name}.";
+            if (flight.Status == FlightStatus.HoldingShort)
+                return $"Holding short of runway 18 for {flight.DepartureGate.Name}. Use Clear Takeoff when there is a gap in arrivals.";
+            if (flight.Status == FlightStatus.TakingOff)
+                return $"Runway 18 in use. After liftoff, climb to 5,000 ft and fly to {flight.DepartureGate.Name}.";
+            if (simulation.CanHandOff(flight))
+                return $"Ready for handoff at {flight.DepartureGate.Name}. Use Hand Off to transfer the flight.";
+            return $"Exit gate {flight.DepartureGate.Name}. Hand off within 3 NM at or above 4,000 ft, on course through the gate.";
         }
 
         private void RefreshTraffic()
@@ -361,6 +398,8 @@ namespace ATC.Presentation
                         ? $"HOLDING   {notice.Callsign}  ·  {notice.Gate}"
                         : $"INBOUND   {notice.Callsign}  ·  {notice.Gate}  ·  {TimeSpan.FromSeconds(remaining):mm\\:ss}";
                 }
+                else if (simulation.PendingDepartures > 0)
+                    arrivalStatus.text = $"{simulation.PendingArrivals} ARRIVALS PENDING · {simulation.PendingDepartures} DEPS PENDING";
                 else arrivalStatus.text = simulation.PendingArrivals == 0
                     ? "ALL SCHEDULED TRAFFIC CHECKED IN"
                     : $"{simulation.PendingArrivals} SCHEDULED  ·  AWAITING CHECK-IN";
@@ -394,7 +433,15 @@ namespace ATC.Presentation
                 {
                     SeparationStatus.Breach => "Breach",
                     SeparationStatus.Warning => "Warning",
-                    _ => entry.Status == FlightStatus.GoAround ? "Go-around" : entry.Status.ToString()
+                    _ => entry.Status switch
+                    {
+                        FlightStatus.GoAround => "Go-around",
+                        FlightStatus.HoldingShort => "Holding short",
+                        FlightStatus.TakingOff => "Takeoff roll",
+                        FlightStatus.Departure when simulation.CanHandOff(entry) => "Handoff ready",
+                        FlightStatus.HandedOff => "Handed off",
+                        _ => entry.Status.ToString()
+                    }
                 };
                 if (entry.Status == FlightStatus.GoAround && separation != SeparationStatus.Clear)
                     status = $"GA / {status}";
@@ -452,7 +499,7 @@ namespace ATC.Presentation
             simulation = null;
             SetVisible(game, false);
             ConfigureOverlay("Choose a shift",
-                "Learn with one aircraft, manage four arrivals already on the radar, or choose from three scheduled scenarios." +
+                "Learn with one aircraft, manage four arrivals already on the radar, or choose a scheduled scenario." +
                 (string.IsNullOrEmpty(progressNotice) ? "" : $"\n\n{progressNotice}"),
                 "TUTORIAL", () => Begin(true), "COASTAL SHIFT", () => Begin(false), "SCHEDULED SHIFT", ShowScheduledSetup);
         }
@@ -562,10 +609,11 @@ namespace ATC.Presentation
 
         private void UseApproachButton()
         {
-            if (lesson == null && selection.Flight?.Status == FlightStatus.Approach)
-                Report(simulation.GoAround(selection.Flight.Callsign));
-            else
-                IssueApproach();
+            Aircraft flight = selection.Flight;
+            if (flight?.Status == FlightStatus.HoldingShort) Report(simulation.ClearTakeoff(flight.Callsign));
+            else if (flight?.Status == FlightStatus.Departure) Report(simulation.HandOff(flight.Callsign));
+            else if (lesson == null && flight?.Status == FlightStatus.Approach) Report(simulation.GoAround(flight.Callsign));
+            else IssueApproach();
         }
 
         private void IssueApproach()

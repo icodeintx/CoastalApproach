@@ -591,17 +591,132 @@ var checks = new (string Name, Action Run)[]
         True(legacy.Find("LONE42").Performance == AircraftPerformance.Medium);
         Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("\"heavy\"", "\"unknown\"")));
     }),
-    ("All three authored scenarios open on every difficulty across representative seeds", () =>
+    ("Departures roll on the runway and climb at their profile rates", () =>
     {
-        foreach (var (file, count) in new[] { ("NorthFeeder", 5), ("HarborFlow", 6), ("BusyBay", 7) })
+        foreach (var (profile, roll, liftoff, climb) in new[]
+        {
+            (AircraftPerformance.Light, 20, 115d, 2100d),
+            (AircraftPerformance.Medium, 27, 130d, 1600d),
+            (AircraftPerformance.Heavy, 34, 145d, 1100d)
+        })
+        {
+            var scenario = new ScenarioDefinition("outbound", "Outbound", 45, Array.Empty<ScenarioArrival>(),
+                new[] { new ScenarioDeparture("DEP1", 0, "WEST OUT", profile), new ScenarioDeparture("DEP2", 0, "EAST OUT") });
+            var s = scenario.CreateSimulation(42);
+            var flight = s.Find("DEP1");
+            True(flight.Status == FlightStatus.HoldingShort && !flight.IsAirborne && !s.Finished);
+            True(!s.IssueVector("DEP1", 180, 5000, 190).Accepted && !s.HandOff("DEP1").Accepted);
+            True(s.ClearTakeoff("DEP1").Accepted && s.Runway18Occupant == flight);
+            True(!s.ClearTakeoff("DEP2").Accepted && !s.ClearTakeoff("DEP1").Accepted);
+            Fly(s, roll - 1);
+            True(flight.Status == FlightStatus.TakingOff && s.Conflicts.Count == 0);
+            Near(liftoff * (roll - 1) / roll, flight.Speed);
+            Fly(s, 1);
+            True(flight.Status == FlightStatus.Departure && flight.IsAirborne);
+            Near(liftoff, flight.Speed);
+            True(!s.ClearTakeoff("DEP2").Accepted && !s.ResumeDepartureRoute("DEP1").Accepted);
+            Fly(s, 10);
+            Near(climb / 6, flight.Altitude);
+            Near(180, flight.Heading);
+            True(s.Runway18Status == RunwayStatus.Spacing && s.Runway18Occupant == null);
+        }
+    }),
+    ("A takeoff waits for imminent arrivals and uses the gap after runway occupancy", () =>
+    {
+        var scenario = new ScenarioDefinition("runway-pair", "Runway Pair", 45,
+            new[] { new ScenarioArrival("ARR", 0, "NORTH", new Position(0, 8), 180, 2400, 140) },
+            new[] { new ScenarioDeparture("DEP", 0, "SOUTH OUT", AircraftPerformance.Heavy) });
+        var s = scenario.CreateSimulation(42);
+        True(s.ClearApproach("ARR").Accepted);
+        Fly(s, 175);
+        True(!s.ClearTakeoff("DEP").Accepted && s.Find("DEP").Status == FlightStatus.HoldingShort);
+        Fly(s, 55);
+        True(s.Landed == 1 && s.Runway18Status == RunwayStatus.Occupied && !s.ClearTakeoff("DEP").Accepted);
+        Fly(s, 21);
+        True(s.Runway18Status == RunwayStatus.Spacing && s.ClearTakeoff("DEP").Accepted);
+        True(s.Runway18Occupant == s.Find("DEP"));
+    }),
+    ("Only an outbound, altitude-qualified gate handoff earns points, once", () =>
+    {
+        var scenario = new ScenarioDefinition("handoff", "Handoff", 45, Array.Empty<ScenarioArrival>(),
+            new[] { new ScenarioDeparture("DEP", 0, "EAST OUT", AircraftPerformance.Heavy) });
+        var s = scenario.CreateSimulation(12);
+        True(s.ClearTakeoff("DEP").Accepted);
+        Fly(s, 160);
+        var flight = s.Find("DEP");
+        True(!s.HandOff("DEP").Accepted && flight.CanVector);
+        True(s.IssueVector("DEP", 180, 5000, 190).Accepted && !flight.FollowsExitRoute);
+        True(s.ResumeDepartureRoute("DEP").Accepted && flight.FollowsExitRoute);
+        for (int i = 0; i < 700 && !s.CanHandOff(flight) && !s.Finished; i++) s.Advance(1);
+        True(s.CanHandOff(flight) && s.HandOff("DEP").Accepted);
+        True(s.Finished && s.CleanShift && s.HandedOff == 1 && s.Landed == 0 && s.Score == Simulation.HandoffPoints);
+        True(flight.Status == FlightStatus.HandedOff && !s.HandOff("DEP").Accepted && s.Score == Simulation.HandoffPoints);
+
+        var missed = scenario.CreateSimulation(12);
+        True(missed.ClearTakeoff("DEP").Accepted);
+        Fly(missed, 250);
+        var low = missed.Find("DEP");
+        True(missed.IssueVector("DEP", low.Heading, 2000, 190).Accepted);
+        for (int i = 0; i < 700 && !missed.Finished && low.Position.DistanceTo(low.DepartureGate!.Position) > 3; i++)
+            missed.Advance(1);
+        True(low.IsAirborne && low.Position.DistanceTo(low.DepartureGate!.Position) <= 3);
+        True(low.Altitude < 4000 && !missed.HandOff("DEP").Accepted);
+        Fly(missed, 120);
+        True(missed.Finished && !missed.CleanShift && missed.Exited == 1 && missed.Score == -Simulation.ExitPenalty);
+    }),
+    ("Bay Operations lands and hands off all flights without a breach and replays a departure checkpoint", () =>
+    {
+        string json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "BayOperations.json"));
+        Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("WEST OUT", "UNLISTED")));
+        Throws<FormatException>(() => ScenarioJson.Parse(json.Replace("CAPE12", "GULF27")));
+        var definition = ReadScenario("BayOperations");
+        True(definition.ArrivalCount == 3 && definition.DepartureCount == 2);
+        var s = definition.CreateSimulation(42);
+        bool checkedHandoffReplay = false;
+        for (int i = 0; i < 1350 && !s.Finished; i++)
+        {
+            foreach (Aircraft flight in s.Aircraft)
+            {
+                if (flight.Status == FlightStatus.Controlled && flight.Position.North >= 7 && flight.Position.North <= 11.9)
+                    s.ClearApproach(flight.Callsign);
+                if (flight.Status == FlightStatus.HoldingShort && s.Landed > 0)
+                    s.ClearTakeoff(flight.Callsign);
+                if (s.CanHandOff(flight)) True(s.HandOff(flight.Callsign).Accepted);
+            }
+            if (i == 480)
+            {
+                var restored = s.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+                Aircraft original = s.Find("CAPE12"), replay = restored.Find("CAPE12");
+                True(restored.Paused && original.Status == FlightStatus.Departure && replay.Status == original.Status);
+                Near(0, original.Position.DistanceTo(replay.Position));
+                Near(original.Altitude, replay.Altitude);
+                Near(s.Runway18StatusSecondsRemaining, restored.Runway18StatusSecondsRemaining);
+            }
+            if (!checkedHandoffReplay && s.HandedOff == 1 && !s.Finished)
+            {
+                var replay = s.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+                True(replay.HandedOff == 1 && replay.Find("CAPE12").Status == FlightStatus.HandedOff);
+                True(replay.Score == s.Score && replay.ElapsedTicks == s.ElapsedTicks);
+                checkedHandoffReplay = true;
+            }
+            s.Advance(1);
+        }
+        if (!s.CleanShift)
+            throw new Exception($"Bay Operations: {s.Landed} landed, {s.HandedOff} handed off, {s.Exited} exits, {s.SeparationEvents} breaches. " +
+                string.Join(", ", s.Aircraft.Select(f => $"{f.Callsign} {f.Status} ({f.SeparationEvents} breaches)")));
+        True(checkedHandoffReplay && s.Landed == 3 && s.HandedOff == 2 && s.Score == 500);
+    }),
+    ("All authored scenarios open on every difficulty across representative seeds", () =>
+    {
+        foreach (var (file, arrivals, departures) in new[] { ("NorthFeeder", 5, 0), ("HarborFlow", 6, 0), ("BusyBay", 7, 0), ("BayOperations", 3, 2) })
         {
             var definition = ReadScenario(file);
-            True(definition.ArrivalCount == count);
+            True(definition.ArrivalCount == arrivals && definition.DepartureCount == departures);
             foreach (var difficulty in Enum.GetValues<ShiftDifficulty>())
             for (int seed = 0; seed < 64; seed++)
             {
                 var s = definition.CreateSimulation(seed, difficulty);
-                True(s.TotalFlights == count && s.Aircraft.Count == 1 && s.Conflicts.Count == 0);
+                True(s.TotalFlights == arrivals + departures && s.Aircraft.Count == (departures == 0 ? 1 : 2) && s.Conflicts.Count == 0);
             }
         }
         var harbor = ReadScenario("HarborFlow");

@@ -17,6 +17,7 @@ namespace ATC.Presentation
         private readonly Color red = new Color(1f, 0.35f, 0.40f);
         private readonly Color runwayClear = new Color(0.50f, 0.87f, 0.63f);
         private readonly Color missedRoute = new Color(0.82f, 0.66f, 1f);
+        private readonly Color outboundRoute = new Color(0.53f, 0.80f, 1f);
         private readonly Color grid = new Color(0.14f, 0.30f, 0.31f);
         private readonly Color graduation = new Color(0.33f, 0.59f, 0.58f);
         private readonly Color coastLine = new Color(0.27f, 0.45f, 0.45f, 0.54f);
@@ -124,6 +125,7 @@ namespace ATC.Presentation
             DrawMap();
             DrawRangeScale();
             DrawRunway();
+            DrawExitGates(selection);
             DrawEntryNotice();
             LayoutTargets();
             double firstWarning = double.PositiveInfinity;
@@ -159,7 +161,8 @@ namespace ATC.Presentation
             hits.Clear();
             foreach (var target in scopeTargets)
                 if ((point - target.Point).sqrMagnitude < 12 * 12) hits.Add(target.Flight);
-            if (hits.Count == 0 && simulation.Find(selected)?.IsActive == true)
+            Aircraft selectedFlight = simulation.Find(selected);
+            if (hits.Count == 0 && selectedFlight?.IsAirborne == true && selectedFlight.DepartureGate == null)
             {
                 foreach (ApproachFix fix in ApproachFix.Runway18)
                 {
@@ -273,6 +276,7 @@ namespace ATC.Presentation
                 if (miles == ApproachFix.InnerGateNm || miles == ApproachFix.OuterGateNm)
                     Line(Map(new Position(-halfWidth, miles)), Map(new Position(halfWidth, miles)), airportLine);
                 bool highlighted = flight != null && flight.IsActive &&
+                    flight.DepartureGate == null &&
                     (flight.DirectFix == fix || FixHitArea(point).Contains(pointer));
                 DrawFixSymbol(point, highlighted ? amber : graduation);
                 Text(point.x + 19, point.y - 9, 100, 18, $"{fix.Name}  {miles:0} NM", mapLabel, highlighted ? amber : muted);
@@ -282,6 +286,22 @@ namespace ATC.Presentation
             Line(threshold + Vector2.left * 3, threshold + Vector2.right * 3, runwayColor);
             Text(threshold.x + 18, threshold.y + 2, 146, 18, "BAY FIELD  18/36", mapLabel, muted);
         }
+
+        private void DrawExitGates(Aircraft flight)
+        {
+            if (simulation.DepartureCount == 0) return;
+            foreach (ExitGate gate in ExitGate.All)
+            {
+                Vector2 point = Map(gate.Position);
+                Color color = flight?.DepartureGate == gate && flight.IsActive ? outboundRoute : muted;
+                DrawFixSymbol(point, color);
+                Rect label = ExitGateLabel(gate, point);
+                Text(label.x, label.y, label.width, label.height, gate.Name, mapLabel, color);
+            }
+        }
+
+        private static Rect ExitGateLabel(ExitGate gate, Vector2 point) =>
+            new Rect(point.x - 29, point.y + (gate.Position.East == 0 ? -23 : 5), 100, 18);
 
         private void DrawMap()
         {
@@ -359,20 +379,24 @@ namespace ATC.Presentation
                 string bearing = range < 0.05 ? "—" : FormatBearing(Navigation.Bearing(RunwayThreshold, flight.Position));
                 Text(15, 702, 547, 20,
                     $"{flight.Callsign}    FROM RWY 18  {bearing} / {range:0.0} NM    ALT {flight.Altitude:0} FT", tagData, amber);
-                string target = flight.Status == FlightStatus.GoAround ? $"GO-AROUND VIA {flight.DirectFix.Name}" :
+                string target = flight.DepartureGate != null
+                    ? $"{(simulation.CanHandOff(flight) ? "HANDOFF READY" : flight.Status == FlightStatus.HoldingShort ? "HOLDING SHORT" : "EXIT")} · {flight.DepartureGate.Name}"
+                    : flight.Status == FlightStatus.GoAround ? $"GO-AROUND VIA {flight.DirectFix.Name}" :
                     flight.DirectFix == null ? "TARGET" : $"DIRECT {flight.DirectFix.Name}";
                 Text(15, 721, 547, 18,
                     $"{target}    {FormatBearing(flight.TargetHeading)}   {flight.TargetAltitude:0} FT   {flight.TargetSpeed:0} KT",
                     tagData, flight.Status == FlightStatus.GoAround ? missedRoute : muted);
             }
             else if (flight != null)
-                Text(15, 708, 547, 24, $"{flight.Callsign}    {flight.Status.ToString().ToUpperInvariant()}", tagData, amber);
+                Text(15, 708, 547, 24, $"{flight.Callsign}    " +
+                    (flight.Status == FlightStatus.HandedOff ? "HANDED OFF" : flight.Status.ToString().ToUpperInvariant()), tagData, amber);
             double remaining = Math.Ceiling(simulation.Runway18StatusSecondsRemaining);
             string runway = simulation.Runway18Status switch
             {
                 RunwayStatus.Occupied => $"RWY 18 OCCUPIED · {simulation.Runway18Occupant.Callsign} · {remaining:0}s",
-                RunwayStatus.Spacing => $"RWY 18 SPACING · CLEAR IN {remaining:0}s",
-                _ => "RWY 18 CLEAR FOR NEXT ARRIVAL"
+                RunwayStatus.Spacing => simulation.DepartureCount == 0 ? $"RWY 18 SPACING · CLEAR IN {remaining:0}s" :
+                    $"RWY 18 SPACING · ARRIVALS IN {remaining:0}s",
+                _ => simulation.DepartureCount == 0 ? "RWY 18 CLEAR FOR NEXT ARRIVAL" : "RWY 18 CLEAR"
             };
             Text(540, 702, 308, 20, runway, tagData, RunwayColor());
             Text(540, 721, 295, 18, "ALT ×100 FT   ↑↓ TREND   CLICK FIX", tagData, muted);
@@ -407,15 +431,20 @@ namespace ATC.Presentation
                 tagObstacles.Add(BearingLabel(bearing));
             foreach (ApproachFix fix in ApproachFix.Runway18)
                 tagObstacles.Add(FixHitArea(Map(fix.Position)));
+            if (simulation.DepartureCount > 0)
+                foreach (ExitGate gate in ExitGate.All)
+                    tagObstacles.Add(ExitGateLabel(gate, Map(gate.Position)));
             foreach (Aircraft flight in simulation.Aircraft)
             {
-                if (!flight.IsActive) continue;
+                if (!ShowsTarget(flight)) continue;
                 Vector2 point = Map(flight.Position);
                 tagObstacles.Add(new Rect(point.x - 13, point.y - 13, 26, 26));
             }
             foreach (Aircraft flight in simulation.Aircraft)
-                if (flight.IsActive) PlaceTag(flight);
+                if (ShowsTarget(flight)) PlaceTag(flight);
         }
+
+        private static bool ShowsTarget(Aircraft flight) => flight.IsActive && flight.Status != FlightStatus.HoldingShort;
 
         private void PlaceTag(Aircraft flight)
         {
@@ -479,8 +508,19 @@ namespace ATC.Presentation
         private void DrawSelectedRoute()
         {
             Aircraft flight = simulation.Find(selected);
-            if (flight == null || !flight.IsActive) return;
+            if (flight == null || !ShowsTarget(flight)) return;
             Vector2 point = Map(flight.Position);
+            if (flight.DepartureGate != null && (flight.FollowsExitRoute || flight.Status == FlightStatus.TakingOff))
+            {
+                if (!flight.InitialClimbComplete)
+                {
+                    Vector2 climbEnd = Map(new Position(0, -ExitGate.InitialClimbNm));
+                    DrawDashedLeg(point, climbEnd, outboundRoute);
+                    point = climbEnd;
+                }
+                DrawDashedLeg(point, Map(flight.DepartureGate.Position), outboundRoute);
+                return;
+            }
             if (flight.Status == FlightStatus.GoAround)
             {
                 for (int i = flight.MissedApproachLeg; i < ApproachFix.Runway18Missed.Count; i++)
@@ -547,6 +587,8 @@ namespace ATC.Presentation
                 flight.Status == FlightStatus.Approach ? "FINAL" : flight.DirectFix != null ? "DCT" : "VECT";
             if (flight.Status == FlightStatus.GoAround)
                 mode = separation == SeparationStatus.Clear ? "GA" : $"GA/{mode}";
+            else if (flight.DepartureGate != null && separation == SeparationStatus.Clear)
+                mode = flight.Status == FlightStatus.TakingOff ? "ROLL" : simulation.CanHandOff(flight) ? "XFER" : "DEP";
             Text(tag.x + 8, tag.y + 1 * textScale, TagWidth - 13, 19 * textScale, flight.Callsign, tagTitle, color);
             Text(tag.x + 8, tag.y + 19 * textScale, TagWidth - 13, 18 * textScale, $"{flight.Altitude / 100:000} {trend}   {flight.Speed:000} KT", tagData, color);
             Text(tag.x + 8, tag.y + 36 * textScale, TagWidth - 13, 18 * textScale, $"{FormatBearing(flight.Heading)} TRK   {mode}", tagData, muted);
@@ -588,7 +630,8 @@ namespace ATC.Presentation
         {
             SeparationStatus.Breach => red,
             SeparationStatus.Warning => yellow,
-            _ => flight.Status == FlightStatus.GoAround ? missedRoute : flight.Callsign == selected ? amber : cyan
+            _ => flight.Status == FlightStatus.GoAround ? missedRoute : flight.Callsign == selected ? amber :
+                flight.DepartureGate != null ? outboundRoute : cyan
         };
         private static string FormatBearing(double bearing) => $"{Math.Round(bearing) % 360:000}°";
 

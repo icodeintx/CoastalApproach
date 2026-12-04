@@ -40,7 +40,9 @@ namespace ATC.Core
                 return new ScenarioDefinition(document.Id, document.Name, document.AdvanceNoticeSeconds,
                     document.Arrivals?.Select(entry => entry == null ? null : new ScenarioArrival(
                         entry.Callsign, entry.AtSeconds, entry.Gate, new Position(entry.EastNm, entry.NorthNm),
-                        entry.Heading, entry.AltitudeFt, entry.SpeedKt, entry.JitterNm, ParsePerformance(entry))));
+                        entry.Heading, entry.AltitudeFt, entry.SpeedKt, entry.JitterNm, ParsePerformance(entry.Callsign, entry.Performance))),
+                    document.Departures?.Select(entry => entry == null ? null : new ScenarioDeparture(
+                        entry.Callsign, entry.AtSeconds, entry.ExitGate, ParsePerformance(entry.Callsign, entry.Performance))));
             }
             catch (ArgumentException ex)
             {
@@ -48,14 +50,14 @@ namespace ATC.Core
             }
         }
 
-        private static AircraftPerformance ParsePerformance(ScenarioJsonArrival entry)
+        private static AircraftPerformance ParsePerformance(string callsign, string performance)
         {
-            return entry.Performance?.ToLowerInvariant() switch
+            return performance?.ToLowerInvariant() switch
             {
                 null or "medium" => AircraftPerformance.Medium,
                 "light" => AircraftPerformance.Light,
                 "heavy" => AircraftPerformance.Heavy,
-                _ => throw new ArgumentException($"{entry.Callsign}: unknown performance profile '{entry.Performance}'. Use light, medium, or heavy.")
+                _ => throw new ArgumentException($"{callsign}: unknown performance profile '{performance}'. Use light, medium, or heavy.")
             };
         }
     }
@@ -68,6 +70,16 @@ namespace ATC.Core
         [DataMember(Name = "name", IsRequired = true)] public string Name { get; set; }
         [DataMember(Name = "advanceNoticeSeconds", IsRequired = true)] public int AdvanceNoticeSeconds { get; set; }
         [DataMember(Name = "arrivals", IsRequired = true)] public ScenarioJsonArrival[] Arrivals { get; set; }
+        [DataMember(Name = "departures")] public ScenarioJsonDeparture[] Departures { get; set; }
+    }
+
+    [DataContract]
+    internal sealed class ScenarioJsonDeparture
+    {
+        [DataMember(Name = "callsign", IsRequired = true)] public string Callsign { get; set; }
+        [DataMember(Name = "atSeconds", IsRequired = true)] public int AtSeconds { get; set; }
+        [DataMember(Name = "exitGate", IsRequired = true)] public string ExitGate { get; set; }
+        [DataMember(Name = "performance")] public string Performance { get; set; }
     }
 
     [DataContract]

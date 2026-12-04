@@ -11,15 +11,16 @@ namespace ATC.Presentation
 {
     public sealed partial class RadarController
     {
-        private static readonly string[] ScenarioAssets = { "NorthFeeder", "HarborFlow", "BusyBay" };
+        private static readonly string[] ScenarioAssets = { "NorthFeeder", "HarborFlow", "BusyBay", "BayOperations" };
         private static readonly Color DebriefHeader = new Color32(24, 47, 59, 255);
         private static readonly Color DebriefStripe = new Color32(19, 38, 49, 255);
-        private static readonly string[] ScenarioNames = { "North Feeder", "Harbor Flow", "Busy Bay" };
+        private static readonly string[] ScenarioNames = { "North Feeder", "Harbor Flow", "Busy Bay", "Bay Operations" };
         private static readonly string[] ScenarioDescriptions =
         {
             "Sequence arrivals from the north and leave room between touchdowns.",
             "Bring mixed traffic in from five gates and build a landing sequence.",
-            "Merge faster arrivals from both sides of final while keeping the runway moving."
+            "Merge faster arrivals from both sides of final while keeping the runway moving.",
+            "Share runway 18 between incoming traffic and departures headed for the exit gates."
         };
         private static readonly (string Label, int Width)[] DebriefColumns =
         {
@@ -27,7 +28,7 @@ namespace ATC.Presentation
             ("Finished", 105), ("Time in sector", 150), ("GA", 70), ("SEP", 65)
         };
 
-        private readonly Button[] scenarioButtons = new Button[3];
+        private readonly Button[] scenarioButtons = new Button[ScenarioAssets.Length];
         private readonly Button[] difficultyButtons = new Button[3];
         private readonly List<Label[]> debriefRows = new List<Label[]>();
         private VisualElement setupCard, debriefCard;
@@ -53,7 +54,7 @@ namespace ATC.Presentation
                 ? Path.Combine(Application.persistentDataPath, "progress.json") : progressPath);
             progress = progressFile.Load();
             progressNotice = progressFile.LoadNotice;
-            scenarioIndex = Mathf.Clamp(PlayerPrefs.GetInt(PreferencePrefix + "Scenario", 1), 0, 2);
+            scenarioIndex = Mathf.Clamp(PlayerPrefs.GetInt(PreferencePrefix + "Scenario", 1), 0, ScenarioAssets.Length - 1);
             difficulty = (ShiftDifficulty)Mathf.Clamp(PlayerPrefs.GetInt(PreferencePrefix + "Difficulty", 1), 0, 2);
 
             setupCard = Place(overlay, new VisualElement(), 280, 125, 880, 650);
@@ -65,7 +66,7 @@ namespace ATC.Presentation
             for (int i = 0; i < ScenarioAssets.Length; i++)
             {
                 int index = i;
-                scenarioButtons[i] = AddButton(setupCard, ScenarioNames[i], 40 + i * 270, 198, 254, 48, () =>
+                scenarioButtons[i] = AddButton(setupCard, ScenarioNames[i], 40 + i * 202, 198, 194, 48, () =>
                 {
                     scenarioIndex = index;
                     ReloadScheduledSetup();
@@ -109,7 +110,7 @@ namespace ATC.Presentation
             debriefProgress = AddLabel(debriefCard, "", 42, 573, 976, 58, 16, Muted, wrap: true);
             debriefReturn = AddButton(debriefCard, "RETURN TO MENU", 42, 652, 260, 45, () =>
             {
-                if (lesson != null && simulation.Landed == simulation.TotalFlights && simulation.SeparationEvents == 0)
+                if (lesson != null && simulation.CleanShift)
                     Begin(false);
                 else ShowStart();
             });
@@ -152,7 +153,9 @@ namespace ATC.Presentation
             for (int i = 0; i < difficultyButtons.Length; i++) difficultyButtons[i].EnableInClassList("selected", i == (int)difficulty);
             setupTitle.text = ScenarioNames[scenarioIndex];
             setupDetails.text = scheduledScenario == null ? "" :
-                $"{ScenarioDescriptions[scenarioIndex]}\n{scheduledScenario.ArrivalCount} arrivals · {scheduledScenario.NoticeSeconds(difficulty)}s check-in notice";
+                $"{ScenarioDescriptions[scenarioIndex]}\n{scheduledScenario.ArrivalCount} arrivals" +
+                (scheduledScenario.DepartureCount == 0 ? "" : $" · {scheduledScenario.DepartureCount} departures") +
+                $" · {scheduledScenario.NoticeSeconds(difficulty)}s check-in notice";
             ShiftProgress record = scheduledScenario == null ? null : progress.Find(scheduledScenario.Id, difficulty);
             ShiftCheckpoint checkpoint = record?.Checkpoint;
             setupProgress.text = RecordSummary(record) + (checkpoint == null ? "" :
@@ -240,7 +243,7 @@ namespace ATC.Presentation
 
         private void ShowDebrief()
         {
-            bool success = simulation.Landed == simulation.TotalFlights && simulation.SeparationEvents == 0;
+            bool success = simulation.CleanShift;
             string id = scheduledSeed.HasValue ? scheduledScenario.Id : lesson == null ? "coastal-shift" : "tutorial";
             string name = scheduledSeed.HasValue ? scheduledScenario.Name : lesson == null ? "Coastal Shift" : "Tutorial";
             ShiftProgress record = progress.GetOrCreate(id, scheduledSeed.HasValue ? difficulty : ShiftDifficulty.Standard);
@@ -249,10 +252,12 @@ namespace ATC.Presentation
             debriefTitle.text = success ? "Shift successful" : "Shift unsuccessful";
             string seedDetails = scheduledSeed.HasValue ? $" · {difficulty} · Seed {scheduledSeed.Value}" : "";
             debriefContext.text = $"{name}{seedDetails} · Elapsed {FormatDuration(simulation.ElapsedSeconds)}";
-            debriefTotals.text = $"{simulation.Landed}/{simulation.TotalFlights} landed   ·   {simulation.Exited} exited   ·   " +
-                $"{simulation.GoArounds} go-arounds   ·   {simulation.SeparationEvents} separation events   ·   {simulation.ArrivalHolds} entry holds";
-            debriefScore.text = $"Score {simulation.Score}   ·   +{Simulation.LandingPoints * simulation.Landed} landings   ·   " +
-                $"−{Simulation.ExitPenalty * simulation.Exited} exits   ·   −{Simulation.SeparationPenalty * simulation.SeparationEvents} separation";
+            string handoffs = simulation.DepartureCount == 0 ? "" : $" · {simulation.HandedOff}/{simulation.DepartureCount} handed off";
+            string handoffScore = simulation.DepartureCount == 0 ? "" : $" · +{Simulation.HandoffPoints * simulation.HandedOff} handoffs";
+            debriefTotals.text = $"{simulation.Landed}/{simulation.ArrivalCount} landed{handoffs} · {simulation.Exited} exited · " +
+                $"{simulation.GoArounds} go-arounds · {simulation.SeparationEvents} breaches · {simulation.ArrivalHolds} entry holds";
+            debriefScore.text = $"Score {simulation.Score} · +{Simulation.LandingPoints * simulation.Landed} landings{handoffScore} · " +
+                $"−{Simulation.ExitPenalty * simulation.Exited} exits · −{Simulation.SeparationPenalty * simulation.SeparationEvents} separation";
             debriefProgress.text = RecordSummary(record) + (string.IsNullOrEmpty(progressNotice) ? "" : $"\n{progressNotice}");
             PopulateDebriefRows();
             debriefReplay.text = scheduledSeed.HasValue ? "REPLAY SEED" : lesson == null ? "RESTART SHIFT" : "RESTART TUTORIAL";
@@ -279,8 +284,8 @@ namespace ATC.Presentation
                 SetVisible(rowLabels[0].parent, true);
                 rowLabels[0].text = flight.Callsign;
                 rowLabels[1].text = flight.Performance.Name;
-                rowLabels[2].text = flight.Status.ToString();
-                rowLabels[2].style.color = flight.Status == FlightStatus.Landed ? Cyan : Alert;
+                rowLabels[2].text = flight.Status == FlightStatus.HandedOff ? "Handed off" : flight.Status.ToString();
+                rowLabels[2].style.color = flight.Status is FlightStatus.Landed or FlightStatus.HandedOff ? Cyan : Alert;
                 rowLabels[3].text = FormatDuration(flight.CheckInSeconds);
                 rowLabels[4].text = FormatDuration(flight.CompletionSeconds);
                 rowLabels[5].text = FormatDuration(flight.CompletionSeconds - flight.CheckInSeconds);

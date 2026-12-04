@@ -26,7 +26,9 @@ namespace ATC.Core
             else
             {
                 double difference = flight.TargetAltitude - flight.Altitude;
-                verticalSpeed = difference >= 0 ? flight.Performance.ClimbFeetPerMinute / 60 :
+                double climbRate = flight.DepartureGate == null ? flight.Performance.ClimbFeetPerMinute :
+                    flight.Performance.DepartureClimbFeetPerMinute;
+                verticalSpeed = difference >= 0 ? climbRate / 60 :
                     -flight.Performance.DescentFeetPerMinute / 60;
                 levelOffSeconds = difference / verticalSpeed;
             }

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace ATC.Core
 {
-    public enum FlightStatus { Controlled, Approach, Landed, Exited, GoAround }
+    public enum FlightStatus { Controlled, Approach, Landed, Exited, GoAround, HoldingShort, TakingOff, Departure, HandedOff }
     internal enum ApproachOutcome { Continuing, Touchdown, Unstable, Missed }
 
     public sealed class Aircraft
@@ -15,6 +15,8 @@ namespace ATC.Core
         private readonly List<Position> trail = new List<Position>();
         private int directTurn;
         private double finalElapsed;
+        private double takeoffElapsed;
+        private bool followsExitRoute;
         public int MissedApproachLeg { get; private set; } = -1;
         public string Callsign { get; }
         public AircraftPerformance Performance { get; }
@@ -27,28 +29,45 @@ namespace ATC.Core
         public double TargetSpeed { get; private set; }
         public ApproachFix DirectFix { get; private set; }
         public FlightStatus Status { get; private set; }
+        public ExitGate DepartureGate { get; }
+        public bool FollowsExitRoute => followsExitRoute;
+        public bool InitialClimbComplete { get; private set; }
         public double CheckInSeconds { get; internal set; }
         public double CompletionSeconds { get; internal set; }
         public int GoArounds { get; internal set; }
         public int SeparationEvents { get; internal set; }
-        public bool IsActive => Status == FlightStatus.Controlled || Status == FlightStatus.Approach || Status == FlightStatus.GoAround;
+        public bool IsAirborne => Status == FlightStatus.Controlled || Status == FlightStatus.Approach ||
+            Status == FlightStatus.GoAround || Status == FlightStatus.Departure;
+        public bool IsActive => IsAirborne || Status == FlightStatus.HoldingShort || Status == FlightStatus.TakingOff;
+        public bool CanVector => IsAirborne && (DepartureGate == null || InitialClimbComplete);
         public IReadOnlyList<Position> Trail { get; }
         private double trailElapsed;
 
         public Aircraft(string callsign, Position position, double heading, double altitude, double speed,
-            AircraftPerformance performance = null)
+            AircraftPerformance performance = null) : this(callsign, position, heading, altitude, speed, performance, null)
+        {
+        }
+
+        internal Aircraft(string callsign, ExitGate gate, AircraftPerformance performance)
+            : this(callsign, new Position(-0.75, 0), 180, 0, 0, performance, gate)
+        {
+        }
+
+        private Aircraft(string callsign, Position position, double heading, double altitude, double speed,
+            AircraftPerformance performance, ExitGate gate)
         {
             if (string.IsNullOrWhiteSpace(callsign)) throw new ArgumentException("Callsign required.", nameof(callsign));
             if (!Navigation.IsFinite(position.East) || !Navigation.IsFinite(position.North) ||
                 !Navigation.IsFinite(heading) || !Navigation.IsFinite(altitude) || !Navigation.IsFinite(speed) ||
-                altitude < 0 || altitude > 15000 || speed < 120 || speed > 300)
+                altitude < 0 || altitude > 15000 || (gate == null && (speed < 120 || speed > 300)))
                 throw new ArgumentOutOfRangeException(nameof(position), "Invalid initial aircraft state.");
             Callsign = callsign; Position = position;
             Performance = performance ?? AircraftPerformance.Medium;
+            DepartureGate = gate;
             Heading = TargetHeading = Navigation.Normalize(heading);
             Altitude = TargetAltitude = altitude;
             Speed = TargetSpeed = speed;
-            Status = FlightStatus.Controlled;
+            Status = gate == null ? FlightStatus.Controlled : FlightStatus.HoldingShort;
             trail.Add(position);
             Trail = trail.AsReadOnly();
         }
@@ -60,8 +79,26 @@ namespace ATC.Core
             DirectFix = null;
             MissedApproachLeg = -1;
             directTurn = 0;
-            Status = FlightStatus.Controlled;
+            followsExitRoute = false;
+            Status = DepartureGate == null ? FlightStatus.Controlled : FlightStatus.Departure;
         }
+
+        internal void BeginTakeoff()
+        {
+            Position = default;
+            TargetSpeed = Performance.LiftoffKnots;
+            Status = FlightStatus.TakingOff;
+        }
+
+        internal void ResumeExitRoute()
+        {
+            TargetHeading = Navigation.Bearing(Position, DepartureGate.Position);
+            TargetAltitude = Math.Max(Altitude, ExitGate.ClimbTargetFeet);
+            TargetSpeed = ExitGate.DepartureSpeedKnots;
+            followsExitRoute = true;
+        }
+
+        internal void HandOff() => Status = FlightStatus.HandedOff;
 
         internal void AssignDirect(ApproachFix fix)
         {
@@ -121,7 +158,21 @@ namespace ATC.Core
 
         internal ApproachOutcome Tick(double seconds)
         {
-            if (!IsActive) return ApproachOutcome.Continuing;
+            if (!IsActive || Status == FlightStatus.HoldingShort) return ApproachOutcome.Continuing;
+            if (Status == FlightStatus.TakingOff)
+            {
+                takeoffElapsed = Math.Min(Performance.TakeoffRollSeconds, takeoffElapsed + seconds);
+                Speed = Performance.LiftoffKnots * takeoffElapsed / Performance.TakeoffRollSeconds;
+                Position = new Position(0, -Speed * takeoffElapsed / 7200);
+                if (takeoffElapsed + 1e-8 >= Performance.TakeoffRollSeconds)
+                {
+                    Status = FlightStatus.Departure;
+                    TargetAltitude = ExitGate.ClimbTargetFeet;
+                    TargetSpeed = ExitGate.DepartureSpeedKnots;
+                    followsExitRoute = true;
+                }
+                return ApproachOutcome.Continuing;
+            }
             var motion = new Motion(this);
             double previousNorth = Position.North;
             CaptureDirectFix();
@@ -133,6 +184,10 @@ namespace ATC.Core
             }
             else
             {
+                if (DepartureGate != null && Position.North <= -ExitGate.InitialClimbNm)
+                    InitialClimbComplete = true;
+                if (followsExitRoute && InitialClimbComplete)
+                    TargetHeading = Navigation.Bearing(Position, DepartureGate.Position);
                 if (DirectFix != null)
                 {
                     TargetHeading = Navigation.Bearing(Position, DirectFix.Position);
@@ -179,7 +234,8 @@ namespace ATC.Core
             motion.Heading = Navigation.Normalize(motion.Heading + (forcedTurn == 0
                 ? Math.Max(-turnStep, Math.Min(turnStep, turn))
                 : forcedTurn * turnStep));
-            double verticalRate = altitude >= motion.Altitude ? Performance.ClimbFeetPerMinute : Performance.DescentFeetPerMinute;
+            double climbRate = DepartureGate == null ? Performance.ClimbFeetPerMinute : Performance.DepartureClimbFeetPerMinute;
+            double verticalRate = altitude >= motion.Altitude ? climbRate : Performance.DescentFeetPerMinute;
             motion.Altitude = Navigation.MoveTowards(motion.Altitude, altitude, verticalRate / 60 * seconds);
             motion.Speed = Navigation.MoveTowards(motion.Speed, speed, Performance.AccelerationKnotsPerSecond * seconds);
             motion.Position = Navigation.Advance(motion.Position, motion.Heading, motion.Speed, seconds);

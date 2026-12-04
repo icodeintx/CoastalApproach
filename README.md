@@ -6,7 +6,7 @@ A single-player air traffic control game built in C# and Unity. Sequence arrival
 
 [Play in Unity](#start-in-unity) · [Run the simulation checks](#verify-without-unity) · [Contribute](CONTRIBUTING.md)
 
-Start with the guided tutorial, work four arrivals in Coastal Shift, or choose from three scheduled scenarios with adjustable difficulty. Issue vectors and direct-to clearances, watch for predicted separation losses, and manage runway occupancy and go-arounds. Scheduled shifts can be resumed from local checkpoints, and each completed shift has an aircraft-by-aircraft debrief.
+Start with the guided tutorial, work four arrivals in Coastal Shift, or choose a scheduled scenario with adjustable difficulty. Issue vectors and direct-to clearances, watch for predicted separation losses, and manage runway occupancy and go-arounds. In Bay Operations, share runway 18 with departures and transfer them at their exit gates. Scheduled shifts can be resumed from local checkpoints, and each completed shift has an aircraft-by-aircraft debrief.
 
 This is an entertainment simulation with simplified rules. The [validation notes](docs/VALIDATION.md) describe verified behavior, and the [implementation plan](docs/IMPLEMENTATION_PLAN.md) tracks the roadmap.
 
@@ -36,19 +36,22 @@ In **Options → Separation warning look-ahead**, choose **Off** or 15–180 sec
 
 ## Scheduled Shift
 
-Choose **Scheduled Shift** to select one of three scenarios:
+Choose **Scheduled Shift** to select a scenario:
 
 - **North Feeder** has five arrivals from the north to practice landing intervals.
 - **Harbor Flow** has six mixed aircraft entering from five gates.
 - **Busy Bay** has seven arrivals to merge and sequence from both sides of final.
+- **Bay Operations** has three arrivals and two departures sharing runway 18.
 
 **Relaxed** spaces check-ins 25% farther apart and adds 15 seconds of notice. **Expert** spaces them 15% closer and subtracts 15 seconds of notice. **Standard** uses the authored schedule. Keep the scenario, difficulty, seed, and clearances the same to replay the shift. Traffic holds outside a gate whenever check-in would break separation. Other gates can continue to release traffic.
 
-Each scenario and difficulty keeps its own best score, completed and clean shift counts, and one in-progress checkpoint. A clean shift lands every aircraft without a separation breach. Checkpoints save every 15 real seconds and when you return to the menu or quit normally. Choose **Resume Shift** in the same scenario and difficulty to continue from the saved time, initially paused. Tutorial and Coastal Shift also save completed results.
+Each scenario and difficulty keeps its own best score, completed and clean shift counts, and one in-progress checkpoint. A clean shift lands every arrival and hands off every departure without a separation breach. Checkpoints save every 15 real seconds and when you return to the menu or quit normally. Choose **Resume Shift** in the same scenario and difficulty to continue from the saved time, initially paused. Tutorial and Coastal Shift also save completed results.
 
-The debrief shows elapsed time, score by category, landings, exits, go-arounds, separation events, and entry holds. The per-aircraft table includes check-in and finish times, time in sector, and each aircraft's go-arounds and separation events. Progress is stored in versioned local JSON at `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Coastal Approach\progress.json` with a backup.
+The debrief shows elapsed time, score by category, landings, successful handoffs, exits, go-arounds, separation events, and entry holds. The per-aircraft table includes check-in and finish times, time in sector, and each aircraft's go-arounds and separation events. Progress is stored in versioned local JSON at `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Coastal Approach\progress.json` with a backup.
 
 Scenario files live in [Scenarios](Unity/Assets/ATC/Presentation/Resources/Scenarios). Version 1 requires a scenario ID, display name, advance notice in seconds, and an arrivals array. Each entry specifies its callsign, gate, scheduled seconds, position east and north of runway 18 in NM, heading in degrees, altitude in feet, and speed in knots. Optional `jitterNm` bounds the seeded position variation on each axis. Optional `performance` accepts `light`, `medium`, or `heavy` and defaults to Medium. The loader rejects invalid entries, duplicate callsigns, and unsafe initial entry spacing.
+
+Scenarios can also include a `departures` array. Each departure has a `callsign`, a hold-short ready time in `atSeconds`, an `exitGate` of `WEST OUT`, `SOUTH OUT`, or `EAST OUT`, and an optional `performance` profile.
 
 ### Aircraft performance
 
@@ -59,6 +62,12 @@ Harbor Flow includes all three profiles. Flight strips display LGT, MED, or HVY,
 | Light | 4.5°/s | 2,300 ft/min | 2,400 ft/min | 3 kt/s |
 | Medium | 3°/s | 1,800 ft/min | 1,800 ft/min | 2 kt/s |
 | Heavy | 2.2°/s | 1,250 ft/min | 1,350 ft/min | 1.3 kt/s |
+
+| Departure profile | Takeoff roll | Liftoff speed | Departure climb |
+|---|---:|---:|---:|
+| Light | 20 s | 115 kt | 2,100 ft/min |
+| Medium | 27 s | 130 kt | 1,600 ft/min |
+| Heavy | 34 s | 145 kt | 1,100 ft/min |
 
 ## Verify without Unity
 
@@ -99,6 +108,14 @@ Issuing a manual vector cancels approach guidance. You can issue commands while 
 HARBX, DUNES, and INLET mark 12, 8, and 4 NM from the runway 18 threshold. The coastline, taxiway, and apron are schematic map references. Approach clearance still uses the capture envelope listed above.
 
 The runway indicator at the bottom right of the scope shows **Occupied** with the aircraft and countdown, **Spacing** with the time until the runway is ready, or **Clear for next arrival**. The runway symbol also changes color. Approach clearance checks projected touchdowns, so you can clear the next arrival before the runway is free if it will land at least 90 seconds after the preceding aircraft. A vector or direct-to-fix clearance cancels the aircraft's previous approach and frees its slot.
+
+### Departures and handoffs
+
+In **Scheduled Shift → Bay Operations**, select a departure marked **Holding short** and click **Clear Takeoff**. The departure occupies runway 18 during its roll. A takeoff requires an unoccupied runway, a clear initial departure corridor, and room for 90 seconds between liftoff and the next scheduled touchdown. You can use a gap after the previous arrival vacates while its landing interval is still counting down.
+
+The departure climbs toward 5,000 ft and 190 kt, stays on runway heading for the first 5 NM, then follows its assigned exit route. After the initial climb you can vector it or select **Resume Exit Route**. The selected route and exit gate appear on the scope.
+
+Click **Hand Off** within 3 NM of the assigned exit gate, at or above 4,000 ft and on course through the gate. A successful handoff earns 100 points. Leaving the sector before handoff costs 50 points.
 
 ### Missed approaches
 

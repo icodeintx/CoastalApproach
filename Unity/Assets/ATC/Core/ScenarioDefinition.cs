@@ -9,13 +9,16 @@ namespace ATC.Core
     public sealed class ScenarioDefinition
     {
         private readonly IReadOnlyList<ScenarioArrival> arrivals;
+        private readonly ScenarioDeparture[] departures;
 
         public string Id { get; }
         public string Name { get; }
         public int ArrivalCount => arrivals.Count;
+        public int DepartureCount => departures.Length;
         public int AdvanceNoticeSeconds { get; }
 
-        public ScenarioDefinition(string id, string name, int advanceNoticeSeconds, IEnumerable<ScenarioArrival> arrivals)
+        public ScenarioDefinition(string id, string name, int advanceNoticeSeconds, IEnumerable<ScenarioArrival> arrivals,
+            IEnumerable<ScenarioDeparture> departures = null)
         {
             if (string.IsNullOrWhiteSpace(id) || id.Length > 40)
                 throw new ArgumentException("Scenario id must be 1–40 characters.");
@@ -26,10 +29,13 @@ namespace ATC.Core
             if (arrivals == null) throw new ArgumentException("Supply a scenario arrivals list.");
 
             ScenarioArrival[] ordered = arrivals.OrderBy(entry => entry?.AtSeconds).ToArray();
-            if (ordered.Length == 0 || ordered.Length > 64 || ordered.Any(entry => entry == null))
-                throw new ArgumentException("Provide 1–64 nonempty scheduled arrivals.");
-            if (ordered.Select(entry => entry.Callsign).Distinct(StringComparer.OrdinalIgnoreCase).Count() != ordered.Length)
-                throw new ArgumentException("Scheduled arrivals must have unique callsigns.");
+            this.departures = departures?.OrderBy(entry => entry?.AtSeconds).ToArray() ?? Array.Empty<ScenarioDeparture>();
+            int total = ordered.Length + this.departures.Length;
+            if (total == 0 || total > 64 || ordered.Any(entry => entry == null) || this.departures.Any(entry => entry == null))
+                throw new ArgumentException("Provide 1–64 nonempty scheduled flights.");
+            if (ordered.Select(entry => entry.Callsign).Concat(this.departures.Select(entry => entry.Callsign))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count() != total)
+                throw new ArgumentException("Scheduled flights must have unique callsigns.");
 
             Id = id;
             Name = name;
@@ -42,7 +48,9 @@ namespace ATC.Core
         {
             ScheduledEntry[] schedule = ResolveEntries(new Random(seed), difficulty);
             ValidateEntries(schedule);
-            return new Simulation(schedule, NoticeSeconds(difficulty));
+            var outbound = departures.Select(entry => new ScheduledEntry(new Aircraft(entry.Callsign, entry.Gate, entry.Performance),
+                ScaleEntryTime(entry.AtSeconds, difficulty), entry.Gate.Name));
+            return new Simulation(schedule, NoticeSeconds(difficulty), outbound);
         }
 
         public int NoticeSeconds(ShiftDifficulty difficulty) => difficulty switch
@@ -53,7 +61,7 @@ namespace ATC.Core
             _ => throw new ArgumentOutOfRangeException(nameof(difficulty))
         };
 
-        private ScheduledEntry[] ResolveEntries(Random random, ShiftDifficulty difficulty = ShiftDifficulty.Standard)
+        private static int ScaleEntryTime(int seconds, ShiftDifficulty difficulty)
         {
             double spacing = difficulty switch
             {
@@ -62,13 +70,18 @@ namespace ATC.Core
                 ShiftDifficulty.Expert => 0.85,
                 _ => throw new ArgumentOutOfRangeException(nameof(difficulty))
             };
+            return (int)Math.Round(seconds * spacing);
+        }
+
+        private ScheduledEntry[] ResolveEntries(Random random, ShiftDifficulty difficulty = ShiftDifficulty.Standard)
+        {
             return arrivals.Select(entry =>
             {
                 double Offset() => random == null || entry.JitterNm == 0
                     ? 0 : (random.NextDouble() * 2 - 1) * entry.JitterNm;
                 var position = new Position(entry.Position.East + Offset(), entry.Position.North + Offset());
                 var flight = new Aircraft(entry.Callsign, position, entry.Heading, entry.Altitude, entry.Speed, entry.Performance);
-                return new ScheduledEntry(flight, (int)Math.Round(entry.AtSeconds * spacing), entry.Gate);
+                return new ScheduledEntry(flight, ScaleEntryTime(entry.AtSeconds, difficulty), entry.Gate);
             }).ToArray();
         }
 
@@ -84,6 +97,26 @@ namespace ATC.Core
                 if (Simulation.IsInSector(projected) && ScheduledEntry.ConflictsAtEntry(first, projected, second))
                     throw new ArgumentException($"Unsafe entry at {later.AtSeconds}s: {second.Callsign} enters too close to {first.Callsign} on its initial track.");
             }
+        }
+    }
+
+    public sealed class ScenarioDeparture
+    {
+        public string Callsign { get; }
+        public int AtSeconds { get; }
+        public ExitGate Gate { get; }
+        public AircraftPerformance Performance { get; }
+
+        public ScenarioDeparture(string callsign, int atSeconds, string exitGate, AircraftPerformance performance = null)
+        {
+            if (string.IsNullOrWhiteSpace(callsign) || callsign.Trim().Length > 12)
+                throw new ArgumentException("Departure callsign must be 1–12 characters.");
+            if (atSeconds < 0 || atSeconds > 3600)
+                throw new ArgumentException($"{callsign}: departure ready time must be 0–3600 seconds.");
+            Gate = ExitGate.Find(exitGate) ?? throw new ArgumentException($"{callsign}: unknown exit gate '{exitGate}'.");
+            Callsign = callsign.Trim();
+            AtSeconds = atSeconds;
+            Performance = performance ?? AircraftPerformance.Medium;
         }
     }
 

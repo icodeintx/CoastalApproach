@@ -7,7 +7,7 @@ using System.Runtime.Serialization.Json;
 
 namespace ATC.Core
 {
-    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround }
+    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture }
 
     [DataContract]
     public sealed class ShiftCommand
@@ -38,6 +38,9 @@ namespace ATC.Core
             ShiftCommandKind.Approach => model.ClearApproach(Callsign),
             ShiftCommandKind.Direct => model.ClearDirect(Callsign, Fix),
             ShiftCommandKind.GoAround => model.GoAround(Callsign),
+            ShiftCommandKind.Takeoff => model.ClearTakeoff(Callsign),
+            ShiftCommandKind.Handoff => model.HandOff(Callsign),
+            ShiftCommandKind.ResumeDeparture => model.ResumeDepartureRoute(Callsign),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
     }
@@ -121,7 +124,7 @@ namespace ATC.Core
             if (!model.Finished) throw new InvalidOperationException("The shift is still active.");
             if (Completed == 0 || model.Score > BestScore) BestScore = model.Score;
             Completed++;
-            if (model.Landed == model.TotalFlights && model.SeparationEvents == 0) CleanShifts++;
+            if (model.CleanShift) CleanShifts++;
             Checkpoint = null;
         }
 
