@@ -54,6 +54,8 @@ In the 1440 × 900 Windows player, GULF27 accepted an ANCHR hold at 3,100 ft. It
 
 The operations tutorial check exercises every prompt and clearance, including pausing after LEAD21 vacates, releasing BAY42 after CAPE12 lifts off, entering the displayed vectors, and handing off CAPE12 at SOUTH OUT. The same commands and timing in prompt-free practice reproduce the aircraft positions and finish with two landings, one handoff, zero breaches, and 300 points.
 
+Closure checks cover both runway directions, a rejected takeoff roll that would overlap the closure, a final cleared to land after reopening, a go-around when there is no valid touchdown reservation, and a remaining departure buffer after reopening. Bay Operations seed 42 finished the default 03:00 closure with three landings, two handoffs, zero breaches, and 500 points. Checkpoint replay restores the active closure countdown.
+
 Run `.\scripts\check.ps1` to reproduce. No third-party test packages are required.
 
 ## Four-arrival replay

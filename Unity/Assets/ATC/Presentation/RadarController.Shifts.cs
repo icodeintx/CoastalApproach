@@ -36,6 +36,11 @@ namespace ATC.Presentation
         private Label debriefTitle, debriefContext, debriefTotals, debriefScore, debriefProgress;
         private Button startScheduledButton, resumeScheduledButton, debriefReplay, debriefReturn;
         private TextField seedInput;
+        private VisualElement closureControls;
+        private Button closureToggle;
+        private TextField closureStartInput, closureDurationInput;
+        private bool closureEnabled;
+        private bool SupportsClosure => scheduledScenario?.Id == "bay-operations";
         private ScrollView debriefTable;
         private ScenarioDefinition scheduledScenario;
         private ShiftDifficulty difficulty = ShiftDifficulty.Standard;
@@ -88,8 +93,19 @@ namespace ATC.Presentation
             seedInput.AddToClassList("atc-field");
             TrackText(seedInput, 16);
             AddLabel(setupCard, "Reuse a seed to replay the same traffic.", 430, 333, 405, 34, 15, Muted);
-            setupProgress = AddLabel(setupCard, "", 40, 397, 800, 53, 18, Color.white, wrap: true);
-            setupNotice = AddLabel(setupCard, "", 40, 454, 800, 62, 16, Amber, wrap: true);
+            closureControls = Place(setupCard, new VisualElement(), 40, 382, 800, 36);
+            AddLabel(closureControls, "RUNWAY CLOSURE", 0, 0, 180, 34, 15, Cyan, true);
+            closureToggle = AddButton(closureControls, "", 181, 0, 105, 34, () =>
+            {
+                closureEnabled = !closureEnabled;
+                RefreshScheduledSetup();
+            });
+            AddLabel(closureControls, "START (SEC)", 306, 0, 102, 34, 14, Muted);
+            closureStartInput = AddClosureField(411, "180");
+            AddLabel(closureControls, "DURATION (SEC)", 540, 0, 133, 34, 14, Muted);
+            closureDurationInput = AddClosureField(679, "90");
+            setupProgress = AddLabel(setupCard, "", 40, 431, 800, 53, 18, Color.white, wrap: true);
+            setupNotice = AddLabel(setupCard, "", 40, 487, 800, 62, 16, Amber, wrap: true);
             AddButton(setupCard, "BACK", 40, 555, 156, 47, ShowStart);
             startScheduledButton = AddButton(setupCard, "START SHIFT", 223, 555, 297, 47, StartScheduledFromSetup);
             resumeScheduledButton = AddButton(setupCard, "RESUME SHIFT", 544, 555, 297, 47, ResumeScheduled);
@@ -120,6 +136,16 @@ namespace ATC.Presentation
                     StartOperations(OperationsMode.Practice);
                 else RestartShift();
             });
+        }
+
+        private TextField AddClosureField(int x, string initial)
+        {
+            var field = Place(closureControls, new TextField { maxLength = 5 }, x, 0, 105, 34);
+            Normalize(field);
+            field.AddToClassList("atc-field");
+            field.SetValueWithoutNotify(initial);
+            TrackText(field, 16);
+            return field;
         }
 
         private void ShowOverlayCard(VisualElement card)
@@ -157,6 +183,11 @@ namespace ATC.Presentation
             for (int i = 0; i < scenarioButtons.Length; i++) scenarioButtons[i].EnableInClassList("selected", i == scenarioIndex);
             for (int i = 0; i < difficultyButtons.Length; i++) difficultyButtons[i].EnableInClassList("selected", i == (int)difficulty);
             setupTitle.text = ScenarioNames[scenarioIndex];
+            SetVisible(closureControls, SupportsClosure);
+            closureToggle.text = closureEnabled ? "ON" : "OFF";
+            closureToggle.EnableInClassList("selected", closureEnabled);
+            closureStartInput.SetEnabled(closureEnabled);
+            closureDurationInput.SetEnabled(closureEnabled);
             setupDetails.text = scheduledScenario == null ? "" :
                 $"{ScenarioDescriptions[scenarioIndex]}\n{scheduledScenario.ArrivalCount} arrivals" +
                 (scheduledScenario.DepartureCount == 0 ? "" : $" · {scheduledScenario.DepartureCount} departures") +
@@ -164,7 +195,9 @@ namespace ATC.Presentation
             ShiftProgress record = scheduledScenario == null ? null : progress.Find(scheduledScenario.Id, difficulty);
             ShiftCheckpoint checkpoint = record?.Checkpoint;
             setupProgress.text = RecordSummary(record) + (checkpoint == null ? "" :
-                $"\nSaved shift at {FormatDuration(checkpoint.Tick * Simulation.StepSeconds)} · Seed {checkpoint.Seed}");
+                $"\nSaved at {FormatDuration(checkpoint.Tick * Simulation.StepSeconds)} · Seed {checkpoint.Seed}" +
+                (checkpoint.ClosureDurationSeconds > 0
+                    ? $" · Closure {FormatDuration(checkpoint.ClosureStartSeconds)} / {checkpoint.ClosureDurationSeconds}s" : ""));
             setupNotice.text = errorMessage ?? (scheduledScenario == null ? "Scenario unavailable." :
                 string.Join("\n", new[] { DifficultySummary(difficulty), progressNotice }).TrimEnd());
             startScheduledButton.SetEnabled(scheduledScenario != null);
@@ -174,17 +207,31 @@ namespace ATC.Presentation
 
         private void StartScheduledFromSetup()
         {
-            if (int.TryParse(seedInput.value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int seed))
-                StartScheduled(seed);
-            else
+            if (!int.TryParse(seedInput.value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int seed))
+            {
                 setupNotice.text = "Enter a whole-number traffic seed from −2,147,483,648 to 2,147,483,647.";
+                return;
+            }
+            RunwayClosure closure = default;
+            if (SupportsClosure && closureEnabled)
+            {
+                if (!int.TryParse(closureStartInput.value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) ||
+                    !int.TryParse(closureDurationInput.value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int duration) ||
+                    !RunwayClosure.IsValid(start, duration))
+                {
+                    setupNotice.text = $"Enter a nonnegative start and positive duration in whole seconds, ending by {RunwayClosure.MaximumEndSeconds}s.";
+                    return;
+                }
+                closure = new RunwayClosure(start, duration);
+            }
+            StartScheduled(seed, closure: closure);
         }
 
-        private void StartScheduled(int seed, Wind? windOverride = null)
+        private void StartScheduled(int seed, Wind? windOverride = null, RunwayClosure closure = default)
         {
             try
             {
-                LaunchScheduled(scheduledScenario.CreateSimulation(seed, difficulty, windOverride), seed, false);
+                LaunchScheduled(scheduledScenario.CreateSimulation(seed, difficulty, windOverride, closure), seed, false);
             }
             catch (ArgumentException error)
             {
@@ -266,7 +313,9 @@ namespace ATC.Presentation
             SaveProgress();
             debriefTitle.text = success ? "Shift successful" : "Shift unsuccessful";
             string seedDetails = scheduledSeed.HasValue ? $" · {difficulty} · Seed {scheduledSeed.Value}" : "";
-            debriefContext.text = $"{name}{seedDetails} · Elapsed {FormatDuration(simulation.ElapsedSeconds)}";
+            string closureDetails = simulation.Closure.Enabled
+                ? $" · Closure {FormatDuration(simulation.Closure.StartSeconds)} / {simulation.Closure.DurationSeconds}s" : "";
+            debriefContext.text = $"{name}{seedDetails}{closureDetails} · Elapsed {FormatDuration(simulation.ElapsedSeconds)}";
             string handoffs = simulation.DepartureCount == 0 ? "" : $" · {simulation.HandedOff}/{simulation.DepartureCount} handed off";
             string handoffScore = simulation.DepartureCount == 0 ? "" : $" · +{Simulation.HandoffPoints * simulation.HandedOff} handoffs";
             debriefTotals.text = $"{simulation.Landed}/{simulation.ArrivalCount} landed{handoffs} · {simulation.Exited} exited · " +

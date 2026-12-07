@@ -40,7 +40,7 @@ namespace ATC.Core
     }
 
     public enum SeparationStatus { Clear, Warning, Breach }
-    public enum RunwayStatus { Clear, Occupied, Spacing }
+    public enum RunwayStatus { Clear, Occupied, Spacing, Closed }
 
     public sealed class Simulation
     {
@@ -80,6 +80,7 @@ namespace ATC.Core
         private bool paused;
         private readonly bool recordsCommands;
         private long runwayVacatesAt, runwayReadyAt;
+        private readonly long closureStartsAt, closureEndsAt;
         private Aircraft runwayOccupant, landingBlocker;
         public IReadOnlyList<Aircraft> Aircraft => aircraftView;
         public IReadOnlyList<Conflict> Conflicts { get; }
@@ -115,10 +116,15 @@ namespace ATC.Core
         public bool Finished => pending.Count == 0 && pendingDepartures.Count == 0 && aircraft.All(a => !a.IsActive);
         public bool CleanShift => Finished && Landed + HandedOff == TotalFlights && SeparationEvents == 0;
         public RunwayEnd ActiveRunway { get; private set; } = RunwayEnd.Runway18;
-        public RunwayStatus ActiveRunwayStatus => ticks < runwayVacatesAt ? RunwayStatus.Occupied :
+        public RunwayClosure Closure { get; }
+        private bool RunwayClosed => IsClosureTick(ticks);
+        public double? SecondsUntilRunwayClosure => ticks < closureStartsAt ? (closureStartsAt - ticks) * StepSeconds : (double?)null;
+        public RunwayStatus ActiveRunwayStatus => RunwayClosed ? RunwayStatus.Closed :
+            ticks < runwayVacatesAt ? RunwayStatus.Occupied :
             ticks < runwayReadyAt ? RunwayStatus.Spacing : RunwayStatus.Clear;
         public Aircraft ActiveRunwayOccupant => ticks < runwayVacatesAt ? runwayOccupant : null;
         public double ActiveRunwayStatusSecondsRemaining =>
+            RunwayClosed ? (closureEndsAt - ticks) * StepSeconds :
             Math.Max(0, (ticks < runwayVacatesAt ? runwayVacatesAt : runwayReadyAt) - ticks) * StepSeconds;
 
         public int LookAheadSeconds
@@ -133,15 +139,18 @@ namespace ATC.Core
             }
         }
 
-        private Simulation(Wind wind)
+        private Simulation(Wind wind, RunwayClosure closure)
         {
             Wind = wind;
+            Closure = closure;
+            closureStartsAt = ToTicks(closure.StartSeconds);
+            closureEndsAt = ToTicks(closure.EndSeconds);
             Conflicts = conflicts.AsReadOnly();
             Warnings = warnings.AsReadOnly();
             Messages = messages.AsReadOnly();
         }
 
-        public Simulation(IEnumerable<Aircraft> flights, Wind wind = default) : this(wind)
+        public Simulation(IEnumerable<Aircraft> flights, Wind wind = default, RunwayClosure closure = default) : this(wind, closure)
         {
             if (flights == null) throw new ArgumentNullException(nameof(flights));
             aircraft = flights.ToList();
@@ -151,11 +160,12 @@ namespace ATC.Core
             aircraftView = aircraft.AsReadOnly();
             foreach (Aircraft flight in aircraft) flight.SetWind(Wind);
             Log("Sector open. Select an aircraft and issue a clearance.");
+            UpdateRunwayClosure();
             DetectSeparation();
         }
 
         internal Simulation(IEnumerable<ScheduledEntry> schedule, int advanceNoticeSeconds,
-            IEnumerable<ScheduledEntry> departures, Wind wind) : this(wind)
+            IEnumerable<ScheduledEntry> departures, Wind wind, RunwayClosure closure) : this(wind, closure)
         {
             recordsCommands = true;
             aircraft = new List<Aircraft>();
@@ -168,6 +178,7 @@ namespace ATC.Core
             Log("Sector open. Scheduled traffic will check in at its entry gate.");
             ProcessArrivals();
             ProcessDepartures();
+            UpdateRunwayClosure();
             DetectSeparation();
         }
 
@@ -224,6 +235,7 @@ namespace ATC.Core
             if (runway != RunwayEnd.Runway18 && runway != RunwayEnd.Runway36)
                 return Result(false, "Choose runway 18 or 36.");
             if (Finished) return Result(false, "The shift has ended.");
+            if (RunwayClosed) return RejectClosedRunway();
             if (runway == ActiveRunway) return Result(false, $"Runway {runway.Designator()} is already active.");
             if (ActiveRunwayOccupant != null)
                 return Result(false, $"Wait for {ActiveRunwayOccupant.Callsign} to clear the runway before switching.");
@@ -252,6 +264,7 @@ namespace ATC.Core
             Aircraft flight = Find(callsign);
             if (flight == null || !flight.IsActive) return Result(false, "Select an active aircraft.");
             if (flight.DepartureGate != null) return Result(false, "Select an arrival for approach clearance.");
+            if (RunwayClosed) return RejectClosedRunway();
             if (flight.Status == FlightStatus.Approach) return Result(false, "Approach already cleared.");
             if (flight.Hold != null) return Result(false, "Release the hold or issue a vector before clearing approach.");
             if (flight.Status == FlightStatus.GoAround)
@@ -272,6 +285,8 @@ namespace ATC.Core
                 return Result(true, $"{callsign}: cleared approach runway {runway}. Approach may be unstable. Expect a go-around if it does not recover.");
             }
             long touchdown = ticks + stepsToLanding;
+            if (IsClosureTick(touchdown))
+                return Result(false, $"RWY {runway}: projected touchdown falls during the scheduled closure.");
             if (touchdown < runwayReadyAt)
             {
                 string cause = landingBlocker.DepartureGate == null ? "landed recently" : "is using the departure window";
@@ -355,6 +370,7 @@ namespace ATC.Core
             string runway = ActiveRunway.Designator();
             if (flight?.Status != FlightStatus.HoldingShort)
                 return Result(false, $"Select a departure holding short of runway {runway}.");
+            if (RunwayClosed) return RejectClosedRunway();
             if (ActiveRunwayStatus == RunwayStatus.Occupied)
                 return Result(false, $"RWY{runway} occupied by {ActiveRunwayOccupant.Callsign}.");
             if (aircraft.Any(other => other.Status == FlightStatus.Departure &&
@@ -363,6 +379,8 @@ namespace ATC.Core
                 return Result(false, "The initial departure corridor is occupied. Wait for the previous departure to clear it.");
 
             long vacatesAt = ticks + ToTicks(flight.Performance.TakeoffRollSeconds);
+            if (ticks < closureStartsAt && vacatesAt > closureStartsAt)
+                return Result(false, $"RWY {runway}: scheduled closure begins before the takeoff roll would finish.");
             long safeTouchdown = vacatesAt + ToTicks(TakeoffBufferSeconds);
             foreach (var slot in scheduledTouchdowns)
                 if (slot.Value < safeTouchdown)
@@ -424,6 +442,30 @@ namespace ATC.Core
 
         private static long ToTicks(int seconds) => (long)(seconds / StepSeconds);
 
+        private bool IsClosureTick(long tick) => tick >= closureStartsAt && tick < closureEndsAt;
+
+        private CommandResult RejectClosedRunway() =>
+            Result(false, $"RWY {ActiveRunway.Designator()} closed. Reopens in {Math.Ceiling(ActiveRunwayStatusSecondsRemaining):0}s.");
+
+        private void UpdateRunwayClosure()
+        {
+            if (!Closure.Enabled) return;
+            if (ticks == closureEndsAt)
+            {
+                Log("Runway reopened.");
+                return;
+            }
+            if (ticks != closureStartsAt) return;
+
+            Log($"Runway closed for {Closure.DurationSeconds}s. Both runway directions unavailable.");
+            foreach (Aircraft flight in aircraft)
+            {
+                if (flight.Status == FlightStatus.Approach &&
+                    (!scheduledTouchdowns.TryGetValue(flight, out long touchdown) || touchdown < closureEndsAt))
+                    StartGoAround(flight, "runway closed");
+            }
+        }
+
         // dt is real elapsed time. Speed changes affect simulation time, never flight rates.
         public void Advance(double realSeconds, int timeScale = 1)
         {
@@ -437,6 +479,7 @@ namespace ATC.Core
             {
                 accumulator = Math.Max(0, accumulator - StepSeconds);
                 ticks++;
+                UpdateRunwayClosure();
                 foreach (Aircraft flight in aircraft)
                 {
                     bool active = flight.IsActive;
@@ -452,7 +495,7 @@ namespace ATC.Core
                     if (outcome == ApproachOutcome.Touchdown)
                     {
                         scheduledTouchdowns.Remove(flight);
-                        if (ticks >= runwayReadyAt)
+                        if (!RunwayClosed && ticks >= runwayReadyAt)
                         {
                             flight.Land();
                             flight.CompletionSeconds = ElapsedSeconds;
@@ -465,7 +508,7 @@ namespace ATC.Core
                         }
                         else
                         {
-                            StartGoAround(flight, "runway unavailable");
+                            StartGoAround(flight, RunwayClosed ? "runway closed" : "runway unavailable");
                         }
                         continue;
                     }
@@ -595,7 +638,7 @@ namespace ATC.Core
             return new CommandResult(accepted, message);
         }
 
-        public ShiftCheckpoint CreateCheckpoint(int seed) => new ShiftCheckpoint(seed, ticks, commands.ToArray(), Wind);
+        public ShiftCheckpoint CreateCheckpoint(int seed) => new ShiftCheckpoint(seed, ticks, commands.ToArray(), Wind, Closure);
 
         private void Record(ShiftCommandKind kind, Aircraft flight, double heading = 0, double altitude = 0,
             double speed = 0, string fix = null)

@@ -601,7 +601,7 @@ namespace ATC.Presentation
 
         private void RestartShift()
         {
-            if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind);
+            if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind, simulation.Closure);
             else if (operationsMode != OperationsMode.None) StartOperations(operationsMode);
             else Begin(lesson != null);
         }

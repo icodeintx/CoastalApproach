@@ -117,6 +117,12 @@ In Coastal Shift or a scheduled shift, use **Switch to RWY 36** above the flight
 
 The runway must be unoccupied and any departure must finish its initial climb before you can switch. The landing spacing countdown carries across both ends of the same runway. Scheduled shifts preserve the active runway and missed approaches when resumed.
 
+### Temporary runway closure
+
+In **Scheduled Shift → Bay Operations**, turn **Runway Closure** on and enter the start and duration in whole seconds. The default closes runway 18/36 at 03:00 for 90 seconds of simulation time. Both ends close together. The radar announces the upcoming closure, marks the runway with a red X while closed, and counts down to reopening.
+
+Takeoff rolls and projected touchdowns must fit outside the closure. During the closure, new approaches, takeoffs, and runway changes are unavailable. An already-cleared arrival can continue if its reserved touchdown is after reopening. Other finals are sent around on the published missed approach. Runway occupancy and spacing still count down, and any time left carries through reopening. **Resume Shift** and **Replay Seed** use the original closure settings.
+
 ### Holding arrivals
 
 Select an airborne arrival, enter an altitude in **Hold FT**, and choose **ANCHR** northeast of Bay Field or **BUOYS** southwest of it. Both published circuits use 170 kt airspeed and accept altitudes from 3,000 to 15,000 ft. Flight strips distinguish aircraft flying to a hold from aircraft established in it. Select the aircraft to see its inbound leg or current leg and the circuit.

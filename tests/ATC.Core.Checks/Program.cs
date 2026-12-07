@@ -1034,6 +1034,91 @@ var checks = new (string Name, Action Run)[]
         Fly(missed, 120);
         True(missed.Finished && !missed.CleanShift && missed.Exited == 1 && missed.Score == -Simulation.ExitPenalty);
     }),
+    ("Runway closure timing protects both ends and preserves a departure buffer when it reopens", () =>
+    {
+        var scenario = new ScenarioDefinition("closure-roll", "Closure near takeoff", 45, Array.Empty<ScenarioArrival>(),
+            new[] { new ScenarioDeparture("DEP1", 0, "WEST OUT"), new ScenarioDeparture("DEP2", 0, "EAST OUT") });
+        Throws<ArgumentOutOfRangeException>(() => new RunwayClosure(-1, 90));
+        Throws<ArgumentOutOfRangeException>(() => new RunwayClosure(0, 0));
+        Throws<ArgumentOutOfRangeException>(() => new RunwayClosure(int.MaxValue, 90));
+        var tooLate = scenario.CreateSimulation(42, closure: new RunwayClosure(26, 60));
+        True(!tooLate.ClearTakeoff("DEP1").Accepted && tooLate.Find("DEP1").Status == FlightStatus.HoldingShort);
+        var s = scenario.CreateSimulation(42, closure: new RunwayClosure(27, 5));
+        True(s.ChangeRunway(RunwayEnd.Runway36).Accepted && s.ClearTakeoff("DEP1").Accepted);
+        Near(27, s.SecondsUntilRunwayClosure!.Value);
+        s.Advance(26.9);
+        Near(0.1, s.SecondsUntilRunwayClosure!.Value);
+        True(s.ActiveRunwayStatus == RunwayStatus.Occupied);
+        s.Advance(0.1);
+        True(s.ActiveRunwayStatus == RunwayStatus.Closed && s.Find("DEP1").Status == FlightStatus.Departure);
+        True(!s.ClearTakeoff("DEP2").Accepted && !s.ChangeRunway(RunwayEnd.Runway18).Accepted);
+        Near(5, s.ActiveRunwayStatusSecondsRemaining);
+        s.Paused = true;
+        s.Advance(4, 4);
+        Near(5, s.ActiveRunwayStatusSecondsRemaining);
+        s.Paused = false;
+        Fly(s, 5);
+        True(s.ActiveRunwayStatus == RunwayStatus.Spacing && s.SecondsUntilRunwayClosure == null);
+        Near(Simulation.TakeoffBufferSeconds - 5, s.ActiveRunwayStatusSecondsRemaining);
+        True(s.Messages.Count(message => message.Contains("Runway closed for")) == 1);
+        True(s.Messages.Count(message => message.Contains("Runway reopened")) == 1);
+    }),
+    ("The closure blocks touchdowns in its window, sends an unreserved final around and keeps a later final", () =>
+    {
+        Simulation Final(RunwayClosure closure) => new(new[]
+        {
+            new Aircraft("FINAL", new Position(0, 8), 180, 2400, 140)
+        }, closure: closure);
+        var blocked = Final(new RunwayClosure(180, 60));
+        True(!blocked.ClearApproach("FINAL").Accepted && blocked.Find("FINAL").Status == FlightStatus.Controlled);
+        var later = Final(new RunwayClosure(0, 1));
+        True(later.ActiveRunwayStatus == RunwayStatus.Closed && !later.ClearApproach("FINAL").Accepted);
+        Fly(later, 1);
+        True(later.ActiveRunwayStatus == RunwayStatus.Clear && later.ClearApproach("FINAL").Accepted);
+        var retained = Final(new RunwayClosure(30, 60));
+        True(retained.ClearApproach("FINAL").Accepted);
+        Fly(retained, 30);
+        True(retained.ActiveRunwayStatus == RunwayStatus.Closed && retained.Find("FINAL").Status == FlightStatus.Approach);
+        Fly(retained, 210);
+        True(retained.Landed == 1 && retained.GoArounds == 0);
+
+        var unstable = new Simulation(new[]
+        {
+            new Aircraft("FINAL", new Position(-1.5, 4), 155, 300, 120, AircraftPerformance.Light)
+        }, closure: new RunwayClosure(1, 60));
+        True(unstable.ClearApproach("FINAL").Accepted);
+        Fly(unstable, 1);
+        True(unstable.GoArounds == 1 && unstable.Find("FINAL").DirectFix?.Name == "BAYMS");
+        True(unstable.Messages.Any(message => message.Contains("GO-AROUND: runway closed")));
+    }),
+    ("Bay Operations completes the default closure exercise and restores its reopening countdown", () =>
+    {
+        var definition = ReadScenario("BayOperations");
+        var s = definition.CreateSimulation(42, closure: new RunwayClosure(180, 90));
+        for (int i = 0; i < 1500 && !s.Finished; i++)
+        {
+            if (i == 180)
+                True(s.ActiveRunwayStatus == RunwayStatus.Closed && !s.ClearTakeoff("CAPE12").Accepted);
+            if (i == 215)
+            {
+                var replay = s.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+                True(replay.Closure.StartSeconds == 180 && replay.ActiveRunwayStatus == RunwayStatus.Closed);
+                Near(55, replay.ActiveRunwayStatusSecondsRemaining);
+                True(replay.Find("GULF27").Status == FlightStatus.Approach);
+            }
+            foreach (Aircraft flight in s.Aircraft)
+            {
+                if (s.ActiveRunwayStatus != RunwayStatus.Closed && flight.Status == FlightStatus.Controlled &&
+                    flight.Position.North >= 7 && flight.Position.North <= 11.9)
+                    s.ClearApproach(flight.Callsign);
+                if (s.ActiveRunwayStatus != RunwayStatus.Closed && flight.Status == FlightStatus.HoldingShort && s.Landed > 0)
+                    s.ClearTakeoff(flight.Callsign);
+                if (s.CanHandOff(flight)) True(s.HandOff(flight.Callsign).Accepted);
+            }
+            s.Advance(1);
+        }
+        True(s.CleanShift && s.Landed == 3 && s.HandedOff == 2 && s.Score == 500);
+    }),
     ("Windy Bay Operations lands and hands off all flights without a breach and replays checkpoints", () =>
     {
         string json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "BayOperations.json"));
@@ -1185,7 +1270,7 @@ var checks = new (string Name, Action Run)[]
             {
                 new ScenarioArrival("ONE", 0, "NORTH", new Position(0, 10), 180, 3000, 180)
             }, wind: new Wind(250, 20));
-            var original = definition.CreateSimulation(73, ShiftDifficulty.Expert);
+            var original = definition.CreateSimulation(73, ShiftDifficulty.Expert, closure: new RunwayClosure(25, 20));
             True(original.IssueVector("ONE", 180, 3000, 180).Accepted);
             True(original.ClearApproach("ONE").Accepted);
             Fly(original, 9);
@@ -1205,6 +1290,8 @@ var checks = new (string Name, Action Run)[]
             True(restored.GoArounds == 1 && restored.Find("ONE").GoArounds == 1);
             Near(250, restored.Wind.FromDegrees);
             Near(20, restored.Wind.Knots);
+            True(restored.Closure.DurationSeconds == 20 && restored.ActiveRunwayStatus == RunwayStatus.Closed);
+            Near(3, restored.ActiveRunwayStatusSecondsRemaining);
             Near(0, restored.Find("ONE").Position.DistanceTo(original.Find("ONE").Position));
             Near(original.Find("ONE").Altitude, restored.Find("ONE").Altitude);
             True(restored.Find("ONE").DirectFix == original.Find("ONE").DirectFix);

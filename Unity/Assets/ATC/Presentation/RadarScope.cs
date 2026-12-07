@@ -293,6 +293,14 @@ namespace ATC.Presentation
             Color runwayColor = RunwayColor();
             Line(Map(RunwayEnd.Runway18.Threshold()), Map(RunwayEnd.Runway36.Threshold()), runwayColor, 3);
             Line(threshold + Vector2.left * 3, threshold + Vector2.right * 3, runwayColor);
+            if (simulation.ActiveRunwayStatus == RunwayStatus.Closed)
+            {
+                Vector2 center = (Map(RunwayEnd.Runway18.Threshold()) + Map(RunwayEnd.Runway36.Threshold())) * 0.5f;
+                var diagonal = new Vector2(6, 6);
+                Line(center - diagonal, center + diagonal, runwayColor, 2);
+                diagonal.x = -diagonal.x;
+                Line(center - diagonal, center + diagonal, runwayColor, 2);
+            }
             Vector2 field = Map(RunwayThreshold);
             Text(field.x + 18, field.y + 2, 146, 18, "BAY FIELD  18/36", mapLabel, muted);
         }
@@ -406,18 +414,25 @@ namespace ATC.Presentation
             double remaining = Math.Ceiling(simulation.ActiveRunwayStatusSecondsRemaining);
             string runway = simulation.ActiveRunwayStatus switch
             {
+                RunwayStatus.Closed => "RWY 18/36 CLOSED",
                 RunwayStatus.Occupied => $"RWY {activeRunway} OCCUPIED · {simulation.ActiveRunwayOccupant.Callsign} · {remaining:0}s",
                 RunwayStatus.Spacing => simulation.DepartureCount == 0 ? $"RWY {activeRunway} SPACING · CLEAR IN {remaining:0}s" :
                     $"RWY {activeRunway} SPACING · ARRIVALS IN {remaining:0}s",
                 _ => simulation.DepartureCount == 0 ? $"RWY {activeRunway} CLEAR FOR NEXT ARRIVAL" : $"RWY {activeRunway} CLEAR"
             };
             Text(540, 702, 308, 20, runway, tagData, RunwayColor());
-            Text(540, 721, 295, 18, "ALT ×100 FT   ↑↓ TREND   CLICK FIX", tagData, muted);
+            if (simulation.ActiveRunwayStatus == RunwayStatus.Closed)
+                Text(540, 721, 295, 18, $"REOPENS IN {remaining:0}s", tagData, red);
+            else if (simulation.SecondsUntilRunwayClosure is double untilClosure)
+                Text(540, 721, 295, 18, $"RWY 18/36 CLOSES IN {Math.Ceiling(untilClosure):0}s", tagData, amber);
+            else
+                Text(540, 721, 295, 18, "ALT ×100 FT   ↑↓ TREND   CLICK FIX", tagData, muted);
         }
 
         private Color RunwayColor() => simulation.ActiveRunwayStatus switch
         {
             RunwayStatus.Occupied => red,
+            RunwayStatus.Closed => red,
             RunwayStatus.Spacing => amber,
             _ => runwayClear
         };
