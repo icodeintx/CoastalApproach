@@ -39,7 +39,7 @@ namespace ATC.Presentation
         private VisualElement holdControls;
         private TextField holdAltitudeField;
         private Label directLabel;
-        private Label windLabel, groundReadout, activeRunwayLabel;
+        private Label windLabel, groundReadout, activeRunwayLabel, clearanceClosureLabel;
         private Label clock, clearanceTitle, guidance, feedback, overlayTitle, overlayBody, arrivalStatus;
         private Button primaryOverlay, secondaryOverlay, thirdOverlay;
         private Action primaryAction, secondaryAction, thirdAction;
@@ -60,6 +60,7 @@ namespace ATC.Presentation
         private int timeScale = 1, lastSeparationCount;
         private int lookAheadSeconds;
         private bool helpOpen;
+        private bool closureRejectionShown;
         private Vector2Int windowedSize = new Vector2Int(1440, 900);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -183,6 +184,8 @@ namespace ATC.Presentation
             }
             vectorButton = AddButton(sidebar, "ISSUE VECTOR", 18, 349, 228, 39, IssueVector);
             approachButton = AddButton(sidebar, "CLEAR APPROACH", 254, 349, 246, 39, UseApproachButton);
+            clearanceClosureLabel = AddLabel(sidebar, "", 254, 389, 246, 16, 12, Alert, true);
+            clearanceClosureLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
             directLabel = AddLabel(sidebar, "DIRECT TO", 18, 401, 94, 34, 13, Muted, true);
             for (int i = 0; i < directButtons.Length; i++)
             {
@@ -344,6 +347,10 @@ namespace ATC.Presentation
             Aircraft flight = selection.Flight;
             bool active = flight?.IsActive == true && !simulation.Finished;
             bool departure = flight?.DepartureGate != null;
+            bool runwayClosed = simulation.ActiveRunwayStatus == RunwayStatus.Closed;
+            string reopening = runwayClosed ? $"REOPENS IN {Math.Ceiling(simulation.ActiveRunwayStatusSecondsRemaining):0}s" : "";
+            if (closureRejectionShown && !runwayClosed && !simulation.SecondsUntilRunwayClosure.HasValue)
+                SetFeedback("", true);
             bool allowsVector = operationsLesson?.AllowsVector(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Vector);
             bool allowsDirect = operationsLesson == null && (lesson == null || lesson.Current == TrainingLesson.Step.Direct);
             bool vectorAvailable = active && flight.CanVector && allowsVector;
@@ -358,8 +365,14 @@ namespace ATC.Presentation
                 FlightStatus.Approach when lesson == null => "GO AROUND",
                 _ => "CLEAR APPROACH"
             };
-            approachButton.SetEnabled(active && flight.Hold == null && flight.Status != FlightStatus.GoAround && flight.Status != FlightStatus.TakingOff &&
-                (operationsLesson?.AllowsRunwayAction(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Approach)));
+            bool runwayActionAvailable = active && flight.Hold == null && flight.Status != FlightStatus.GoAround &&
+                flight.Status != FlightStatus.TakingOff &&
+                (operationsLesson?.AllowsRunwayAction(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Approach));
+            bool clearanceBlockedByClosure = runwayClosed && runwayActionAvailable &&
+                flight.Status is FlightStatus.Controlled or FlightStatus.HoldingShort;
+            approachButton.SetEnabled(runwayActionAvailable && !clearanceBlockedByClosure);
+            clearanceClosureLabel.text = reopening;
+            SetVisible(clearanceClosureLabel, clearanceBlockedByClosure);
             SetVisible(holdControls, lesson == null && active && !departure);
             bool canHold = active && !departure && flight.Status != FlightStatus.Approach;
             holdAltitudeField.SetEnabled(canHold &&
@@ -371,10 +384,11 @@ namespace ATC.Presentation
             SetVisible(resumeDepartureButton, departure);
             resumeDepartureButton.SetEnabled(departure && vectorAvailable && !flight.FollowsExitRoute);
             RunwayEnd runway = simulation.ActiveRunway;
-            activeRunwayLabel.text = $"BAY FIELD   /   RUNWAY {runway.Designator()} ACTIVE";
-            runwayChangeButton.text = $"SWITCH TO RWY {OtherRunway.Designator()}";
+            activeRunwayLabel.text = runwayClosed ? "BAY FIELD   /   RWY 18/36 CLOSED" : $"BAY FIELD   /   RUNWAY {runway.Designator()} ACTIVE";
+            activeRunwayLabel.style.color = runwayClosed ? Alert : Muted;
+            runwayChangeButton.text = runwayClosed ? reopening : $"SWITCH TO RWY {OtherRunway.Designator()}";
             SetVisible(runwayChangeButton, lesson == null && operationsLesson == null);
-            runwayChangeButton.SetEnabled(!simulation.Finished);
+            runwayChangeButton.SetEnabled(!simulation.Finished && !runwayClosed);
             IReadOnlyList<ApproachFix> fixes = runway.ArrivalFixes();
             for (int i = 0; i < directButtons.Length; i++)
             {
@@ -747,7 +761,8 @@ namespace ATC.Presentation
         private void IssueApproach()
         {
             if (selection.Flight?.IsActive != true || (lesson != null && lesson.Current != TrainingLesson.Step.Approach) ||
-                operationsLesson?.AllowsRunwayAction(selection.Flight) == false) return;
+                operationsLesson?.AllowsRunwayAction(selection.Flight) == false ||
+                simulation.ActiveRunwayStatus == RunwayStatus.Closed) return;
             CommandResult result = simulation.ClearApproach(selection.Flight.Callsign);
             Report(result);
             if (result.Accepted && lesson != null)
@@ -759,6 +774,7 @@ namespace ATC.Presentation
 
         private void SetFeedback(string message, bool accepted)
         {
+            closureRejectionShown = false;
             feedback.text = message;
             feedback.style.color = accepted ? Amber : Alert;
         }
@@ -766,6 +782,7 @@ namespace ATC.Presentation
         private void Report(CommandResult result)
         {
             SetFeedback(result.Accepted ? result.Message : $"▲ {result.Message}", result.Accepted);
+            closureRejectionShown = result.BlockedByRunwayClosure;
             Play(result.Accepted ? acceptedTone : rejectedTone);
         }
 

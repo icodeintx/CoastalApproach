@@ -8,7 +8,14 @@ namespace ATC.Core
     {
         public bool Accepted { get; }
         public string Message { get; }
-        public CommandResult(bool accepted, string message) { Accepted = accepted; Message = message; }
+        public bool BlockedByRunwayClosure { get; }
+
+        public CommandResult(bool accepted, string message, bool blockedByRunwayClosure = false)
+        {
+            Accepted = accepted;
+            Message = message;
+            BlockedByRunwayClosure = blockedByRunwayClosure;
+        }
     }
 
     public sealed class Conflict
@@ -286,7 +293,7 @@ namespace ATC.Core
             }
             long touchdown = ticks + stepsToLanding;
             if (IsClosureTick(touchdown))
-                return Result(false, $"RWY {runway}: projected touchdown falls during the scheduled closure.");
+                return Result(false, $"RWY {runway}: projected touchdown falls during the scheduled closure.", blockedByRunwayClosure: true);
             if (touchdown < runwayReadyAt)
             {
                 string cause = landingBlocker.DepartureGate == null ? "landed recently" : "is using the departure window";
@@ -380,7 +387,7 @@ namespace ATC.Core
 
             long vacatesAt = ticks + ToTicks(flight.Performance.TakeoffRollSeconds);
             if (ticks < closureStartsAt && vacatesAt > closureStartsAt)
-                return Result(false, $"RWY {runway}: scheduled closure begins before the takeoff roll would finish.");
+                return Result(false, $"RWY {runway}: scheduled closure begins before the takeoff roll would finish.", blockedByRunwayClosure: true);
             long safeTouchdown = vacatesAt + ToTicks(TakeoffBufferSeconds);
             foreach (var slot in scheduledTouchdowns)
                 if (slot.Value < safeTouchdown)
@@ -445,7 +452,7 @@ namespace ATC.Core
         private bool IsClosureTick(long tick) => tick >= closureStartsAt && tick < closureEndsAt;
 
         private CommandResult RejectClosedRunway() =>
-            Result(false, $"RWY {ActiveRunway.Designator()} closed. Reopens in {Math.Ceiling(ActiveRunwayStatusSecondsRemaining):0}s.");
+            Result(false, $"RWY {ActiveRunway.Designator()} closed.", blockedByRunwayClosure: true);
 
         private void UpdateRunwayClosure()
         {
@@ -632,10 +639,10 @@ namespace ATC.Core
             (previousConflicts, currentConflicts) = (currentConflicts, previousConflicts);
         }
 
-        private CommandResult Result(bool accepted, string message)
+        private CommandResult Result(bool accepted, string message, bool blockedByRunwayClosure = false)
         {
             Log((accepted ? "" : "Unable: ") + message);
-            return new CommandResult(accepted, message);
+            return new CommandResult(accepted, message, blockedByRunwayClosure);
         }
 
         public ShiftCheckpoint CreateCheckpoint(int seed) => new ShiftCheckpoint(seed, ticks, commands.ToArray(), Wind, Closure);

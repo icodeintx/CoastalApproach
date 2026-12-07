@@ -101,20 +101,10 @@ Acceptance: three complete 10–20 minute scenarios; same seed and commands repr
 3. Implemented active runway 18/36 changes, reciprocal approaches and departures, and automatic missed approaches for aircraft cleared to the old runway. Checks cover a switch on short final, shared runway occupancy and spacing, and checkpoint restoration.
 4. Implemented published holds, release and altitude clearances, selected-aircraft hold routes, and flight-strip intent. The windy mixed-shift replay exercises holding a second arrival while a departure uses the runway.
 5. Implemented an operations tutorial with pauses for holding, runway sequencing, releasing and resequencing an arrival, and handing off a departure. The same traffic is available in prompt-free practice.
-6. Implemented a configurable temporary runway closure in Bay Operations, with radar countdowns, clearance protection, and deterministic checkpoint and replay support.
+6. Implemented a configurable temporary runway closure in Bay Operations, with radar and clearance-panel countdowns, disabled runway clearances while closed, and deterministic checkpoint and replay support.
 7. Evaluate richer airport maps and optional radio readbacks only after mixed traffic is enjoyable.
 
 Acceptance: a mixed-arrival/departure shift can be completed safely; runway changes have predictable effects; wind changes do not break units, separation prediction or approach capture.
-
-### M5 — release candidate
-
-1. Playtest difficulty and controls with external beginners and experienced aviation players.
-2. Audit third-party asset licenses, engine terms, application name, and distribution requirements before commercial publishing.
-3. Build a reproducible release procedure with a pinned editor, clean build, version info, changelog and complete runtime folder packaging.
-4. Test clean Windows launch, offline play, resolution/fullscreen changes, corrupt/missing saves, settings migration, long shifts and restart loops.
-5. Add CI core checks when an external repository is selected; add automated licensed Unity build/smoke checks when available.
-
-Acceptance: no unresolved crash/data-loss/blocking issues; clean install and offline play verified; published requirements match measured behavior. Publishing or store submission is a separate action after the build is reviewable.
 
 ## Verification strategy
 

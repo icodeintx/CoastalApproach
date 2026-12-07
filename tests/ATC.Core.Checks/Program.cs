@@ -1042,7 +1042,8 @@ var checks = new (string Name, Action Run)[]
         Throws<ArgumentOutOfRangeException>(() => new RunwayClosure(0, 0));
         Throws<ArgumentOutOfRangeException>(() => new RunwayClosure(int.MaxValue, 90));
         var tooLate = scenario.CreateSimulation(42, closure: new RunwayClosure(26, 60));
-        True(!tooLate.ClearTakeoff("DEP1").Accepted && tooLate.Find("DEP1").Status == FlightStatus.HoldingShort);
+        CommandResult lateTakeoff = tooLate.ClearTakeoff("DEP1");
+        True(!lateTakeoff.Accepted && lateTakeoff.BlockedByRunwayClosure && tooLate.Find("DEP1").Status == FlightStatus.HoldingShort);
         var s = scenario.CreateSimulation(42, closure: new RunwayClosure(27, 5));
         True(s.ChangeRunway(RunwayEnd.Runway36).Accepted && s.ClearTakeoff("DEP1").Accepted);
         Near(27, s.SecondsUntilRunwayClosure!.Value);
@@ -1051,7 +1052,10 @@ var checks = new (string Name, Action Run)[]
         True(s.ActiveRunwayStatus == RunwayStatus.Occupied);
         s.Advance(0.1);
         True(s.ActiveRunwayStatus == RunwayStatus.Closed && s.Find("DEP1").Status == FlightStatus.Departure);
-        True(!s.ClearTakeoff("DEP2").Accepted && !s.ChangeRunway(RunwayEnd.Runway18).Accepted);
+        CommandResult closedTakeoff = s.ClearTakeoff("DEP2");
+        CommandResult closedSwitch = s.ChangeRunway(RunwayEnd.Runway18);
+        True(!closedTakeoff.Accepted && closedTakeoff.BlockedByRunwayClosure);
+        True(!closedSwitch.Accepted && closedSwitch.BlockedByRunwayClosure);
         Near(5, s.ActiveRunwayStatusSecondsRemaining);
         s.Paused = true;
         s.Advance(4, 4);
@@ -1060,6 +1064,8 @@ var checks = new (string Name, Action Run)[]
         Fly(s, 5);
         True(s.ActiveRunwayStatus == RunwayStatus.Spacing && s.SecondsUntilRunwayClosure == null);
         Near(Simulation.TakeoffBufferSeconds - 5, s.ActiveRunwayStatusSecondsRemaining);
+        CommandResult climbCorridor = s.ClearTakeoff("DEP2");
+        True(!climbCorridor.Accepted && !climbCorridor.BlockedByRunwayClosure);
         True(s.Messages.Count(message => message.Contains("Runway closed for")) == 1);
         True(s.Messages.Count(message => message.Contains("Runway reopened")) == 1);
     }),
@@ -1070,9 +1076,12 @@ var checks = new (string Name, Action Run)[]
             new Aircraft("FINAL", new Position(0, 8), 180, 2400, 140)
         }, closure: closure);
         var blocked = Final(new RunwayClosure(180, 60));
-        True(!blocked.ClearApproach("FINAL").Accepted && blocked.Find("FINAL").Status == FlightStatus.Controlled);
+        CommandResult touchdownConflict = blocked.ClearApproach("FINAL");
+        True(!touchdownConflict.Accepted && touchdownConflict.BlockedByRunwayClosure &&
+            blocked.Find("FINAL").Status == FlightStatus.Controlled);
         var later = Final(new RunwayClosure(0, 1));
-        True(later.ActiveRunwayStatus == RunwayStatus.Closed && !later.ClearApproach("FINAL").Accepted);
+        CommandResult closedApproach = later.ClearApproach("FINAL");
+        True(later.ActiveRunwayStatus == RunwayStatus.Closed && !closedApproach.Accepted && closedApproach.BlockedByRunwayClosure);
         Fly(later, 1);
         True(later.ActiveRunwayStatus == RunwayStatus.Clear && later.ClearApproach("FINAL").Accepted);
         var retained = Final(new RunwayClosure(30, 60));

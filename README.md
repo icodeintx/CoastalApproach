@@ -121,7 +121,7 @@ The runway must be unoccupied and any departure must finish its initial climb be
 
 In **Scheduled Shift → Bay Operations**, turn **Runway Closure** on and enter the start and duration in whole seconds. The default closes runway 18/36 at 03:00 for 90 seconds of simulation time. Both ends close together. The radar announces the upcoming closure, marks the runway with a red X while closed, and counts down to reopening.
 
-Takeoff rolls and projected touchdowns must fit outside the closure. During the closure, new approaches, takeoffs, and runway changes are unavailable. An already-cleared arrival can continue if its reserved touchdown is after reopening. Other finals are sent around on the published missed approach. Runway occupancy and spacing still count down, and any time left carries through reopening. **Resume Shift** and **Replay Seed** use the original closure settings.
+Takeoff rolls and projected touchdowns must fit outside the closure. While closed, the approach, takeoff, and runway switch controls are disabled and show the live reopening countdown. An already-cleared arrival can continue if its reserved touchdown is after reopening. Other finals are sent around on the published missed approach. Runway occupancy and spacing still count down, and any time left carries through reopening. **Resume Shift** and **Replay Seed** use the original closure settings.
 
 ### Holding arrivals
 
