@@ -107,7 +107,7 @@ This is an executable test harness, so use `dotnet run`, not `dotnet test`. It e
 
 Issuing a manual vector cancels approach guidance. You can issue commands while paused. The radar's circular range rings sit inside the square control sector, and targets near the corners remain inside the scope panel.
 
-HARBX, DUNES, and INLET mark 12, 8, and 4 NM from the runway 18 threshold. The coastline, taxiway, and apron are schematic map references. Approach clearance still uses the capture envelope listed above.
+HARBX, DUNES, and INLET mark 12, 8, and 4 NM from the runway 18 threshold. The sector view shows the runway, parallel taxiway, and apron. Zoom in to see runway markings, the angled exit, holding lines, terminal, and hangars. Bay Field's layout is schematic.
 
 The runway indicator at the bottom right of the scope shows **Occupied** with the aircraft and countdown, **Spacing** with the time until the runway is ready, or **Clear for next arrival**. The runway symbol also changes color. Approach clearance checks projected touchdowns, so you can clear the next arrival before the runway is free if it will land at least 90 seconds after the preceding aircraft. A vector or direct-to-fix clearance cancels the aircraft's previous approach and frees its slot.
 
