@@ -32,6 +32,7 @@ namespace ATC.Presentation
         private VisualElement canvas, game, overlay, options, startCard;
         private RadarScope scope;
         private ScrollView stripList;
+        private VisualElement activeStrips, completedStrips;
         private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
         private Button resumeDepartureButton, runwayChangeButton;
         private Button releaseHoldButton;
@@ -164,6 +165,11 @@ namespace ATC.Presentation
             arrivalStatus = AddLabel(sidebar, "", 18, 42, 482, 23, 13, Amber, true);
             stripList = Place(sidebar, new ScrollView(ScrollViewMode.Vertical), 18, 48, 482, 134);
             stripList.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            activeStrips = new VisualElement();
+            completedStrips = new VisualElement();
+            activeStrips.style.flexShrink = completedStrips.style.flexShrink = 0;
+            stripList.Add(activeStrips);
+            stripList.Add(completedStrips);
 
             clearanceTitle = AddLabel(sidebar, "", 18, 186, 482, 29, 18, Amber, true);
             groundReadout = AddLabel(sidebar, "", 18, 216, 482, 22, 14, Cyan);
@@ -460,6 +466,11 @@ namespace ATC.Presentation
         private void RefreshTraffic()
         {
             if (stripModel == simulation && stripRevision == simulation.StateRevision && stripSelection == selection.Flight) return;
+            if (stripModel != simulation)
+            {
+                activeStrips.Clear();
+                completedStrips.Clear();
+            }
             stripModel = simulation;
             stripRevision = simulation.StateRevision;
             stripSelection = selection.Flight;
@@ -492,16 +503,14 @@ namespace ATC.Presentation
                 button.style.unityTextAlign = TextAnchor.MiddleLeft;
                 button.style.paddingLeft = 12;
                 TrackText(button, 14);
-                stripList.Add(button);
                 strips.Add(button);
             }
-            for (int i = 0; i < strips.Count; i++)
+            for (int i = 0; i < flights.Count; i++)
             {
-                bool available = i < flights.Count;
                 Button strip = strips[i];
-                SetVisible(strip, available);
-                if (!available) continue;
                 Aircraft entry = flights[i];
+                VisualElement group = entry.IsActive ? activeStrips : completedStrips;
+                if (strip.parent != group) group.Add(strip);
                 SeparationStatus separation = simulation.GetSeparationStatus(entry);
                 string intent = entry.Status switch
                 {
