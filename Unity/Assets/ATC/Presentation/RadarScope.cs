@@ -27,6 +27,7 @@ namespace ATC.Presentation
         private readonly Color airfieldFill = new Color(0.14f, 0.27f, 0.28f, 0.55f);
         private readonly List<(Aircraft Flight, Vector2 Point, Rect Tag, Vector2 Leader)> scopeTargets
             = new List<(Aircraft, Vector2, Rect, Vector2)>();
+        private readonly List<int> newTags = new List<int>();
         private readonly List<Rect> tagObstacles = new List<Rect>(80);
         private readonly Dictionary<Aircraft, Vector2> tagOffsets = new Dictionary<Aircraft, Vector2>();
         private static readonly Rect ScopeBounds = new Rect(24, 116, 850, 740);
@@ -529,6 +530,7 @@ namespace ATC.Presentation
         private void LayoutTargets()
         {
             scopeTargets.Clear();
+            newTags.Clear();
             tagObstacles.Clear();
             for (int bearing = 0; bearing < 360; bearing += 30)
                 tagObstacles.Add(BearingLabel(bearing));
@@ -549,6 +551,7 @@ namespace ATC.Presentation
             }
             foreach (Aircraft flight in simulation.Aircraft)
                 if (ShowsTarget(flight)) PlaceTag(flight);
+            UncrossNewTags();
         }
 
         private static bool ShowsTarget(Aircraft flight) => flight.IsActive && flight.Status != FlightStatus.HoldingShort;
@@ -556,31 +559,84 @@ namespace ATC.Presentation
         private void PlaceTag(Aircraft flight)
         {
             Vector2 point = Map(flight.Position);
-            if (!tagOffsets.TryGetValue(flight, out Vector2 offset))
+            bool anchored = tagOffsets.TryGetValue(flight, out Vector2 offset);
+            if (!anchored)
+            {
                 offset = new Vector2(19, -CompactTagHeight - 8);
+                newTags.Add(scopeTargets.Count);
+            }
 
             Rect compact = CompactTagRect(point, offset);
-            // Place every compact tag before expanding the selection so the other anchors stay put.
-            if (!TagIsClear(compact, firstTargetObstacle) && TryFindTagPosition(point, out Vector2 clearOffset))
+            // A valid anchor stays in place as the view updates. Selection only expands the compact tag.
+            if ((!anchored || !TagIsClear(compact, firstTargetObstacle)) && TryFindTagPosition(point, out Vector2 clearOffset))
             {
                 offset = clearOffset;
                 compact = CompactTagRect(point, offset);
             }
-            Vector2 leader;
-            if (point.x >= compact.xMin && point.x <= compact.xMax)
-                leader = new Vector2(Mathf.Clamp(point.x, compact.xMin + 10, compact.xMax - 10),
-                    point.y < compact.center.y ? compact.yMin : compact.yMax);
-            else
-                leader = new Vector2(point.x < compact.xMin ? compact.xMin : compact.xMax,
-                    Mathf.Clamp(point.y, compact.yMin + 10, compact.yMax - 10));
             tagOffsets[flight] = offset;
-            scopeTargets.Add((flight, point, compact, leader));
+            scopeTargets.Add((flight, point, compact, LeaderEndpoint(point, compact)));
+        }
+
+        private void UncrossNewTags()
+        {
+            // A pair can trade slots before its tags are first shown. Published anchors stay put.
+            for (int i = 0; i < newTags.Count; i++)
+            for (int j = 0; j < i; j++)
+            {
+                int firstIndex = newTags[i], secondIndex = newTags[j];
+                var first = scopeTargets[firstIndex];
+                var second = scopeTargets[secondIndex];
+                if (!LeadersCross(first.Point, first.Leader, second.Point, second.Leader)) continue;
+
+                Vector2 firstOffset = second.Tag.position - first.Point;
+                Vector2 secondOffset = first.Tag.position - second.Point;
+                if ((CompactTagRect(first.Point, firstOffset).position - second.Tag.position).sqrMagnitude > 0.01f ||
+                    (CompactTagRect(second.Point, secondOffset).position - first.Tag.position).sqrMagnitude > 0.01f) continue;
+
+                Vector2 firstLeader = LeaderEndpoint(first.Point, second.Tag);
+                Vector2 secondLeader = LeaderEndpoint(second.Point, first.Tag);
+                if (LeadersCross(first.Point, firstLeader, second.Point, secondLeader)) continue;
+                int before = CountCrossingsAgainstOthers(first.Point, first.Leader, second.Point, second.Leader, firstIndex, secondIndex);
+                int after = CountCrossingsAgainstOthers(first.Point, firstLeader, second.Point, secondLeader, firstIndex, secondIndex);
+                if (after > before) continue;
+
+                scopeTargets[firstIndex] = (first.Flight, first.Point, second.Tag, firstLeader);
+                scopeTargets[secondIndex] = (second.Flight, second.Point, first.Tag, secondLeader);
+                tagOffsets[first.Flight] = firstOffset;
+                tagOffsets[second.Flight] = secondOffset;
+            }
+        }
+
+        private int CountCrossingsAgainstOthers(Vector2 firstPoint, Vector2 firstLeader, Vector2 secondPoint,
+            Vector2 secondLeader, int firstIndex, int secondIndex)
+        {
+            int count = 0;
+            for (int i = 0; i < scopeTargets.Count; i++)
+            {
+                if (i == firstIndex || i == secondIndex) continue;
+                var target = scopeTargets[i];
+                if (LeadersCross(firstPoint, firstLeader, target.Point, target.Leader)) count++;
+                if (LeadersCross(secondPoint, secondLeader, target.Point, target.Leader)) count++;
+            }
+            return count;
+        }
+
+        private static Vector2 LeaderEndpoint(Vector2 point, Rect tag)
+        {
+            const float cornerInset = 10;
+            if (point.x >= tag.xMin && point.x <= tag.xMax)
+                return new Vector2(Mathf.Clamp(point.x, tag.xMin + cornerInset, tag.xMax - cornerInset),
+                    point.y < tag.center.y ? tag.yMin : tag.yMax);
+            return new Vector2(point.x < tag.xMin ? tag.xMin : tag.xMax,
+                Mathf.Clamp(point.y, tag.yMin + cornerInset, tag.yMax - cornerInset));
         }
 
         private bool TryFindTagPosition(Vector2 point, out Vector2 offset)
         {
             const int searchStep = 20;
             const int maxSteps = 5;
+            offset = default;
+            float bestScore = float.PositiveInfinity;
             // Local positions come first. Dense groups can spread farther without reordering existing tags.
             for (int steps = 0; steps <= maxSteps; steps++)
             for (int horizontal = 0; horizontal <= steps; horizontal++)
@@ -597,27 +653,48 @@ namespace ATC.Presentation
                     _ => -CompactTagWidth / 2
                 };
                 float y = side < 3 ? -CompactTagHeight - 8 - gap : 12 + gap;
-                offset = new Vector2(x, y);
-                Rect candidate = CompactTagRect(point, offset);
+                var candidateOffset = new Vector2(x, y);
+                Rect candidate = CompactTagRect(point, candidateOffset);
+                Vector2 endpoint = LeaderEndpoint(point, candidate);
+                float distance = (endpoint - point).sqrMagnitude;
+                if (distance >= bestScore) continue;
                 // A new position needs a little extra clearance to avoid repeated switches.
                 var padded = new Rect(candidate.x - 3, candidate.y - 3, candidate.width + 6, candidate.height + 6);
-                if (TagIsClear(padded)) return true;
+                if (!TagIsClear(padded)) continue;
+                float score = LeaderPlacementScore(point, endpoint, distance, bestScore);
+                if (score >= bestScore) continue;
+                bestScore = score;
+                offset = candidateOffset;
             }
+            if (!float.IsPositiveInfinity(bestScore)) return true;
 
-            offset = default;
-            float nearest = float.PositiveInfinity;
             // When local space runs out, keep the text readable and give way to other targets before map captions.
             for (float y = 77; y + CompactTagHeight <= 696; y += 16)
             for (float x = 8; x + CompactTagWidth <= ScopeBounds.width - 8; x += 20)
             {
                 Vector2 candidateOffset = new Vector2(x - point.x, y - point.y);
                 Rect candidate = CompactTagRect(point, candidateOffset);
-                float distance = (candidate.center - point).sqrMagnitude;
-                if (distance >= nearest || !TagIsClear(candidate, firstTargetObstacle)) continue;
-                nearest = distance;
+                Vector2 endpoint = LeaderEndpoint(point, candidate);
+                float distance = (endpoint - point).sqrMagnitude;
+                if (distance >= bestScore || !TagIsClear(candidate, firstTargetObstacle)) continue;
+                float score = LeaderPlacementScore(point, endpoint, distance, bestScore);
+                if (score >= bestScore) continue;
+                bestScore = score;
                 offset = candidateOffset;
             }
-            return !float.IsPositiveInfinity(nearest);
+            return !float.IsPositiveInfinity(bestScore);
+        }
+
+        private float LeaderPlacementScore(Vector2 point, Vector2 endpoint, float score, float bestScore)
+        {
+            const float crossingPenalty = 64 * 64;
+            foreach (var target in scopeTargets)
+            {
+                if (!LeadersCross(point, endpoint, target.Point, target.Leader)) continue;
+                score += crossingPenalty;
+                if (score >= bestScore) break;
+            }
+            return score;
         }
 
         private bool TagIsClear(Rect candidate, int firstObstacle = 0)
@@ -627,6 +704,35 @@ namespace ATC.Presentation
             for (int i = firstObstacle; i < tagObstacles.Count; i++)
                 if (candidate.Overlaps(tagObstacles[i])) return false;
             return true;
+        }
+
+        public int CountLeaderCrossings()
+        {
+            int count = 0;
+            for (int i = 0; i < scopeTargets.Count; i++)
+            {
+                var first = scopeTargets[i];
+                for (int j = 0; j < i; j++)
+                {
+                    var second = scopeTargets[j];
+                    if (LeadersCross(first.Point, first.Leader, second.Point, second.Leader)) count++;
+                }
+            }
+            return count;
+        }
+
+        private static bool LeadersCross(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+        {
+            if (Mathf.Max(a.x, b.x) <= Mathf.Min(c.x, d.x) || Mathf.Max(c.x, d.x) <= Mathf.Min(a.x, b.x) ||
+                Mathf.Max(a.y, b.y) <= Mathf.Min(c.y, d.y) || Mathf.Max(c.y, d.y) <= Mathf.Min(a.y, b.y)) return false;
+            return OppositeSides(a, b, c, d) && OppositeSides(c, d, a, b);
+        }
+
+        private static bool OppositeSides(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+        {
+            Vector2 direction = b - a;
+            return (direction.x * (c.y - a.y) - direction.y * (c.x - a.x)) *
+                (direction.x * (d.y - a.y) - direction.y * (d.x - a.x)) < 0;
         }
 
         private Rect CompactTagRect(Vector2 point, Vector2 offset)

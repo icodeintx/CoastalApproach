@@ -120,6 +120,7 @@ namespace ATC.Presentation
                 textScale = 1;
                 foreach (var entry in text) entry.Element.style.fontSize = entry.Size;
                 if (benchmark != null) timeScale = RadarBenchmark.TimeScale;
+                else Debug.Log($"Radar playtest layout: {scope.CountLeaderCrossings()} leader crossings.");
             }
             canvas.Focus();
         }

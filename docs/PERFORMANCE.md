@@ -29,3 +29,5 @@ Build **ATC → Build Windows Game** in Unity, then run from the repository root
 The script runs the player three times, writing per-frame CSVs, player logs, and a summary CSV. To repeat the baseline, build commit `b722ad1` in a separate checkout and run the script there.
 
 To inspect the same traffic and switch aircraft while the final benchmark frame is paused, launch the Windows player with `-radarPlaytest`. One 1440 × 900 run with compact tags averaged 0.39 ms per scope update and finished with 40 active aircraft, six predictive warnings, and 18 breaches. In the paused view, switching between ATC01 and ATC02 expanded their tags without moving their callsigns or leader endpoints. Both retained red breach markings when ATC25 was selected. After resuming, predictive pairs displayed yellow WARN tags separately from the remaining breaches.
+
+With crossing-aware placement, the same paused 40-aircraft snapshot went from five crossings between aircraft leader lines to zero. Changing selection kept the leader endpoints and compact tags in place. A separate run of the moving 40-aircraft benchmark averaged 0.38 ms per scope update.
