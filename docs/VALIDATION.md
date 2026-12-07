@@ -52,6 +52,8 @@ Hold checks fly both published circuits across all three performance profiles in
 
 In the 1440 × 900 Windows player, GULF27 accepted an ANCHR hold at 3,100 ft. Its strip continued to show the hold when CAPE12 was selected for takeoff, while the scope switched to drawing only CAPE12's route. Reselecting GULF27 restored the hold route. Release returned GULF27 to vectors on its current heading.
 
+The operations tutorial check exercises every prompt and clearance, including pausing after LEAD21 vacates, releasing BAY42 after CAPE12 lifts off, entering the displayed vectors, and handing off CAPE12 at SOUTH OUT. The same commands and timing in prompt-free practice reproduce the aircraft positions and finish with two landings, one handoff, zero breaches, and 300 points.
+
 Run `.\scripts\check.ps1` to reproduce. No third-party test packages are required.
 
 ## Four-arrival replay

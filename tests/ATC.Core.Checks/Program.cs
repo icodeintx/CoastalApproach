@@ -817,6 +817,81 @@ var checks = new (string Name, Action Run)[]
         True(s.ActiveRunwayStatus == RunwayStatus.Spacing && s.ClearTakeoff("DEP").Accepted);
         True(s.ActiveRunwayOccupant == s.Find("DEP"));
     }),
+    ("Operations tutorial pauses for each clearance and its prompt-free replay uses identical traffic", () =>
+    {
+        var guided = OperationsLesson.CreateSimulation();
+        var practice = OperationsLesson.CreateSimulation();
+        var lesson = new OperationsLesson(guided);
+        var steps = new HashSet<OperationsLesson.Step>();
+        const string arrival = OperationsLesson.ArrivalCallsign;
+        const string lead = OperationsLesson.LeadCallsign;
+        const string departure = OperationsLesson.DepartureCallsign;
+        var hold = HoldingPattern.Published[0];
+        True(guided.Paused && practice.Paused);
+        True(!lesson.AllowsRunwayAction(guided.Find(departure)));
+        True(!lesson.AllowsHold(guided.Find(lead), hold));
+        True(!lesson.AllowsHold(guided.Find(arrival), HoldingPattern.Published[1]));
+
+        void Command(Func<Simulation, CommandResult> clearance)
+        {
+            CommandResult result = clearance(guided);
+            if (!result.Accepted) throw new Exception($"{lesson.Current}: {result.Message}");
+            True(clearance(practice).Accepted);
+        }
+
+        for (int frame = 0; frame < 2000 && !guided.Finished; frame++)
+        {
+            var step = lesson.Current;
+            steps.Add(step);
+            True(guided.Paused == !lesson.IsWaiting);
+            switch (step)
+            {
+                case OperationsLesson.Step.Hold:
+                    True(lesson.AllowsHold(guided.Find(arrival), hold));
+                    Command(s => s.ClearHold(arrival, hold.Name, OperationsLesson.HoldAltitude));
+                    break;
+                case OperationsLesson.Step.LeadApproach:
+                    True(lesson.AllowsRunwayAction(guided.Find(lead)));
+                    Command(s => s.ClearApproach(lead));
+                    break;
+                case OperationsLesson.Step.Takeoff:
+                    True(guided.Landed == 1 && guided.Find(arrival).EstablishedInHold);
+                    Command(s => s.ClearTakeoff(departure));
+                    break;
+                case OperationsLesson.Step.Release:
+                    True(lesson.AllowsRelease(guided.Find(arrival)) && guided.Find(departure).IsAirborne);
+                    Command(s => s.ReleaseHold(arrival));
+                    break;
+                case OperationsLesson.Step.WestVector:
+                case OperationsLesson.Step.SouthVector:
+                    double heading = Math.Round(lesson.VectorHeading, 1);
+                    True(lesson.AllowsVector(guided.Find(arrival)));
+                    True(lesson.MatchesVector(heading, OperationsLesson.VectorAltitude, OperationsLesson.VectorSpeed));
+                    Command(s => s.IssueVector(arrival, heading, OperationsLesson.VectorAltitude, OperationsLesson.VectorSpeed));
+                    lesson.VectorIssued();
+                    break;
+                case OperationsLesson.Step.ArrivalApproach:
+                    Command(s => s.ClearApproach(arrival));
+                    break;
+                case OperationsLesson.Step.Handoff:
+                    Command(s => s.HandOff(departure));
+                    break;
+                default:
+                    practice.Paused = false;
+                    guided.Advance(0.25, 4);
+                    practice.Advance(0.25, 4);
+                    break;
+            }
+            lesson.Observe();
+        }
+        if (!guided.CleanShift || steps.Count != Enum.GetValues<OperationsLesson.Step>().Length)
+            throw new Exception($"Lesson stopped at {lesson.Current}. Landed {guided.Landed}, handed off {guided.HandedOff}, exited {guided.Exited}, breaches {guided.SeparationEvents}.");
+
+        True(practice.CleanShift && practice.Score == guided.Score && practice.ElapsedTicks == guided.ElapsedTicks);
+        True(practice.Landed == 2 && practice.HandedOff == 1 && practice.Score == 300);
+        True(guided.Aircraft.Zip(practice.Aircraft).All(pair =>
+            pair.First.Position.DistanceTo(pair.Second.Position) < 1e-9));
+    }),
     ("A windy mixed shift uses a hold to sequence a departure and replays the circuit and release", () =>
     {
         var hold = HoldingPattern.Published[0];

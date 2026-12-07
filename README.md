@@ -123,6 +123,8 @@ Select an airborne arrival, enter an altitude in **Hold FT**, and choose **ANCHR
 
 Use **Release** to leave the hold on the aircraft's current heading while maintaining assigned altitude and airspeed. A vector or direct-to clearance also replaces the hold. An aircraft on final needs a go-around before it can be assigned a hold. Scheduled checkpoints preserve hold entries, altitude changes, and releases. Separation warnings project current motion and update as the aircraft turns.
 
+Choose **Operations Training → Guided Lesson** to hold BAY42 while LEAD21 lands, clear CAPE12 for takeoff after the runway vacates, then release and vector BAY42 back onto final and hand off CAPE12. The lesson pauses at clearance decisions. Choose **Replay Without Prompts** from the successful debrief or **Practice** from the training menu to fly the same traffic with regular controls. Practice starts paused and uses separate debrief records.
+
 ### Departures and handoffs
 
 In **Scheduled Shift → Bay Operations**, select a departure marked **Holding short** and click **Clear Takeoff**. The departure occupies the active runway during its roll. A takeoff requires an unoccupied runway, a clear initial departure corridor, and room for 90 seconds between liftoff and the next scheduled touchdown. You can use a gap after the previous arrival vacates while its landing interval is still counting down.

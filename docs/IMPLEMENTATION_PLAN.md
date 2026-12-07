@@ -100,8 +100,9 @@ Acceptance: three complete 10–20 minute scenarios; same seed and commands repr
 2. Implemented steady scenario wind, separate heading and airspeed from ground track and speed, and applied wind to separation forecasts, procedures, and touchdown reservations. Bay Operations exercises wind in mixed traffic.
 3. Implemented active runway 18/36 changes, reciprocal approaches and departures, and automatic missed approaches for aircraft cleared to the old runway. Checks cover a switch on short final, shared runway occupancy and spacing, and checkpoint restoration.
 4. Implemented published holds, release and altitude clearances, selected-aircraft hold routes, and flight-strip intent. The windy mixed-shift replay exercises holding a second arrival while a departure uses the runway.
-5. Add an operations tutorial and configurable disruptions.
-6. Evaluate richer airport maps and optional radio readbacks only after mixed traffic is enjoyable.
+5. Implemented an operations tutorial with pauses for holding, runway sequencing, releasing and resequencing an arrival, and handing off a departure. The same traffic is available in prompt-free practice.
+6. Add configurable disruptions.
+7. Evaluate richer airport maps and optional radio readbacks only after mixed traffic is enjoyable.
 
 Acceptance: a mixed-arrival/departure shift can be completed safely; runway changes have predictable effects; wind changes do not break units, separation prediction or approach capture.
 

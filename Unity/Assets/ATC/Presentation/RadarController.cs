@@ -49,6 +49,10 @@ namespace ATC.Presentation
         private long stripRevision;
         private RadarBenchmark benchmark;
         private TrainingLesson lesson;
+        private OperationsLesson operationsLesson;
+        private enum OperationsMode { None, Guided, Practice }
+        private OperationsMode operationsMode;
+        private Button operationsMenuButton;
         private int? scheduledSeed;
         private AudioSource audioSource;
         private AudioClip acceptedTone, rejectedTone, conflictTone;
@@ -206,7 +210,7 @@ namespace ATC.Presentation
                 holdButtons[i].tooltip = $"Clear to hold at {pattern.Name}";
             }
             releaseHoldButton = AddButton(holdControls, "RELEASE", 371, 0, 111, 32,
-                () => Report(simulation.ReleaseHold(selection.Flight.Callsign)), 13);
+                ReleaseHold, 13);
             releaseHoldButton.tooltip = "Leave the hold on the current heading and maintain assigned altitude and airspeed";
             answerA = AddButton(sidebar, "3 NM HORIZONTAL", 18, 581, 228, 32, () => AnswerSeparation(true), 13);
             answerB = AddButton(sidebar, "500 FT VERTICAL", 254, 581, 246, 32, () => AnswerSeparation(false), 13);
@@ -243,6 +247,7 @@ namespace ATC.Presentation
             secondaryOverlay = AddButton(card, "", 402, 334, 336, 56, () => secondaryAction?.Invoke(), 17);
             thirdOverlay = AddButton(card, "", 516, 334, 222, 56, () => thirdAction?.Invoke(), 17);
             AddButton(card, "OPTIONS", 42, 419, 150, 42, () => ShowOptions(true));
+            operationsMenuButton = AddButton(card, "OPERATIONS TRAINING", 229, 419, 322, 42, ShowOperationsMenu);
             AddButton(card, "QUIT", 588, 419, 150, 42, Application.Quit);
         }
 
@@ -323,6 +328,7 @@ namespace ATC.Presentation
                 lesson.Advance();
                 SetFeedback("GULF21 is ready for approach clearance.", true);
             }
+            operationsLesson?.Observe();
             Refresh();
             if (benchmark != null)
                 benchmark.FinishFrame(start, afterCore, System.Diagnostics.Stopwatch.GetTimestamp(), simulation);
@@ -338,8 +344,8 @@ namespace ATC.Presentation
             Aircraft flight = selection.Flight;
             bool active = flight?.IsActive == true && !simulation.Finished;
             bool departure = flight?.DepartureGate != null;
-            bool allowsVector = lesson == null || lesson.Current == TrainingLesson.Step.Vector;
-            bool allowsDirect = lesson == null || lesson.Current == TrainingLesson.Step.Direct;
+            bool allowsVector = operationsLesson?.AllowsVector(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Vector);
+            bool allowsDirect = operationsLesson == null && (lesson == null || lesson.Current == TrainingLesson.Step.Direct);
             bool vectorAvailable = active && flight.CanVector && allowsVector;
             vectorButton.SetEnabled(vectorAvailable);
             approachButton.text = flight?.Status switch
@@ -353,19 +359,21 @@ namespace ATC.Presentation
                 _ => "CLEAR APPROACH"
             };
             approachButton.SetEnabled(active && flight.Hold == null && flight.Status != FlightStatus.GoAround && flight.Status != FlightStatus.TakingOff &&
-                (lesson == null || lesson.Current == TrainingLesson.Step.Approach));
+                (operationsLesson?.AllowsRunwayAction(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Approach)));
             SetVisible(holdControls, lesson == null && active && !departure);
             bool canHold = active && !departure && flight.Status != FlightStatus.Approach;
-            holdAltitudeField.SetEnabled(canHold);
-            foreach (Button button in holdButtons) button.SetEnabled(canHold);
-            releaseHoldButton.SetEnabled(active && flight.Hold != null);
+            holdAltitudeField.SetEnabled(canHold &&
+                (operationsLesson?.AllowsHold(flight, HoldingPattern.Published[0]) ?? true));
+            for (int i = 0; i < holdButtons.Length; i++)
+                holdButtons[i].SetEnabled(canHold && (operationsLesson?.AllowsHold(flight, HoldingPattern.Published[i]) ?? true));
+            releaseHoldButton.SetEnabled(active && flight.Hold != null && (operationsLesson?.AllowsRelease(flight) ?? true));
             SetVisible(directLabel, !departure);
             SetVisible(resumeDepartureButton, departure);
             resumeDepartureButton.SetEnabled(departure && vectorAvailable && !flight.FollowsExitRoute);
             RunwayEnd runway = simulation.ActiveRunway;
             activeRunwayLabel.text = $"BAY FIELD   /   RUNWAY {runway.Designator()} ACTIVE";
             runwayChangeButton.text = $"SWITCH TO RWY {OtherRunway.Designator()}";
-            SetVisible(runwayChangeButton, lesson == null);
+            SetVisible(runwayChangeButton, lesson == null && operationsLesson == null);
             runwayChangeButton.SetEnabled(!simulation.Finished);
             IReadOnlyList<ApproachFix> fixes = runway.ArrivalFixes();
             for (int i = 0; i < directButtons.Length; i++)
@@ -376,7 +384,7 @@ namespace ATC.Presentation
                 button.SetEnabled(active && !departure && allowsDirect);
             }
             foreach (TextField field in vectorFields) field.SetEnabled(vectorAvailable);
-            pauseButton.SetEnabled(!simulation.Finished && (lesson?.CanPause ?? true));
+            pauseButton.SetEnabled(!simulation.Finished && CanTogglePause);
             pauseButton.text = simulation.Paused ? "RESUME" : "PAUSE";
             timeButton.text = $"TIME {timeScale}x";
             fullscreenButton.text = Screen.fullScreen ? "WINDOWED" : "FULLSCREEN";
@@ -395,7 +403,7 @@ namespace ATC.Presentation
             assignedValues[1].text = flight == null ? "—" : $"{flight.TargetAltitude:0}";
             assignedValues[2].text = flight == null ? "—" : $"{flight.TargetSpeed:0}";
 
-            guidance.text = departure ? DepartureGuidance(flight) : flight?.Hold != null
+            guidance.text = operationsLesson != null ? OperationsPrompt(operationsLesson) : departure ? DepartureGuidance(flight) : flight?.Hold != null
                 ? $"{(flight.EstablishedInHold ? "Holding at" : "Direct to hold at")} {flight.Hold.Name} · {flight.TargetAltitude:0} ft. Release for vectors or issue a new clearance."
                 : flight?.Status == FlightStatus.GoAround
                 ? $"Following RWY {flight.AssignedRunway.Designator()} missed approach via {flight.DirectFix.Name}. Vector now or resequence after the route."
@@ -510,9 +518,11 @@ namespace ATC.Presentation
             StartRun(model, guided ? new TrainingLesson() : null, null);
         }
 
-        private void StartRun(Simulation model, TrainingLesson tutorial, int? seed)
+        private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None)
         {
             lesson = tutorial;
+            operationsMode = operations;
+            operationsLesson = operations == OperationsMode.Guided ? new OperationsLesson(model) : null;
             simulation = model;
             windLabel.text = DescribeWind(model.Wind).ToUpperInvariant();
             simulation.LookAheadSeconds = lookAheadSeconds;
@@ -521,16 +531,18 @@ namespace ATC.Presentation
             lastSavedTick = -1;
             lastSavedCommandCount = -1;
             bool guided = lesson != null;
-            timeScale = guided ? 4 : 1;
+            timeScale = guided || operationsLesson != null ? 4 : 1;
             helpOpen = false;
             lastSeparationCount = simulation.SeparationEvents;
             ResetSelection(guided ? null : selection.NextActive(simulation.Aircraft));
-            if (!guided && !scheduledSeed.HasValue)
+            if (!guided && !scheduledSeed.HasValue && operations == OperationsMode.None)
             {
                 vectorFields[1].SetValueWithoutNotify("3000");
                 vectorFields[2].SetValueWithoutNotify("180");
             }
-            SetFeedback(guided ? "Training starts paused so you can issue your first clearance." :
+            SetFeedback(operations == OperationsMode.Guided ? "The radar pauses at each clearance decision." :
+                operations == OperationsMode.Practice ? "Operations practice · Paused" :
+                guided ? "Training starts paused so you can issue your first clearance." :
                 seed.HasValue ? $"{scheduledScenario.Name} · traffic seed {seed.Value}. Watch for entry notices above the strips." :
                 "GULF21 is north of HARBX. Vector or clear direct using the radar.", true);
             SetVisible(arrivalStatus, seed.HasValue);
@@ -554,11 +566,43 @@ namespace ATC.Presentation
                 "Learn with one aircraft, manage four arrivals already on the radar, or choose a scheduled scenario." +
                 (string.IsNullOrEmpty(progressNotice) ? "" : $"\n\n{progressNotice}"),
                 "TUTORIAL", () => Begin(true), "COASTAL SHIFT", () => Begin(false), "SCHEDULED SHIFT", ShowScheduledSetup);
+            SetVisible(operationsMenuButton, true);
         }
+
+        private void ShowOperationsMenu()
+        {
+            ConfigureOverlay("Operations training",
+                "Hold BAY42, use the runway gap to launch CAPE12, then release BAY42 and bring it back to land. Practice uses the same traffic with regular controls.",
+                "GUIDED LESSON", () => StartOperations(OperationsMode.Guided),
+                "PRACTICE", () => StartOperations(OperationsMode.Practice), "BACK", ShowStart);
+            SetVisible(operationsMenuButton, false);
+        }
+
+        private void StartOperations(OperationsMode mode) =>
+            StartRun(OperationsLesson.CreateSimulation(), null, null, mode);
+
+        private static string OperationsPrompt(OperationsLesson training) => training.Current switch
+        {
+            OperationsLesson.Step.Hold => "Select BAY42. Set Hold FT to 3500 and click ANCHR to keep this arrival out of the runway sequence.",
+            OperationsLesson.Step.LeadApproach => "Select LEAD21 and click Clear Approach. BAY42 will enter the hold while LEAD21 lands.",
+            OperationsLesson.Step.WaitForGap => "Watch the strips and runway status. Wait for BAY42 to establish in the hold and for LEAD21 to vacate the runway.",
+            OperationsLesson.Step.Takeoff => "The runway is unoccupied. Select CAPE12 and click Clear Takeoff. The spacing timer still protects the next landing.",
+            OperationsLesson.Step.WaitForRelease => "Wait for CAPE12 to lift off and for BAY42 to reach the inbound leg of its hold. That gives BAY42 a short turn toward final.",
+            OperationsLesson.Step.Release => "Select BAY42 and click Release. It will leave ANCHR on its current heading, ready for a new vector.",
+            OperationsLesson.Step.WestVector or OperationsLesson.Step.SouthVector =>
+                FormattableString.Invariant($"Select BAY42. Vector heading {training.VectorHeading:0.0}°, altitude 3300 ft and airspeed 160 kt. Click Issue Vector."),
+            OperationsLesson.Step.WaitForTurn => "BAY42 is moving west toward the centerline. The lesson will pause where it can turn south onto final.",
+            OperationsLesson.Step.WaitForFinal => "Wait for BAY42 to align with runway 18 between HARBX and INLET.",
+            OperationsLesson.Step.ArrivalApproach => "Select BAY42 and click Clear Approach. It is aligned inside the runway 18 capture gate.",
+            OperationsLesson.Step.WaitForHandoff => "Watch BAY42 on final and CAPE12 climbing toward SOUTH OUT. The lesson pauses when the handoff is ready.",
+            OperationsLesson.Step.Handoff => "Select CAPE12 and click Hand Off. It is near SOUTH OUT, at or above 4,000 ft and on course through the gate.",
+            _ => "Watch BAY42 land, then check your debrief. You can fly the same traffic again in Practice."
+        };
 
         private void RestartShift()
         {
             if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind);
+            else if (operationsMode != OperationsMode.None) StartOperations(operationsMode);
             else Begin(lesson != null);
         }
 
@@ -614,7 +658,8 @@ namespace ATC.Presentation
 
         private void IssueVector()
         {
-            if (selection.Flight?.IsActive != true || (lesson != null && lesson.Current != TrainingLesson.Step.Vector)) return;
+            if (!vectorButton.enabledSelf || selection.Flight?.IsActive != true ||
+                operationsLesson?.AllowsVector(selection.Flight) == false) return;
             draft.Heading = vectorFields[0].value;
             draft.Altitude = vectorFields[1].value;
             draft.Speed = vectorFields[2].value;
@@ -630,9 +675,15 @@ namespace ATC.Presentation
                 Play(rejectedTone);
                 return;
             }
+            if (operationsLesson != null && !operationsLesson.MatchesVector(heading, altitude, speed))
+            {
+                Report(new CommandResult(false, "Use the heading, altitude and airspeed in the lesson prompt."));
+                return;
+            }
             CommandResult result = simulation.IssueVector(selection.Flight.Callsign, heading, altitude, speed);
             Report(result);
             if (result.Accepted && lesson != null) lesson.Advance();
+            if (result.Accepted) operationsLesson?.VectorIssued();
         }
 
         private void AnswerSeparation(bool correct)
@@ -645,7 +696,8 @@ namespace ATC.Presentation
 
         private void IssueDirect(string fix)
         {
-            if (selection.Flight?.IsActive != true || (lesson != null && lesson.Current != TrainingLesson.Step.Direct)) return;
+            if (operationsLesson != null || selection.Flight?.IsActive != true ||
+                (lesson != null && lesson.Current != TrainingLesson.Step.Direct)) return;
             if (lesson != null && fix != "HARBX")
             {
                 SetFeedback("Start the approach at HARBX for this exercise.", false);
@@ -663,6 +715,7 @@ namespace ATC.Presentation
 
         private void UseApproachButton()
         {
+            if (!approachButton.enabledSelf) return;
             Aircraft flight = selection.Flight;
             if (flight?.Status == FlightStatus.HoldingShort) Report(simulation.ClearTakeoff(flight.Callsign));
             else if (flight?.Status == FlightStatus.Departure) Report(simulation.HandOff(flight.Callsign));
@@ -672,17 +725,29 @@ namespace ATC.Presentation
 
         private void IssueHold(HoldingPattern pattern)
         {
+            if (operationsLesson?.AllowsHold(selection.Flight, pattern) == false) return;
             if (!ClearanceDraft.TryNumber(holdAltitudeField.value, out double altitude))
             {
                 Report(new CommandResult(false, "Enter the hold altitude in feet."));
                 return;
             }
+            if (operationsLesson != null && altitude != OperationsLesson.HoldAltitude)
+            {
+                Report(new CommandResult(false, "Use 3,500 ft for this exercise."));
+                return;
+            }
             Report(simulation.ClearHold(selection.Flight.Callsign, pattern.Name, altitude));
+        }
+
+        private void ReleaseHold()
+        {
+            if (releaseHoldButton.enabledSelf) Report(simulation.ReleaseHold(selection.Flight.Callsign));
         }
 
         private void IssueApproach()
         {
-            if (selection.Flight?.IsActive != true || (lesson != null && lesson.Current != TrainingLesson.Step.Approach)) return;
+            if (selection.Flight?.IsActive != true || (lesson != null && lesson.Current != TrainingLesson.Step.Approach) ||
+                operationsLesson?.AllowsRunwayAction(selection.Flight) == false) return;
             CommandResult result = simulation.ClearApproach(selection.Flight.Callsign);
             Report(result);
             if (result.Accepted && lesson != null)
@@ -704,9 +769,11 @@ namespace ATC.Presentation
             Play(result.Accepted ? acceptedTone : rejectedTone);
         }
 
+        private bool CanTogglePause => operationsLesson?.IsWaiting ?? lesson?.CanPause ?? true;
+
         private void TogglePause()
         {
-            if (lesson?.CanPause ?? true) simulation.Paused = !simulation.Paused;
+            if (CanTogglePause) simulation.Paused = !simulation.Paused;
         }
 
         private void CycleTime() => timeScale = timeScale == 4 ? 1 : timeScale * 2;

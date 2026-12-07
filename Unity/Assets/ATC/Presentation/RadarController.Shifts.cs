@@ -114,7 +114,12 @@ namespace ATC.Presentation
                     Begin(false);
                 else ShowStart();
             });
-            debriefReplay = AddButton(debriefCard, "REPLAY SEED", 758, 652, 260, 45, RestartShift);
+            debriefReplay = AddButton(debriefCard, "REPLAY SEED", 718, 652, 300, 45, () =>
+            {
+                if (operationsMode == OperationsMode.Guided && simulation.CleanShift)
+                    StartOperations(OperationsMode.Practice);
+                else RestartShift();
+            });
         }
 
         private void ShowOverlayCard(VisualElement card)
@@ -244,8 +249,18 @@ namespace ATC.Presentation
         private void ShowDebrief()
         {
             bool success = simulation.CleanShift;
-            string id = scheduledSeed.HasValue ? scheduledScenario.Id : lesson == null ? "coastal-shift" : "tutorial";
-            string name = scheduledSeed.HasValue ? scheduledScenario.Name : lesson == null ? "Coastal Shift" : "Tutorial";
+            string id = operationsMode switch
+            {
+                OperationsMode.Guided => "operations-tutorial",
+                OperationsMode.Practice => "operations-practice",
+                _ => scheduledSeed.HasValue ? scheduledScenario.Id : lesson == null ? "coastal-shift" : "tutorial"
+            };
+            string name = operationsMode switch
+            {
+                OperationsMode.Guided => "Operations Tutorial",
+                OperationsMode.Practice => "Operations Practice",
+                _ => scheduledSeed.HasValue ? scheduledScenario.Name : lesson == null ? "Coastal Shift" : "Tutorial"
+            };
             ShiftProgress record = progress.GetOrCreate(id, scheduledSeed.HasValue ? difficulty : ShiftDifficulty.Standard);
             record.RecordResult(simulation);
             SaveProgress();
@@ -260,7 +275,12 @@ namespace ATC.Presentation
                 $"−{Simulation.ExitPenalty * simulation.Exited} exits · −{Simulation.SeparationPenalty * simulation.SeparationEvents} separation";
             debriefProgress.text = RecordSummary(record) + (string.IsNullOrEmpty(progressNotice) ? "" : $"\n{progressNotice}");
             PopulateDebriefRows();
-            debriefReplay.text = scheduledSeed.HasValue ? "REPLAY SEED" : lesson == null ? "RESTART SHIFT" : "RESTART TUTORIAL";
+            debriefReplay.text = operationsMode switch
+            {
+                OperationsMode.Guided => success ? "REPLAY WITHOUT PROMPTS" : "RESTART LESSON",
+                OperationsMode.Practice => "REPLAY WITHOUT PROMPTS",
+                _ => scheduledSeed.HasValue ? "REPLAY SEED" : lesson == null ? "RESTART SHIFT" : "RESTART TUTORIAL"
+            };
             debriefReturn.text = lesson != null && success ? "START COASTAL SHIFT" : "RETURN TO MENU";
             ShowOverlayCard(debriefCard);
             debriefReplay.Focus();
