@@ -34,6 +34,10 @@ On Windows, turn on **Radio Readbacks** in **Options** to hear accepted approach
 
 Compact radar tags show callsign, altitude in hundreds of feet, and altitude trend. Select an aircraft to expand its tag on the same side of the target and show ground speed, track, and clearance status.
 
+**Scope Filters** sets an inclusive altitude band in feet and shows all traffic, arrivals, or departures. Leave either altitude field blank for an open limit. The selected aircraft and both aircraft in each separation alert stay visible. The scope shows the visible and total target counts, and flight strips remain available for selecting any flight.
+
+Toggle range rings and bearings, coastline, airport detail, approach and hold fixes, and exit gates independently. The runway, separation links, and the selected aircraft's route remain visible. With approach references off, use the clearance panel to send an arrival direct to a fix. **Reset Filters** restores all traffic and layers, as does starting a new shift.
+
 A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. Both aircraft have outlined target symbols and tags, including when neither is selected.
 
 In **Options → Separation warning look-ahead**, choose **Off** or 15–180 seconds in 15-second steps. The default is 90 seconds of simulation time. Forecasts update as aircraft move and when you change a clearance or the look-ahead while paused. They use wind-adjusted ground velocity, assigned climbs and descents through level-off, and a glide-slope descent based on ground progress on final. Switching warnings off keeps breach indications and penalties active.

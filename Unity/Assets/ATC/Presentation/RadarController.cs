@@ -108,6 +108,7 @@ namespace ATC.Presentation
             root.RegisterCallback<GeometryChangedEvent>(e => Resize(e.newRect.width, e.newRect.height));
 
             BuildGame();
+            BuildScopeFilters();
             BuildOverlay();
             BuildShiftMenus();
             BuildOptions();
@@ -568,6 +569,8 @@ namespace ATC.Presentation
         private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None)
         {
             readbacks.Cancel();
+            ShowScopeFilters(false);
+            ResetScopeFilters(false);
             lesson = tutorial;
             operationsMode = operations;
             operationsLesson = operations == OperationsMode.Guided ? new OperationsLesson(model) : null;
@@ -609,6 +612,7 @@ namespace ATC.Presentation
         {
             SaveActiveCheckpoint();
             readbacks.Cancel();
+            ShowScopeFilters(false);
             simulation = null;
             SetVisible(game, false);
             ConfigureOverlay("Choose a shift",
@@ -870,6 +874,11 @@ namespace ATC.Presentation
         {
             if (input.keyCode == KeyCode.F11 && !Application.isEditor) ToggleFullscreen();
             else if (input.keyCode == KeyCode.Escape && options.style.display.value == DisplayStyle.Flex) ShowOptions(false);
+            else if (scopeFilterPanel.style.display.value == DisplayStyle.Flex)
+            {
+                if (input.keyCode != KeyCode.Escape) return;
+                ShowScopeFilters(false);
+            }
             else
             {
                 if (simulation == null || overlay.style.display.value == DisplayStyle.Flex ||

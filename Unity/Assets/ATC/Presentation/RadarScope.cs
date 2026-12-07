@@ -30,6 +30,7 @@ namespace ATC.Presentation
         private readonly List<int> newTags = new List<int>();
         private readonly List<Rect> tagObstacles = new List<Rect>(80);
         private readonly Dictionary<Aircraft, Vector2> tagOffsets = new Dictionary<Aircraft, Vector2>();
+        private readonly List<Aircraft> visibleFlights = new List<Aircraft>();
         private static readonly Rect ScopeBounds = new Rect(24, 116, 850, 740);
         private static readonly Rect LeftHud = new Rect(0, 0, 250, 79);
         private static readonly Rect RightHud = new Rect(620, 0, 230, 79);
@@ -80,6 +81,11 @@ namespace ATC.Presentation
         private string selected;
         private long renderedRevision;
         private bool viewDirty = true;
+        private bool filtersDirty;
+        private int? altitudeFloor, altitudeCeiling;
+        private ScopeTraffic trafficFilter;
+        private ScopeLayer layers = ScopeLayer.All;
+        private int radarTargetCount;
         private float zoom = 1, textScale = 1;
         private Vector2 pan, pointer = new Vector2(-1, -1), dragStart;
         private Vector2 layoutPan;
@@ -123,14 +129,30 @@ namespace ATC.Presentation
             viewDirty = true;
         }
 
+        public void SetFilters(int? floor, int? ceiling, ScopeTraffic traffic, ScopeLayer visibleLayers)
+        {
+            if (altitudeFloor == floor && altitudeCeiling == ceiling && trafficFilter == traffic && layers == visibleLayers) return;
+            altitudeFloor = floor;
+            altitudeCeiling = ceiling;
+            trafficFilter = traffic;
+            layers = visibleLayers;
+            filtersDirty = viewDirty = true;
+        }
+
+        private bool TrafficFilterActive => altitudeFloor.HasValue || altitudeCeiling.HasValue || trafficFilter != ScopeTraffic.All;
+        private bool LayerOn(ScopeLayer layer) => (layers & layer) != 0;
+
         public void Refresh(Simulation model, Aircraft selection, float scale)
         {
             string callsign = selection?.Callsign;
             if (!viewDirty && simulation == model && renderedRevision == model.StateRevision &&
                 selected == callsign && textScale == scale) return;
 
-            bool relayout = simulation != model || renderedRevision != model.StateRevision ||
-                layoutZoom != zoom || layoutPan != pan || textScale != scale;
+            bool selectionChangesVisibility = callsign != selected &&
+                (TrafficFilterActive || selection?.Status == FlightStatus.HoldingShort ||
+                 simulation?.Find(selected)?.Status == FlightStatus.HoldingShort);
+            bool relayout = filtersDirty || selectionChangesVisibility || simulation != model ||
+                renderedRevision != model.StateRevision || layoutZoom != zoom || layoutPan != pan || textScale != scale;
             simulation = model;
             renderedRevision = model.StateRevision;
             selected = callsign;
@@ -146,6 +168,7 @@ namespace ATC.Presentation
             if (relayout)
             {
                 LayoutTargets();
+                filtersDirty = false;
                 layoutZoom = zoom;
                 layoutPan = pan;
             }
@@ -156,16 +179,26 @@ namespace ATC.Presentation
                 selectedTagBounds = ExpandTag(target.Flight, target.Tag, target.Leader);
                 break;
             }
-            DrawMap();
-            DrawRangeScale();
-            DrawRunway();
-            foreach (HoldingPattern hold in HoldingPattern.Published)
+            if (LayerOn(ScopeLayer.Coastline))
             {
-                Vector2 fixPoint = Map(hold.Fix);
-                DrawFixSymbol(fixPoint, graduation);
-                Text(fixPoint.x + 19, fixPoint.y - 9, 100, 18, hold.Name + " HOLD", mapLabel, muted);
+                DrawMapPath(Coastline, coastLine);
+                DrawMapPath(BarrierIsland, coastLine);
             }
-            DrawExitGates(selection);
+            if (LayerOn(ScopeLayer.AirportDetail)) DrawAirportDetail();
+            if (LayerOn(ScopeLayer.RangeRings)) DrawRangeScale();
+            DrawSectorBoundary();
+            DrawRunway();
+            if (LayerOn(ScopeLayer.ApproachFixes))
+            {
+                DrawApproachReferences(selection);
+                foreach (HoldingPattern hold in HoldingPattern.Published)
+                {
+                    Vector2 fixPoint = Map(hold.Fix);
+                    DrawFixSymbol(fixPoint, graduation);
+                    Text(fixPoint.x + 19, fixPoint.y - 9, 100, 18, hold.Name + " HOLD", mapLabel, muted);
+                }
+            }
+            if (LayerOn(ScopeLayer.ExitGates)) DrawExitGates(selection);
             DrawEntryNotice();
             double firstWarning = double.PositiveInfinity;
             foreach (SeparationWarning warning in simulation.Warnings)
@@ -201,7 +234,8 @@ namespace ATC.Presentation
             foreach (var target in scopeTargets)
                 if ((point - target.Point).sqrMagnitude < 12 * 12) hits.Add(target.Flight);
             Aircraft selectedFlight = simulation.Find(selected);
-            if (hits.Count == 0 && selectedFlight?.IsAirborne == true && selectedFlight.DepartureGate == null)
+            if (hits.Count == 0 && LayerOn(ScopeLayer.ApproachFixes) &&
+                selectedFlight?.IsAirborne == true && selectedFlight.DepartureGate == null)
             {
                 foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes())
                 {
@@ -287,6 +321,10 @@ namespace ATC.Presentation
                 Text(label.x, label.y, label.width, label.height,
                     $"{bearing:000}°{cardinal}", bearingStyle, cardinal.Length > 0 ? cyan : muted);
             }
+        }
+
+        private void DrawSectorBoundary()
+        {
             // The square is the control boundary. Range rings remain centered on the field.
             Vector2 northwest = Map(new Position(-30, 30));
             Vector2 northeast = Map(new Position(30, 30));
@@ -299,10 +337,9 @@ namespace ATC.Presentation
             Line(southwest, northwest, boundary);
         }
 
-        private void DrawRunway()
+        private void DrawApproachReferences(Aircraft flight)
         {
             RunwayEnd runway = simulation.ActiveRunway;
-            Vector2 threshold = Map(runway.Threshold());
             float halfWidth = (float)ApproachFix.GateHalfWidthNm;
             Vector2 outerGate = Map(runway.AtDistance(ApproachFix.OuterGateNm, -halfWidth));
             Vector2 innerGate = Map(runway.AtDistance(ApproachFix.InnerGateNm, halfWidth));
@@ -310,7 +347,6 @@ namespace ATC.Presentation
                 Mathf.Abs(outerGate.y - innerGate.y)), new Color(0.20f, 0.60f, 0.50f, 0.13f));
             for (int nm = 1; nm <= ApproachFix.OuterGateNm; nm++)
                 Line(Map(runway.AtDistance(nm)), Map(runway.AtDistance(nm + 0.45)), graduation);
-            Aircraft flight = simulation.Find(selected);
             foreach (ApproachFix fix in runway.ArrivalFixes())
             {
                 Vector2 point = Map(fix.Position);
@@ -323,10 +359,16 @@ namespace ATC.Presentation
                 DrawFixSymbol(point, highlighted ? amber : graduation);
                 Text(point.x + 19, point.y - 9, 100, 18, $"{fix.Name}  {miles:0} NM", mapLabel, highlighted ? amber : muted);
             }
+        }
+
+        private void DrawRunway()
+        {
+            RunwayEnd runway = simulation.ActiveRunway;
+            Vector2 threshold = Map(runway.Threshold());
             Color runwayColor = RunwayColor();
             Vector2 north = Map(RunwayThreshold);
             Vector2 south = Map(RunwayEnd.Runway36.Threshold());
-            if (zoom < DetailZoom)
+            if (zoom < DetailZoom || !LayerOn(ScopeLayer.AirportDetail))
                 Line(north, south, runwayColor, 3);
             else
             {
@@ -378,11 +420,8 @@ namespace ATC.Presentation
         private static Rect ExitGateLabel(ExitGate gate, Vector2 point) =>
             new Rect(point.x - 29, point.y + (gate.Position.East == 0 ? -23 : 5), 100, 18);
 
-        private void DrawMap()
+        private void DrawAirportDetail()
         {
-            DrawMapPath(Coastline, coastLine);
-            DrawMapPath(BarrierIsland, coastLine);
-
             Vector2 taxiNorth = Map(new Position(-0.75, 0));
             Vector2 taxiSouth = Map(RunwayEnd.Runway36.AtDistance(0, -0.75));
             MapFootprint(new Position(-1.72, -0.36), new Position(-1.02, -1.03), airfieldFill);
@@ -452,8 +491,9 @@ namespace ATC.Presentation
             Fill(LeftHud, ScopeBackground);
             Fill(RightHud, ScopeBackground);
             Text(17, 14, 235, 24, "SECTOR 01 / APPROACH", headingStyle, cyan);
-            Text(17, 39, 236, 20, "NORTH UP · 10 NM RINGS", tagData, muted);
-            Text(628, 14, 208, 24, $"ACTIVE  {scopeTargets.Count:00}    FINAL  {approachCount:00}", tagData, cyan);
+            Text(17, 39, 236, 20, LayerOn(ScopeLayer.RangeRings) ? "NORTH UP · 10 NM RINGS" : "NORTH UP", tagData, muted);
+            string traffic = TrafficFilterActive ? $"SHOWN {scopeTargets.Count:00}/{radarTargetCount:00}" : $"ACTIVE  {scopeTargets.Count:00}";
+            Text(628, 14, 208, 24, $"{traffic}    FINAL  {approachCount:00}", tagData, cyan);
             int conflicts = simulation.Conflicts.Count;
             Text(628, 39, 208, 20, $"{(conflicts > 0 ? "▲ " : "")}SEP BREACHES  {conflicts:00}", tagData, conflicts > 0 ? red : muted);
             int warnings = simulation.Warnings.Count;
@@ -502,7 +542,8 @@ namespace ATC.Presentation
             else if (simulation.SecondsUntilRunwayClosure is double untilClosure)
                 Text(540, 721, 295, 18, $"RWY 18/36 CLOSES IN {Math.Ceiling(untilClosure):0}s", tagData, amber);
             else
-                Text(540, 721, 295, 18, "ALT ×100 FT   ↑↓ TREND   CLICK FIX", tagData, muted);
+                Text(540, 721, 295, 18, LayerOn(ScopeLayer.ApproachFixes) ? "ALT ×100 FT   ↑↓ TREND   CLICK FIX" :
+                    "ALT ×100 FT   ↑↓ TREND", tagData, muted);
         }
 
         private Color RunwayColor() => simulation.ActiveRunwayStatus switch
@@ -532,29 +573,53 @@ namespace ATC.Presentation
             scopeTargets.Clear();
             newTags.Clear();
             tagObstacles.Clear();
-            for (int bearing = 0; bearing < 360; bearing += 30)
-                tagObstacles.Add(BearingLabel(bearing));
+            visibleFlights.Clear();
+            if (LayerOn(ScopeLayer.RangeRings))
+                for (int bearing = 0; bearing < 360; bearing += 30)
+                    tagObstacles.Add(BearingLabel(bearing));
             tagObstacles.Add(FieldCaption());
-            foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes())
-                tagObstacles.Add(FixHitArea(Map(fix.Position)));
-            foreach (HoldingPattern hold in HoldingPattern.Published)
-                tagObstacles.Add(FixHitArea(Map(hold.Fix)));
-            if (simulation.DepartureCount > 0)
+            if (LayerOn(ScopeLayer.ApproachFixes))
+            {
+                foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes())
+                    tagObstacles.Add(FixHitArea(Map(fix.Position)));
+                foreach (HoldingPattern hold in HoldingPattern.Published)
+                    tagObstacles.Add(FixHitArea(Map(hold.Fix)));
+            }
+            if (LayerOn(ScopeLayer.ExitGates) && simulation.DepartureCount > 0)
                 foreach (ExitGate gate in ExitGate.All)
                     tagObstacles.Add(ExitGateLabel(gate, Map(gate.Position)));
             firstTargetObstacle = tagObstacles.Count;
+            radarTargetCount = 0;
+            Aircraft pinned = null;
             foreach (Aircraft flight in simulation.Aircraft)
             {
-                if (!ShowsTarget(flight)) continue;
+                if (!flight.IsActive) continue;
+                bool isSelected = flight.Callsign == selected;
+                bool alerted = simulation.GetSeparationStatus(flight) != SeparationStatus.Clear;
+                if (flight.Status == FlightStatus.HoldingShort && !isSelected && !alerted) continue;
+                radarTargetCount++;
+                if (alerted || InTrafficFilter(flight)) visibleFlights.Add(flight);
+                else if (isSelected) pinned = flight;
+                else continue;
+
                 Vector2 point = Map(flight.Position);
                 tagObstacles.Add(new Rect(point.x - 13, point.y - 13, 26, 26));
             }
-            foreach (Aircraft flight in simulation.Aircraft)
-                if (ShowsTarget(flight)) PlaceTag(flight);
+            foreach (Aircraft flight in visibleFlights) PlaceTag(flight);
+            if (pinned != null) PlaceTag(pinned);
             UncrossNewTags();
         }
 
-        private static bool ShowsTarget(Aircraft flight) => flight.IsActive && flight.Status != FlightStatus.HoldingShort;
+        private bool InTrafficFilter(Aircraft flight) =>
+            flight.Status != FlightStatus.HoldingShort &&
+            (!altitudeFloor.HasValue || flight.Altitude >= altitudeFloor.Value) &&
+            (!altitudeCeiling.HasValue || flight.Altitude <= altitudeCeiling.Value) &&
+            (trafficFilter switch
+            {
+                ScopeTraffic.Arrivals => flight.DepartureGate == null,
+                ScopeTraffic.Departures => flight.DepartureGate != null,
+                _ => true
+            });
 
         private void PlaceTag(Aircraft flight)
         {
@@ -789,7 +854,7 @@ namespace ATC.Presentation
         private void DrawSelectedRoute()
         {
             Aircraft flight = simulation.Find(selected);
-            if (flight == null || !ShowsTarget(flight)) return;
+            if (flight == null || !flight.IsActive || flight.Status == FlightStatus.HoldingShort) return;
             Vector2 point = Map(flight.Position);
             if (flight.Hold != null)
             {
@@ -814,7 +879,9 @@ namespace ATC.Presentation
                     DrawDashedLeg(point, climbEnd, outboundRoute);
                     point = climbEnd;
                 }
-                DrawDashedLeg(point, Map(flight.DepartureGate.Position), outboundRoute);
+                Vector2 gate = Map(flight.DepartureGate.Position);
+                DrawDashedLeg(point, gate, outboundRoute);
+                if (!LayerOn(ScopeLayer.ExitGates)) DrawFixSymbol(gate, outboundRoute);
                 return;
             }
             if (flight.Status == FlightStatus.GoAround)
@@ -837,7 +904,9 @@ namespace ATC.Presentation
             ApproachFix fix = flight.DirectFix;
             if (fix != null)
             {
-                DrawDashedLeg(point, Map(fix.Position), amber);
+                Vector2 waypoint = Map(fix.Position);
+                DrawDashedLeg(point, waypoint, amber);
+                if (!LayerOn(ScopeLayer.ApproachFixes)) DrawFixSymbol(waypoint, amber);
                 return;
             }
 
@@ -900,7 +969,8 @@ namespace ATC.Presentation
                 if (flight.Status == FlightStatus.GoAround) mode = "GA";
                 else if (flight.Hold != null) mode = flight.EstablishedInHold ? "HOLD" : "TO HLD";
                 else if (flight.DepartureGate != null)
-                    mode = flight.Status == FlightStatus.TakingOff ? "ROLL" : simulation.CanHandOff(flight) ? "XFER" : "DEP";
+                    mode = flight.Status == FlightStatus.HoldingShort ? "H/S" :
+                        flight.Status == FlightStatus.TakingOff ? "ROLL" : simulation.CanHandOff(flight) ? "XFER" : "DEP";
                 Text(bounds.x + 8 * textScale, detailsY, bounds.width - 13 * textScale, 18 * textScale,
                     $"{FormatBearing(flight.GroundTrack)}T  {flight.GroundSpeed:000} GS  {mode}", tagData, color);
             }

@@ -107,6 +107,22 @@ Acceptance: three complete 10–20 minute scenarios; same seed and commands repr
 
 Acceptance: a mixed-arrival/departure shift can be completed safely; runway changes have predictable effects; wind changes do not break units, separation prediction or approach capture.
 
+### M5 — STARS capabilities in the simulator
+
+Use the FAA controller procedures and technical handbook as a capability inventory. Track each capability against the scenarios and facility configurations that exercise it. Filters, selectable scenery and procedure layers, compact and expanded tags, track history, predictive separation alerts, and selected-flight routes provide the starting point. [FAA STARS controller procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_14.html) · [FAA technical handbook](https://www.faa.gov/documentLibrary/media/Notice/JO_6191.5_Standard_Terminal_Automation_Replacement_System_%28STARS%29_Maintenance_Technical_Handbook_%28MTHB%29_Generation4_%28G4%29.pdf)
+
+| Order | Capability | Planned simulator work |
+|---|---|---|
+| 1 | Display controls | Add adjustable leader length and direction, history trail count and rate, predicted track length, per-layer brightness, saved controller display profiles, quick look, dwell, and map presets. |
+| 2 | Track and flight data | Add discrete beacon codes and code-bank filters, IDENT, correlated and uncorrelated targets, controller ownership, full and limited data blocks, flight-plan entry and amendment, and entries for special conditions. |
+| 3 | Sector coordination | Model initiating and terminating tracks, accepting and transferring handoffs, point-outs, and coordination between approach, departure, tower, and adjacent positions. |
+| 4 | Surveillance and weather | Simulate radar and ADS-B sources, fused and single-site modes, sensor update intervals and outages, track coasting and reacquisition, and selectable precipitation levels. |
+| 5 | Safety alerts | Extend traffic conflict coverage and add low-altitude, terrain, and approach runway verification alerts. Include alert acknowledgment, display priority, and replayable alert scenarios. |
+| 6 | Arrival spacing and approach monitoring | Add simulated spacing and wake aids, then provide multi-runway facilities for converging runway and parallel approach monitoring. |
+| 7 | Facility configuration and recording | Add facility map and airspace profiles, position configuration, status and degraded-mode exercises, and replay of surveillance, display settings, and controller actions. |
+
+Build and validate each capability in a playable scenario. Verify that display settings preserve access to selected and alerted traffic, that handoffs preserve ownership, and that failures appear in both the live scope and replay. [FAA STARS overview](https://www.faa.gov/air_traffic/technology/tamr) · [FAA parallel approach monitoring procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_9.html)
+
 ## Verification strategy
 
 | Area | Current check | Later expansion |
