@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace ATC.Core
 {
-    public enum FlightStatus { Controlled, Approach, Landed, Exited, GoAround, HoldingShort, TakingOff, Departure, HandedOff }
+    public enum FlightStatus { Controlled, Approach, Landed, Exited, GoAround, HoldingShort, TakingOff, Departure, HandedOff, Holding }
     internal enum ApproachOutcome { Continuing, Touchdown, Unstable, Missed }
 
     public sealed class Aircraft
@@ -37,6 +37,9 @@ namespace ATC.Core
         public double TargetAltitude { get; private set; }
         public double TargetSpeed { get; private set; }
         public ApproachFix DirectFix { get; private set; }
+        public HoldingPattern Hold { get; private set; }
+        public int HoldingLeg { get; private set; }
+        public bool EstablishedInHold { get; private set; }
         public FlightStatus Status { get; private set; }
         public ExitGate DepartureGate { get; }
         public bool FollowsExitRoute => followsExitRoute;
@@ -46,7 +49,7 @@ namespace ATC.Core
         public int GoArounds { get; internal set; }
         public int SeparationEvents { get; internal set; }
         public bool IsAirborne => Status == FlightStatus.Controlled || Status == FlightStatus.Approach ||
-            Status == FlightStatus.GoAround || Status == FlightStatus.Departure;
+            Status == FlightStatus.GoAround || Status == FlightStatus.Departure || Status == FlightStatus.Holding;
         public bool IsActive => IsAirborne || Status == FlightStatus.HoldingShort || Status == FlightStatus.TakingOff;
         public bool CanVector => IsAirborne && (DepartureGate == null || InitialClimbComplete);
         public IReadOnlyList<Position> Trail { get; }
@@ -94,6 +97,9 @@ namespace ATC.Core
             TargetHeading = Navigation.Normalize(heading);
             TargetAltitude = altitude; TargetSpeed = speed;
             DirectFix = null;
+            Hold = null;
+            HoldingLeg = 0;
+            EstablishedInHold = false;
             MissedApproachLeg = -1;
             directTurn = 0;
             followsExitRoute = false;
@@ -136,6 +142,19 @@ namespace ATC.Core
             GuideToFix(fix);
         }
 
+        internal void BeginHold(HoldingPattern pattern, double altitude)
+        {
+            if (Hold == pattern)
+            {
+                TargetAltitude = altitude;
+                return;
+            }
+            Assign(Heading, altitude, HoldingPattern.AirspeedKnots);
+            Status = FlightStatus.Holding;
+            Hold = pattern;
+            GuideTo(pattern.Fix);
+        }
+
         internal void BeginGoAround()
         {
             Assign(AssignedRunway.Course(), Math.Max(3000, Altitude), 180);
@@ -146,8 +165,13 @@ namespace ATC.Core
 
         private void GuideToFix(ApproachFix fix)
         {
-            TargetHeading = HeadingTo(fix.Position);
             DirectFix = fix;
+            GuideTo(fix.Position);
+        }
+
+        private void GuideTo(Position waypoint)
+        {
+            TargetHeading = HeadingTo(waypoint);
 
             // Estimate the shorter turn in the air mass, translated by wind during the turn.
             double headingChange = Navigation.HeadingDelta(Heading, TargetHeading);
@@ -157,7 +181,7 @@ namespace ATC.Core
             Position center = Navigation.Advance(Position, Heading + shortTurn * 90, maxSpeed, secondsPerRadian);
             if (!Wind.IsCalm) center = Wind.Drift(center, Math.Abs(headingChange) / Performance.TurnDegreesPerSecond);
             double radius = maxSpeed * secondsPerRadian / 3600;
-            directTurn = center.DistanceTo(fix.Position) < radius ? -shortTurn : 0;
+            directTurn = center.DistanceTo(waypoint) < radius ? -shortTurn : 0;
         }
 
         private double HeadingTo(Position waypoint) =>
@@ -211,7 +235,7 @@ namespace ATC.Core
             }
             var motion = new Motion(this);
             double previousNorth = Position.North;
-            CaptureDirectFix();
+            CaptureRouteWaypoint();
             if (Status == FlightStatus.Approach)
             {
                 finalElapsed += seconds;
@@ -225,9 +249,10 @@ namespace ATC.Core
                 if (followsExitRoute)
                     TargetHeading = InitialClimbComplete ? HeadingTo(DepartureGate.Position) :
                         Wind.HeadingForTrack(AssignedRunway.Course(), Airspeed);
-                if (DirectFix != null)
+                Position? waypoint = Hold != null ? Hold.Waypoints[HoldingLeg] : DirectFix?.Position;
+                if (waypoint.HasValue)
                 {
-                    TargetHeading = HeadingTo(DirectFix.Position);
+                    TargetHeading = HeadingTo(waypoint.Value);
                     if (Math.Abs(Navigation.HeadingDelta(Heading, TargetHeading)) <= 1)
                         directTurn = 0;
                 }
@@ -238,7 +263,7 @@ namespace ATC.Core
             Altitude = motion.Altitude;
             Speed = motion.Speed;
             GroundVelocity = motion.GroundVelocity;
-            CaptureDirectFix();
+            CaptureRouteWaypoint();
             trailElapsed += seconds;
             if (trailElapsed >= 5)
             {
@@ -250,6 +275,8 @@ namespace ATC.Core
                 Status = FlightStatus.Exited;
                 DirectFix = null;
                 MissedApproachLeg = -1;
+                Hold = null;
+                EstablishedInHold = false;
             }
             if (Status != FlightStatus.Approach) return ApproachOutcome.Continuing;
             ApproachOutcome outcome = AssessFinal(previousNorth, motion, AssignedRunway);
@@ -318,8 +345,16 @@ namespace ATC.Core
             }
         }
 
-        private void CaptureDirectFix()
+        private void CaptureRouteWaypoint()
         {
+            if (Hold != null)
+            {
+                if (Position.DistanceTo(Hold.Waypoints[HoldingLeg]) > FixCaptureNm) return;
+                EstablishedInHold = true;
+                HoldingLeg = (HoldingLeg + 1) % Hold.Waypoints.Count;
+                GuideTo(Hold.Waypoints[HoldingLeg]);
+                return;
+            }
             if (DirectFix == null || Position.DistanceTo(DirectFix.Position) > FixCaptureNm) return;
             if (Status == FlightStatus.GoAround)
             {

@@ -253,6 +253,7 @@ namespace ATC.Core
             if (flight == null || !flight.IsActive) return Result(false, "Select an active aircraft.");
             if (flight.DepartureGate != null) return Result(false, "Select an arrival for approach clearance.");
             if (flight.Status == FlightStatus.Approach) return Result(false, "Approach already cleared.");
+            if (flight.Hold != null) return Result(false, "Release the hold or issue a vector before clearing approach.");
             if (flight.Status == FlightStatus.GoAround)
                 return Result(false, "Aircraft is on the missed approach route. Vector it back to final before clearing approach.");
             string runway = ActiveRunway.Designator();
@@ -313,6 +314,39 @@ namespace ATC.Core
             Record(ShiftCommandKind.Direct, flight, fix: fix.Name);
             DetectSeparation();
             return Result(true, $"{flight.Callsign}: cleared direct {fix.Name}.");
+        }
+
+        public CommandResult ClearHold(string callsign, string fixName, double altitude)
+        {
+            Aircraft flight = Find(callsign);
+            if (flight?.IsAirborne != true || flight.DepartureGate != null)
+                return Result(false, "Select an airborne arrival to issue a hold.");
+            if (flight.Status == FlightStatus.Approach)
+                return Result(false, "Send the aircraft around before assigning a hold.");
+            HoldingPattern pattern = HoldingPattern.Published.FirstOrDefault(candidate =>
+                string.Equals(candidate.Name, fixName, StringComparison.OrdinalIgnoreCase));
+            if (pattern == null) return Result(false, "Choose published hold ANCHR or BUOYS.");
+            if (!Navigation.IsFinite(altitude) || altitude < HoldingPattern.MinimumAltitudeFeet ||
+                altitude > HoldingPattern.MaximumAltitudeFeet)
+                return Result(false, $"Use a hold altitude from {HoldingPattern.MinimumAltitudeFeet:0} to {HoldingPattern.MaximumAltitudeFeet:0} ft.");
+            if (flight.Hold == pattern && flight.TargetAltitude == altitude)
+                return new CommandResult(true, $"{flight.Callsign} already cleared to hold at {pattern.Name}.");
+
+            flight.BeginHold(pattern, altitude);
+            Record(ShiftCommandKind.Hold, flight, altitude: altitude, fix: pattern.Name);
+            DetectSeparation();
+            return Result(true, $"{flight.Callsign}: hold at {pattern.Name}, maintain {altitude:0} ft and {HoldingPattern.AirspeedKnots:0} kt.");
+        }
+
+        public CommandResult ReleaseHold(string callsign)
+        {
+            Aircraft flight = Find(callsign);
+            if (flight?.Hold == null) return Result(false, "Select an arrival cleared to hold.");
+            string fix = flight.Hold.Name;
+            flight.Assign(flight.Heading, flight.TargetAltitude, flight.TargetSpeed);
+            Record(ShiftCommandKind.ReleaseHold, flight);
+            DetectSeparation();
+            return Result(true, $"{flight.Callsign}: released from {fix}. Maintain heading {flight.Heading:000}° and standby for vectors.");
         }
 
         public CommandResult ClearTakeoff(string callsign)
@@ -409,7 +443,10 @@ namespace ATC.Core
                     bool rolling = flight.Status == FlightStatus.TakingOff;
                     ApproachFix fix = flight.DirectFix;
                     bool wasGoingAround = flight.Status == FlightStatus.GoAround;
+                    bool wasEstablishedInHold = flight.EstablishedInHold;
                     ApproachOutcome outcome = flight.Tick(StepSeconds);
+                    if (!wasEstablishedInHold && flight.EstablishedInHold)
+                        Log($"{flight.Callsign} established in the {flight.Hold.Name} hold.");
                     if (rolling && flight.Status == FlightStatus.Departure)
                         Log($"{flight.Callsign} airborne. Climbing for {flight.DepartureGate.Name}.");
                     if (outcome == ApproachOutcome.Touchdown)

@@ -575,6 +575,56 @@ var checks = new (string Name, Action Run)[]
         True(flight.Status == FlightStatus.GoAround && flight.DirectFix?.Name == "COVEM");
         True(s.Warnings.Count == 0);
     }),
+    ("Published holds repeat in wind and accept altitude changes without restarting the circuit", () =>
+    {
+        foreach (HoldingPattern hold in HoldingPattern.Published)
+        foreach (AircraftPerformance profile in new[] { AircraftPerformance.Light, AircraftPerformance.Medium, AircraftPerformance.Heavy })
+        foreach (Wind wind in new[] { new Wind(20, 60), new Wind(270, 45), default })
+        {
+            var s = One(hold.Fix.East, hold.Fix.North, 210, 4200, 185, profile, wind);
+            var flight = s.Find("TEST1");
+            True(!s.ClearHold("TEST1", "invalid", 4000).Accepted);
+            True(!s.ClearHold("TEST1", hold.Name, double.NaN).Accepted);
+            True(!s.ClearHold("TEST1", hold.Name, 2999).Accepted);
+            True(s.ClearHold("TEST1", hold.Name, 4000).Accepted && !s.ClearApproach("TEST1").Accepted);
+
+            int transitions = 0;
+            int previousLeg = flight.HoldingLeg;
+            for (int i = 0; i < 1850 && transitions < 9 && flight.IsActive; i++)
+            {
+                s.Advance(1);
+                if (flight.HoldingLeg == previousLeg) continue;
+                transitions++;
+                True(flight.EstablishedInHold && flight.HoldingLeg == (previousLeg + 1) % hold.Waypoints.Count);
+                previousLeg = flight.HoldingLeg;
+                if (transitions == 2)
+                    True(s.ClearHold("TEST1", hold.Name, 5000).Accepted && flight.HoldingLeg == previousLeg);
+            }
+            if (transitions < 9)
+                throw new Exception($"{profile.Name} at {hold.Name} with {wind.Knots} kt from {wind.FromDegrees}: completed {transitions} legs.");
+            True(s.Messages.Count(message => message.Contains("established in the")) == 1);
+            Near(5000, flight.Altitude);
+            Near(170, flight.Airspeed);
+            s.Paused = true;
+            double heading = flight.Heading;
+            True(s.ReleaseHold("TEST1").Accepted && !s.ReleaseHold("TEST1").Accepted);
+            True(flight.Hold == null && flight.CanVector && flight.IsAirborne);
+            Near(heading, flight.TargetHeading);
+            Near(5000, flight.TargetAltitude);
+        }
+    }),
+    ("A vector or direct clearance cancels a hold and a hold cannot replace final", () =>
+    {
+        var s = One(0, 8, 180, 2400, 140);
+        var flight = s.Find("TEST1");
+        True(s.ClearHold("TEST1", "BUOYS", 3500).Accepted);
+        True(s.ClearDirect("TEST1", "HARBX").Accepted && flight.Hold == null && flight.DirectFix?.Name == "HARBX");
+        True(s.ClearHold("TEST1", "ANCHR", 4500).Accepted);
+        True(s.IssueVector("TEST1", 180, 3000, 140).Accepted && flight.Hold == null);
+        True(s.ClearApproach("TEST1").Accepted && !s.ClearHold("TEST1", "ANCHR", 4500).Accepted);
+        True(flight.Status == FlightStatus.Approach);
+        True(s.GoAround("TEST1").Accepted && s.ClearHold("TEST1", "ANCHR", 4500).Accepted && flight.DirectFix == null);
+    }),
     ("Every performance profile completes the published missed approach route", () =>
     {
         foreach (var profile in new[] { AircraftPerformance.Light, AircraftPerformance.Medium, AircraftPerformance.Heavy })
@@ -766,6 +816,58 @@ var checks = new (string Name, Action Run)[]
         Fly(s, 21);
         True(s.ActiveRunwayStatus == RunwayStatus.Spacing && s.ClearTakeoff("DEP").Accepted);
         True(s.ActiveRunwayOccupant == s.Find("DEP"));
+    }),
+    ("A windy mixed shift uses a hold to sequence a departure and replays the circuit and release", () =>
+    {
+        var hold = HoldingPattern.Published[0];
+        var wind = new Wind(250, 20);
+        var definition = new ScenarioDefinition("hold-gap", "Hold for a departure", 45, new[]
+        {
+            new ScenarioArrival("LEAD", 0, "NORTH", new Position(0, 8), 180, 2400, 140),
+            new ScenarioArrival("HELD", 0, "EAST", hold.Fix, 0, 3500, 170)
+        }, new[] { new ScenarioDeparture("DEP", 0, "SOUTH OUT") }, wind: wind);
+        var s = definition.CreateSimulation(42);
+        var held = s.Find("HELD");
+        var dep = s.Find("DEP");
+        True(!s.ClearHold("DEP", hold.Name, 3500).Accepted);
+        True(s.ClearHold("HELD", hold.Name, 3500).Accepted && s.ClearApproach("LEAD").Accepted);
+        for (int i = 0; i < 300 && s.Landed == 0; i++) s.Advance(1);
+        True(s.Landed == 1 && held.EstablishedInHold && !s.ClearTakeoff("DEP").Accepted);
+        Fly(s, Simulation.RunwayOccupancySeconds);
+        True(s.ClearTakeoff("DEP").Accepted);
+
+        var replay = s.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(replay.Find("HELD").Hold == hold && replay.Find("HELD").HoldingLeg == held.HoldingLeg);
+        Near(0, replay.Find("HELD").Position.DistanceTo(held.Position));
+        True(replay.Find("DEP").Status == FlightStatus.TakingOff);
+
+        for (int i = 0; i < 520 && (held.HoldingLeg != 0 || held.Position.East > 12.6); i++)
+            s.Advance(1);
+        True(held.HoldingLeg == 0 && held.Position.East < 12.7 && s.ReleaseHold("HELD").Accepted);
+        replay = s.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(replay.Find("HELD").Hold == null && replay.Find("HELD").Status == FlightStatus.Controlled);
+        True(s.IssueVector("HELD", wind.HeadingForTrack(270, 160), 3300, 160).Accepted);
+        for (int i = 0; i < 360 && held.Position.East > 0.8; i++)
+        {
+            if (s.CanHandOff(dep)) True(s.HandOff("DEP").Accepted);
+            s.Advance(1);
+        }
+        True(s.IssueVector("HELD", wind.HeadingForTrack(180, 160), 3300, 160).Accepted);
+        for (int i = 0; i < 160 && (held.Position.North > 11.6 ||
+            Math.Abs(Navigation.HeadingDelta(held.GroundTrack, 180)) > 3); i++)
+        {
+            if (s.CanHandOff(dep)) True(s.HandOff("DEP").Accepted);
+            s.Advance(1);
+        }
+        CommandResult approach = s.ClearApproach("HELD");
+        if (!approach.Accepted) throw new Exception(approach.Message);
+        for (int i = 0; i < 420 && !s.Finished; i++)
+        {
+            if (s.CanHandOff(dep)) True(s.HandOff("DEP").Accepted);
+            s.Advance(1);
+        }
+        True(s.CleanShift && s.Landed == 2 && s.HandedOff == 1);
+        True(s.Score == 2 * Simulation.LandingPoints + Simulation.HandoffPoints);
     }),
     ("A windy mixed shift switches to 36 for landing and takeoff and keeps physical runway protection", () =>
     {
@@ -1014,6 +1116,9 @@ var checks = new (string Name, Action Run)[]
             Fly(original, 9);
             True(original.ChangeRunway(RunwayEnd.Runway36).Accepted);
             True(original.ChangeRunway(RunwayEnd.Runway18).Accepted);
+            True(original.ClearHold("ONE", "ANCHR", 4000).Accepted);
+            Fly(original, 8);
+            True(original.ReleaseHold("ONE").Accepted);
             True(original.ClearDirect("ONE", "HARBX").Accepted);
             original.Advance(12.5, 2);
             var entry = data.GetOrCreate(definition.Id, ShiftDifficulty.Expert);
@@ -1021,7 +1126,7 @@ var checks = new (string Name, Action Run)[]
             file.Save(data);
             var loaded = new ProgressFile(path).Load();
             var restored = loaded.Find(definition.Id, ShiftDifficulty.Expert).Checkpoint.Restore(definition, ShiftDifficulty.Expert);
-            True(restored.Paused && restored.ElapsedTicks == original.ElapsedTicks && restored.RecordedCommandCount == 5);
+            True(restored.Paused && restored.ElapsedTicks == original.ElapsedTicks && restored.RecordedCommandCount == 7);
             True(restored.GoArounds == 1 && restored.Find("ONE").GoArounds == 1);
             Near(250, restored.Wind.FromDegrees);
             Near(20, restored.Wind.Knots);

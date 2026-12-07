@@ -48,6 +48,10 @@ The runway-change checks switch at less than 0.4 NM on runway 18 final, verify t
 
 In the 1440 × 900 Windows player, switching to runway 36 with GULF27 cleared and established on runway 18 final replaced the approach fixes with SANDS, TIDAL, and JETTY. GULF27 changed from FINAL to GA, and the selected route and event log showed the runway 18 missed approach via BAYMS, SHELF, and RELAY.
 
+Hold checks fly both published circuits across all three performance profiles in calm air and winds up to 60 kt. They cover repeat laps, altitude changes without restarting a leg, release, replacement with vectors or direct-to, and checkpoint replay. A windy mixed shift holds an arrival at ANCHR, launches and hands off a departure, then resequences the held arrival. It finishes with two landings, one handoff, zero separation breaches, and 300 points.
+
+In the 1440 × 900 Windows player, GULF27 accepted an ANCHR hold at 3,100 ft. Its strip continued to show the hold when CAPE12 was selected for takeoff, while the scope switched to drawing only CAPE12's route. Reselecting GULF27 restored the hold route. Release returned GULF27 to vectors on its current heading.
+
 Run `.\scripts\check.ps1` to reproduce. No third-party test packages are required.
 
 ## Four-arrival replay

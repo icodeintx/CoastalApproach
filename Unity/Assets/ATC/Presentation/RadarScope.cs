@@ -18,6 +18,7 @@ namespace ATC.Presentation
         private readonly Color runwayClear = new Color(0.50f, 0.87f, 0.63f);
         private readonly Color missedRoute = new Color(0.82f, 0.66f, 1f);
         private readonly Color outboundRoute = new Color(0.53f, 0.80f, 1f);
+        private readonly Color holdRoute = new Color(0.38f, 0.86f, 0.68f);
         private readonly Color grid = new Color(0.14f, 0.30f, 0.31f);
         private readonly Color graduation = new Color(0.33f, 0.59f, 0.58f);
         private readonly Color coastLine = new Color(0.27f, 0.45f, 0.45f, 0.54f);
@@ -125,6 +126,12 @@ namespace ATC.Presentation
             DrawMap();
             DrawRangeScale();
             DrawRunway();
+            foreach (HoldingPattern hold in HoldingPattern.Published)
+            {
+                Vector2 fixPoint = Map(hold.Fix);
+                DrawFixSymbol(fixPoint, graduation);
+                Text(fixPoint.x + 19, fixPoint.y - 9, 100, 18, hold.Name + " HOLD", mapLabel, muted);
+            }
             DrawExitGates(selection);
             DrawEntryNotice();
             LayoutTargets();
@@ -387,6 +394,7 @@ namespace ATC.Presentation
                 string target = flight.DepartureGate != null
                     ? $"{(simulation.CanHandOff(flight) ? "HANDOFF READY" : flight.Status == FlightStatus.HoldingShort ? "HOLDING SHORT" : "EXIT")} · {flight.DepartureGate.Name}"
                     : flight.Status == FlightStatus.GoAround ? $"GO-AROUND VIA {flight.DirectFix.Name}" :
+                    flight.Hold != null ? $"{(flight.EstablishedInHold ? "HOLD" : "TO HOLD")} {flight.Hold.Name}" :
                     flight.DirectFix == null ? "TARGET" : $"DIRECT {flight.DirectFix.Name}";
                 Text(15, 721, 547, 18,
                     $"{target}    {FormatBearing(flight.TargetHeading)} HDG   {flight.TargetAltitude:0} FT   {flight.TargetSpeed:0} KT AIR",
@@ -436,6 +444,8 @@ namespace ATC.Presentation
                 tagObstacles.Add(BearingLabel(bearing));
             foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes())
                 tagObstacles.Add(FixHitArea(Map(fix.Position)));
+            foreach (HoldingPattern hold in HoldingPattern.Published)
+                tagObstacles.Add(FixHitArea(Map(hold.Fix)));
             if (simulation.DepartureCount > 0)
                 foreach (ExitGate gate in ExitGate.All)
                     tagObstacles.Add(ExitGateLabel(gate, Map(gate.Position)));
@@ -515,6 +525,21 @@ namespace ATC.Presentation
             Aircraft flight = simulation.Find(selected);
             if (flight == null || !ShowsTarget(flight)) return;
             Vector2 point = Map(flight.Position);
+            if (flight.Hold != null)
+            {
+                IReadOnlyList<Position> route = flight.Hold.Waypoints;
+                Color circuit = new Color(holdRoute.r, holdRoute.g, holdRoute.b, 0.42f);
+                for (int i = 0; i < route.Count; i++)
+                {
+                    int next = (i + 1) % route.Count;
+                    if (!flight.EstablishedInHold || next != flight.HoldingLeg)
+                        DrawDashedLeg(Map(route[i]), Map(route[next]), circuit);
+                }
+                Vector2 target = Map(route[flight.HoldingLeg]);
+                DrawDashedLeg(point, target, holdRoute);
+                DrawFixSymbol(target, holdRoute);
+                return;
+            }
             if (flight.DepartureGate != null && (flight.FollowsExitRoute || flight.Status == FlightStatus.TakingOff))
             {
                 if (!flight.InitialClimbComplete)
@@ -594,6 +619,11 @@ namespace ATC.Presentation
                 flight.Status == FlightStatus.Approach ? "FINAL" : flight.DirectFix != null ? "DCT" : "VECT";
             if (flight.Status == FlightStatus.GoAround)
                 mode = separation == SeparationStatus.Clear ? "GA" : $"GA/{mode}";
+            else if (flight.Hold != null)
+            {
+                string hold = flight.EstablishedInHold ? "HOLD" : "TO HLD";
+                mode = separation == SeparationStatus.Clear ? hold : $"HLD/{mode}";
+            }
             else if (flight.DepartureGate != null && separation == SeparationStatus.Clear)
                 mode = flight.Status == FlightStatus.TakingOff ? "ROLL" : simulation.CanHandOff(flight) ? "XFER" : "DEP";
             Text(tag.x + 8, tag.y + 1 * textScale, TagWidth - 13, 19 * textScale, flight.Callsign, tagTitle, color);

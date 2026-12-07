@@ -34,6 +34,10 @@ namespace ATC.Presentation
         private ScrollView stripList;
         private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
         private Button resumeDepartureButton, runwayChangeButton;
+        private Button releaseHoldButton;
+        private readonly Button[] holdButtons = new Button[HoldingPattern.Published.Count];
+        private VisualElement holdControls;
+        private TextField holdAltitudeField;
         private Label directLabel;
         private Label windLabel, groundReadout, activeRunwayLabel;
         private Label clock, clearanceTitle, guidance, feedback, overlayTitle, overlayBody, arrivalStatus;
@@ -187,6 +191,23 @@ namespace ATC.Presentation
                 () => Report(simulation.ResumeDepartureRoute(selection.Flight.Callsign)), 13);
             feedback = AddLabel(sidebar, "", 18, 443, 482, 56, 14, Amber, wrap: true);
             guidance = AddLabel(sidebar, "", 18, 508, 482, 73, 15, Cyan, wrap: true);
+            holdControls = Place(sidebar, new VisualElement(), 18, 581, 482, 32);
+            AddLabel(holdControls, "HOLD FT", 0, 0, 85, 32, 13, Muted, true);
+            holdAltitudeField = Place(holdControls, new TextField { maxLength = 8 }, 87, 0, 82, 32);
+            Normalize(holdAltitudeField);
+            holdAltitudeField.AddToClassList("atc-field");
+            holdAltitudeField.tooltip = "Altitude in feet for the hold clearance";
+            TrackText(holdAltitudeField, 15);
+            for (int i = 0; i < holdButtons.Length; i++)
+            {
+                HoldingPattern pattern = HoldingPattern.Published[i];
+                holdButtons[i] = AddButton(holdControls, pattern.Name, 177 + i * 97, 0, 91, 32,
+                    () => IssueHold(pattern), 13);
+                holdButtons[i].tooltip = $"Clear to hold at {pattern.Name}";
+            }
+            releaseHoldButton = AddButton(holdControls, "RELEASE", 371, 0, 111, 32,
+                () => Report(simulation.ReleaseHold(selection.Flight.Callsign)), 13);
+            releaseHoldButton.tooltip = "Leave the hold on the current heading and maintain assigned altitude and airspeed";
             answerA = AddButton(sidebar, "3 NM HORIZONTAL", 18, 581, 228, 32, () => AnswerSeparation(true), 13);
             answerB = AddButton(sidebar, "500 FT VERTICAL", 254, 581, 246, 32, () => AnswerSeparation(false), 13);
             AddLabel(sidebar, "EVENT LOG", 18, 625, 170, 23, 14, Muted, true);
@@ -331,8 +352,13 @@ namespace ATC.Presentation
                 FlightStatus.Approach when lesson == null => "GO AROUND",
                 _ => "CLEAR APPROACH"
             };
-            approachButton.SetEnabled(active && flight.Status != FlightStatus.GoAround && flight.Status != FlightStatus.TakingOff &&
+            approachButton.SetEnabled(active && flight.Hold == null && flight.Status != FlightStatus.GoAround && flight.Status != FlightStatus.TakingOff &&
                 (lesson == null || lesson.Current == TrainingLesson.Step.Approach));
+            SetVisible(holdControls, lesson == null && active && !departure);
+            bool canHold = active && !departure && flight.Status != FlightStatus.Approach;
+            holdAltitudeField.SetEnabled(canHold);
+            foreach (Button button in holdButtons) button.SetEnabled(canHold);
+            releaseHoldButton.SetEnabled(active && flight.Hold != null);
             SetVisible(directLabel, !departure);
             SetVisible(resumeDepartureButton, departure);
             resumeDepartureButton.SetEnabled(departure && vectorAvailable && !flight.FollowsExitRoute);
@@ -369,7 +395,9 @@ namespace ATC.Presentation
             assignedValues[1].text = flight == null ? "—" : $"{flight.TargetAltitude:0}";
             assignedValues[2].text = flight == null ? "—" : $"{flight.TargetSpeed:0}";
 
-            guidance.text = departure ? DepartureGuidance(flight) : flight?.Status == FlightStatus.GoAround
+            guidance.text = departure ? DepartureGuidance(flight) : flight?.Hold != null
+                ? $"{(flight.EstablishedInHold ? "Holding at" : "Direct to hold at")} {flight.Hold.Name} · {flight.TargetAltitude:0} ft. Release for vectors or issue a new clearance."
+                : flight?.Status == FlightStatus.GoAround
                 ? $"Following RWY {flight.AssignedRunway.Designator()} missed approach via {flight.DirectFix.Name}. Vector now or resequence after the route."
                 : lesson?.Prompt ?? (helpOpen
                 ? "Keep 3 NM horizontal OR 1,000 ft vertical spacing. N selects next, V edits vector, Ctrl+Enter sends it, A clears approach, P pauses, and Home centers the map."
@@ -449,22 +477,25 @@ namespace ATC.Presentation
                 if (!available) continue;
                 Aircraft entry = flights[i];
                 SeparationStatus separation = simulation.GetSeparationStatus(entry);
+                string intent = entry.Status switch
+                {
+                    FlightStatus.Holding => (entry.EstablishedInHold ? "Hold " : "To hold ") + entry.Hold.Name,
+                    FlightStatus.GoAround => "GA " + entry.DirectFix.Name,
+                    FlightStatus.Approach => $"Final {entry.AssignedRunway.Designator()}",
+                    FlightStatus.Controlled => entry.DirectFix == null ? "Vectors" : "Direct " + entry.DirectFix.Name,
+                    FlightStatus.HoldingShort => "Holding short",
+                    FlightStatus.TakingOff => "Takeoff roll",
+                    FlightStatus.Departure when simulation.CanHandOff(entry) => "Handoff ready",
+                    FlightStatus.Departure => entry.FollowsExitRoute ? entry.DepartureGate.Name : "Vectors",
+                    FlightStatus.HandedOff => "Handed off",
+                    _ => entry.Status.ToString()
+                };
                 string status = separation switch
                 {
-                    SeparationStatus.Breach => "Breach",
-                    SeparationStatus.Warning => "Warning",
-                    _ => entry.Status switch
-                    {
-                        FlightStatus.GoAround => "Go-around",
-                        FlightStatus.HoldingShort => "Holding short",
-                        FlightStatus.TakingOff => "Takeoff roll",
-                        FlightStatus.Departure when simulation.CanHandOff(entry) => "Handoff ready",
-                        FlightStatus.HandedOff => "Handed off",
-                        _ => entry.Status.ToString()
-                    }
+                    SeparationStatus.Breach => $"SEP · {intent}",
+                    SeparationStatus.Warning => $"WARN · {intent}",
+                    _ => intent
                 };
-                if (entry.Status == FlightStatus.GoAround && separation != SeparationStatus.Clear)
-                    status = $"GA / {status}";
                 strip.text = $"{entry.Callsign} {entry.Performance.Abbreviation}      {entry.Altitude:00000} FT      {entry.GroundSpeed:000} GS      {status}";
                 strip.EnableInClassList("selected", selection.Flight == entry);
                 strip.SetEnabled(entry.IsActive);
@@ -577,6 +608,8 @@ namespace ATC.Presentation
             vectorFields[0].SetValueWithoutNotify(draft.Heading);
             vectorFields[1].SetValueWithoutNotify(draft.Altitude);
             vectorFields[2].SetValueWithoutNotify(draft.Speed);
+            holdAltitudeField.SetValueWithoutNotify(flight == null ? "" :
+                Math.Max(HoldingPattern.MinimumAltitudeFeet, flight.TargetAltitude).ToString("0", System.Globalization.CultureInfo.InvariantCulture));
         }
 
         private void IssueVector()
@@ -635,6 +668,16 @@ namespace ATC.Presentation
             else if (flight?.Status == FlightStatus.Departure) Report(simulation.HandOff(flight.Callsign));
             else if (lesson == null && flight?.Status == FlightStatus.Approach) Report(simulation.GoAround(flight.Callsign));
             else IssueApproach();
+        }
+
+        private void IssueHold(HoldingPattern pattern)
+        {
+            if (!ClearanceDraft.TryNumber(holdAltitudeField.value, out double altitude))
+            {
+                Report(new CommandResult(false, "Enter the hold altitude in feet."));
+                return;
+            }
+            Report(simulation.ClearHold(selection.Flight.Callsign, pattern.Name, altitude));
         }
 
         private void IssueApproach()

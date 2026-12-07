@@ -24,7 +24,7 @@ namespace ATC.Presentation
             return validHeading && validAltitude && validSpeed;
         }
 
-        private static bool TryNumber(string input, out double value) =>
+        internal static bool TryNumber(string input, out double value) =>
             double.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 }

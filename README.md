@@ -117,6 +117,12 @@ In Coastal Shift or a scheduled shift, use **Switch to RWY 36** above the flight
 
 The runway must be unoccupied and any departure must finish its initial climb before you can switch. The landing spacing countdown carries across both ends of the same runway. Scheduled shifts preserve the active runway and missed approaches when resumed.
 
+### Holding arrivals
+
+Select an airborne arrival, enter an altitude in **Hold FT**, and choose **ANCHR** northeast of Bay Field or **BUOYS** southwest of it. Both published circuits use 170 kt airspeed and accept altitudes from 3,000 to 15,000 ft. Flight strips distinguish aircraft flying to a hold from aircraft established in it. Select the aircraft to see its inbound leg or current leg and the circuit.
+
+Use **Release** to leave the hold on the aircraft's current heading while maintaining assigned altitude and airspeed. A vector or direct-to clearance also replaces the hold. An aircraft on final needs a go-around before it can be assigned a hold. Scheduled checkpoints preserve hold entries, altitude changes, and releases. Separation warnings project current motion and update as the aircraft turns.
+
 ### Departures and handoffs
 
 In **Scheduled Shift → Bay Operations**, select a departure marked **Holding short** and click **Clear Takeoff**. The departure occupies the active runway during its roll. A takeoff requires an unoccupied runway, a clear initial departure corridor, and room for 90 seconds between liftoff and the next scheduled touchdown. You can use a gap after the previous arrival vacates while its landing interval is still counting down.
