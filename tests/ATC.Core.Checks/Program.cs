@@ -864,9 +864,11 @@ var checks = new (string Name, Action Run)[]
                     break;
                 case OperationsLesson.Step.WestVector:
                 case OperationsLesson.Step.SouthVector:
-                    double heading = Math.Round(lesson.VectorHeading, 1);
+                    int heading = lesson.VectorHeading;
+                    True(heading == (step == OperationsLesson.Step.WestVector ? 268 : 187));
                     True(lesson.AllowsVector(guided.Find(arrival)));
                     True(lesson.MatchesVector(heading, OperationsLesson.VectorAltitude, OperationsLesson.VectorSpeed));
+                    True(!lesson.MatchesVector(heading + 1, OperationsLesson.VectorAltitude, OperationsLesson.VectorSpeed));
                     Command(s => s.IssueVector(arrival, heading, OperationsLesson.VectorAltitude, OperationsLesson.VectorSpeed));
                     lesson.VectorIssued();
                     break;

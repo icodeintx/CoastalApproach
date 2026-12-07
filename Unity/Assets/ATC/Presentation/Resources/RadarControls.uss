@@ -29,6 +29,13 @@
     opacity: 0.6;
 }
 
+.unity-button.atc-button.lesson-action {
+    background-color: #4b371f;
+    border-color: #ffc271;
+    border-width: 2px;
+    color: #ffdb9c;
+}
+
 .atc-field .unity-text-field__input {
     background-color: #0a171e;
     color: #dfebef;

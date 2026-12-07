@@ -378,7 +378,11 @@ namespace ATC.Presentation
             holdAltitudeField.SetEnabled(canHold &&
                 (operationsLesson?.AllowsHold(flight, HoldingPattern.Published[0]) ?? true));
             for (int i = 0; i < holdButtons.Length; i++)
-                holdButtons[i].SetEnabled(canHold && (operationsLesson?.AllowsHold(flight, HoldingPattern.Published[i]) ?? true));
+            {
+                bool enabled = canHold && (operationsLesson?.AllowsHold(flight, HoldingPattern.Published[i]) ?? true);
+                holdButtons[i].SetEnabled(enabled);
+                holdButtons[i].EnableInClassList("lesson-action", enabled && operationsLesson != null);
+            }
             releaseHoldButton.SetEnabled(active && flight.Hold != null && (operationsLesson?.AllowsRelease(flight) ?? true));
             SetVisible(directLabel, !departure);
             SetVisible(resumeDepartureButton, departure);
@@ -597,14 +601,14 @@ namespace ATC.Presentation
 
         private static string OperationsPrompt(OperationsLesson training) => training.Current switch
         {
-            OperationsLesson.Step.Hold => "Select BAY42. Set Hold FT to 3500 and click ANCHR to keep this arrival out of the runway sequence.",
+            OperationsLesson.Step.Hold => "Select BAY42. In the clearance panel, set Hold FT to 3500 and click the highlighted ANCHR button.",
             OperationsLesson.Step.LeadApproach => "Select LEAD21 and click Clear Approach. BAY42 will enter the hold while LEAD21 lands.",
             OperationsLesson.Step.WaitForGap => "Watch the strips and runway status. Wait for BAY42 to establish in the hold and for LEAD21 to vacate the runway.",
             OperationsLesson.Step.Takeoff => "The runway is unoccupied. Select CAPE12 and click Clear Takeoff. The spacing timer still protects the next landing.",
             OperationsLesson.Step.WaitForRelease => "Wait for CAPE12 to lift off and for BAY42 to reach the inbound leg of its hold. That gives BAY42 a short turn toward final.",
             OperationsLesson.Step.Release => "Select BAY42 and click Release. It will leave ANCHR on its current heading, ready for a new vector.",
             OperationsLesson.Step.WestVector or OperationsLesson.Step.SouthVector =>
-                FormattableString.Invariant($"Select BAY42. Vector heading {training.VectorHeading:0.0}°, altitude 3300 ft and airspeed 160 kt. Click Issue Vector."),
+                $"Select BAY42. Vector heading {training.VectorHeading:000}°, altitude 3300 ft and airspeed 160 kt. Click Issue Vector.",
             OperationsLesson.Step.WaitForTurn => "BAY42 is moving west toward the centerline. The lesson will pause where it can turn south onto final.",
             OperationsLesson.Step.WaitForFinal => "Wait for BAY42 to align with runway 18 between HARBX and INLET.",
             OperationsLesson.Step.ArrivalApproach => "Select BAY42 and click Clear Approach. It is aligned inside the runway 18 capture gate.",
@@ -691,7 +695,7 @@ namespace ATC.Presentation
             }
             if (operationsLesson != null && !operationsLesson.MatchesVector(heading, altitude, speed))
             {
-                Report(new CommandResult(false, "Use the heading, altitude and airspeed in the lesson prompt."));
+                Report(new CommandResult(false, $"Enter heading {operationsLesson.VectorHeading:000}°, altitude 3300 ft, and airspeed 160 kt."));
                 return;
             }
             CommandResult result = simulation.IssueVector(selection.Flight.Callsign, heading, altitude, speed);
