@@ -109,11 +109,11 @@ Acceptance: a mixed-arrival/departure shift can be completed safely; runway chan
 
 ### M5 — STARS capabilities in the simulator
 
-Use the FAA controller procedures and technical handbook as a capability inventory. Track each capability against the scenarios and facility configurations that exercise it. Filters, selectable scenery and procedure layers, compact and expanded tags, track history, predictive separation alerts, and selected-flight routes provide the starting point. [FAA STARS controller procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_14.html) · [FAA technical handbook](https://www.faa.gov/documentLibrary/media/Notice/JO_6191.5_Standard_Terminal_Automation_Replacement_System_%28STARS%29_Maintenance_Technical_Handbook_%28MTHB%29_Generation4_%28G4%29.pdf)
+Use the FAA controller procedures and technical handbook as a capability inventory. Track each capability against the scenarios and facility configurations that exercise it. The simulator has scope filters, selectable map layers, compact and expanded tags, adjustable leaders and history trails, a configurable selected-aircraft track projection, per-layer brightness, and named display profiles. [FAA STARS controller procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_14.html) · [FAA technical handbook](https://www.faa.gov/documentLibrary/media/Notice/JO_6191.5_Standard_Terminal_Automation_Replacement_System_%28STARS%29_Maintenance_Technical_Handbook_%28MTHB%29_Generation4_%28G4%29.pdf)
 
 | Order | Capability | Planned simulator work |
 |---|---|---|
-| 1 | Display controls | Add adjustable leader length and direction, history trail count and rate, predicted track length, per-layer brightness, saved controller display profiles, quick look, dwell, and map presets. |
+| 1 | Display controls | Add quick look and dwell. Saved display profiles already capture map visibility and brightness as well as track, trail, and leader settings. |
 | 2 | Track and flight data | Add discrete beacon codes and code-bank filters, IDENT, correlated and uncorrelated targets, controller ownership, full and limited data blocks, flight-plan entry and amendment, and entries for special conditions. |
 | 3 | Sector coordination | Model initiating and terminating tracks, accepting and transferring handoffs, point-outs, and coordination between approach, departure, tower, and adjacent positions. |
 | 4 | Surveillance and weather | Simulate radar and ADS-B sources, fused and single-site modes, sensor update intervals and outages, track coasting and reacquisition, and selectable precipitation levels. |

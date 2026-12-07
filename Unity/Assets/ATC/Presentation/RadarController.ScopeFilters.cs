@@ -125,14 +125,15 @@ namespace ATC.Presentation
         private void ShowScopeFilters(bool show)
         {
             SetVisible(scopeFilterPanel, show);
-            if (!show) canvas.Focus();
+            if (show) ShowScopeDisplay(false);
+            else canvas.Focus();
         }
 
-        private void ResetScopeFilters(bool updateRadar = true)
+        private void ResetScopeFilters(bool updateRadar = true, bool resetLayers = true)
         {
             scopeFloor = scopeCeiling = null;
             scopeTraffic = ScopeTraffic.All;
-            scopeLayers = ScopeLayer.All;
+            if (resetLayers) scopeLayers = ScopeLayer.All;
             minimumScopeAltitude.SetValueWithoutNotify("");
             maximumScopeAltitude.SetValueWithoutNotify("");
             UpdateAltitudeFilterMessage();

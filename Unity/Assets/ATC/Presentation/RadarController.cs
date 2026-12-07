@@ -109,6 +109,7 @@ namespace ATC.Presentation
 
             BuildGame();
             BuildScopeFilters();
+            BuildScopeDisplay();
             BuildOverlay();
             BuildShiftMenus();
             BuildOptions();
@@ -570,7 +571,8 @@ namespace ATC.Presentation
         {
             readbacks.Cancel();
             ShowScopeFilters(false);
-            ResetScopeFilters(false);
+            ShowScopeDisplay(false);
+            ResetScopeFilters(false, false);
             lesson = tutorial;
             operationsMode = operations;
             operationsLesson = operations == OperationsMode.Guided ? new OperationsLesson(model) : null;
@@ -613,6 +615,7 @@ namespace ATC.Presentation
             SaveActiveCheckpoint();
             readbacks.Cancel();
             ShowScopeFilters(false);
+            ShowScopeDisplay(false);
             simulation = null;
             SetVisible(game, false);
             ConfigureOverlay("Choose a shift",
@@ -874,10 +877,12 @@ namespace ATC.Presentation
         {
             if (input.keyCode == KeyCode.F11 && !Application.isEditor) ToggleFullscreen();
             else if (input.keyCode == KeyCode.Escape && options.style.display.value == DisplayStyle.Flex) ShowOptions(false);
-            else if (scopeFilterPanel.style.display.value == DisplayStyle.Flex)
+            else if (scopeFilterPanel.style.display.value == DisplayStyle.Flex ||
+                scopeDisplayPanel.style.display.value == DisplayStyle.Flex)
             {
                 if (input.keyCode != KeyCode.Escape) return;
                 ShowScopeFilters(false);
+                ShowScopeDisplay(false);
             }
             else
             {

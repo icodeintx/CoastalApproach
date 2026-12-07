@@ -50,3 +50,20 @@
 .atc-field .unity-text-field__input:focus {
     border-color: #6fe8da;
 }
+
+.atc-choice .unity-popup-field__input {
+    background-color: #182f3b;
+    color: #dfebef;
+    border-color: #4c6774;
+    border-width: 1px;
+    border-radius: 3px;
+    padding-left: 10px;
+}
+
+.atc-choice .unity-popup-field__input:hover {
+    border-color: #6fe8da;
+}
+
+.atc-choice .unity-popup-field__arrow {
+    -unity-background-image-tint-color: #9db5bf;
+}

@@ -85,6 +85,9 @@ namespace ATC.Presentation
         private int? altitudeFloor, altitudeCeiling;
         private ScopeTraffic trafficFilter;
         private ScopeLayer layers = ScopeLayer.All;
+        private ScopeDisplaySettings display = ScopeDisplaySettings.Default;
+        private Vector2 preferredLeaderDirection;
+        private float mapOpacity = 1;
         private int radarTargetCount;
         private float zoom = 1, textScale = 1;
         private Vector2 pan, pointer = new Vector2(-1, -1), dragStart;
@@ -139,8 +142,28 @@ namespace ATC.Presentation
             filtersDirty = viewDirty = true;
         }
 
+        public void SetDisplay(ScopeDisplaySettings settings)
+        {
+            if (display.LeaderLength != settings.LeaderLength || display.LeaderDirection != settings.LeaderDirection)
+            {
+                tagOffsets.Clear();
+                filtersDirty = true;
+                float angle = ((int)settings.LeaderDirection - 1) * 45f * Mathf.Deg2Rad;
+                preferredLeaderDirection = settings.LeaderDirection == LeaderDirection.Auto
+                    ? Vector2.zero : new Vector2(Mathf.Sin(angle), -Mathf.Cos(angle));
+            }
+            filtersDirty |= (display.RingsBrightness == 0) != (settings.RingsBrightness == 0) ||
+                (display.CoastlineBrightness == 0) != (settings.CoastlineBrightness == 0) ||
+                (display.AirportBrightness == 0) != (settings.AirportBrightness == 0) ||
+                (display.FixesBrightness == 0) != (settings.FixesBrightness == 0) ||
+                (display.GatesBrightness == 0) != (settings.GatesBrightness == 0);
+            display = settings;
+            viewDirty = true;
+        }
+
         private bool TrafficFilterActive => altitudeFloor.HasValue || altitudeCeiling.HasValue || trafficFilter != ScopeTraffic.All;
-        private bool LayerOn(ScopeLayer layer) => (layers & layer) != 0;
+        private bool LayerOn(ScopeLayer layer) => (layers & layer) != 0 && display.Brightness(layer) > 0;
+        private float LeaderGapAdjustment => display.LeaderLength == 0 ? -5 : display.LeaderLength == 2 ? 22 : 0;
 
         public void Refresh(Simulation model, Aircraft selection, float scale)
         {
@@ -181,15 +204,26 @@ namespace ATC.Presentation
             }
             if (LayerOn(ScopeLayer.Coastline))
             {
+                mapOpacity = display.CoastlineBrightness / 100f;
                 DrawMapPath(Coastline, coastLine);
                 DrawMapPath(BarrierIsland, coastLine);
             }
-            if (LayerOn(ScopeLayer.AirportDetail)) DrawAirportDetail();
-            if (LayerOn(ScopeLayer.RangeRings)) DrawRangeScale();
+            if (LayerOn(ScopeLayer.AirportDetail))
+            {
+                mapOpacity = display.AirportBrightness / 100f;
+                DrawAirportDetail();
+            }
+            if (LayerOn(ScopeLayer.RangeRings))
+            {
+                mapOpacity = display.RingsBrightness / 100f;
+                DrawRangeScale();
+            }
+            mapOpacity = 1;
             DrawSectorBoundary();
             DrawRunway();
             if (LayerOn(ScopeLayer.ApproachFixes))
             {
+                mapOpacity = display.FixesBrightness / 100f;
                 DrawApproachReferences(selection);
                 foreach (HoldingPattern hold in HoldingPattern.Published)
                 {
@@ -198,7 +232,12 @@ namespace ATC.Presentation
                     Text(fixPoint.x + 19, fixPoint.y - 9, 100, 18, hold.Name + " HOLD", mapLabel, muted);
                 }
             }
-            if (LayerOn(ScopeLayer.ExitGates)) DrawExitGates(selection);
+            if (LayerOn(ScopeLayer.ExitGates))
+            {
+                mapOpacity = display.GatesBrightness / 100f;
+                DrawExitGates(selection);
+            }
+            mapOpacity = 1;
             DrawEntryNotice();
             double firstWarning = double.PositiveInfinity;
             foreach (SeparationWarning warning in simulation.Warnings)
@@ -208,7 +247,8 @@ namespace ATC.Presentation
             }
             foreach (Conflict conflict in simulation.Conflicts)
                 Line(Map(simulation.Find(conflict.First).Position), Map(simulation.Find(conflict.Second).Position), red, 2);
-            foreach (var target in scopeTargets) DrawTrack(target.Flight, target.Point);
+            if (display.HistoryPoints > 0)
+                foreach (var target in scopeTargets) DrawTrack(target.Flight);
             DrawSelectedRoute();
             DrawTags();
             foreach (var target in scopeTargets) DrawTargetSymbol(target.Flight, target.Point);
@@ -627,7 +667,7 @@ namespace ATC.Presentation
             bool anchored = tagOffsets.TryGetValue(flight, out Vector2 offset);
             if (!anchored)
             {
-                offset = new Vector2(19, -CompactTagHeight - 8);
+                offset = new Vector2(19 + LeaderGapAdjustment, -CompactTagHeight - 8 - LeaderGapAdjustment);
                 newTags.Add(scopeTargets.Count);
             }
 
@@ -700,24 +740,27 @@ namespace ATC.Presentation
         {
             const int searchStep = 20;
             const int maxSteps = 5;
+            float gapAdjustment = LeaderGapAdjustment;
+            int alignments = display.LeaderDirection == LeaderDirection.Auto ? 6 : 8;
             offset = default;
             float bestScore = float.PositiveInfinity;
             // Local positions come first. Dense groups can spread farther without reordering existing tags.
             for (int steps = 0; steps <= maxSteps; steps++)
             for (int horizontal = 0; horizontal <= steps; horizontal++)
-            for (int side = 0; side < 6; side++)
+            for (int side = 0; side < alignments; side++)
             {
-                int alignment = side % 3;
+                int alignment = side >= 6 ? side - 6 : side % 3;
                 if (alignment == 2 && horizontal != 0) continue;
                 int extraWidth = horizontal * searchStep;
                 int gap = (steps - horizontal) * searchStep;
                 float x = alignment switch
                 {
-                    0 => 19 + extraWidth,
-                    1 => -CompactTagWidth - 19 - extraWidth,
+                    0 => 19 + gapAdjustment + extraWidth,
+                    1 => -CompactTagWidth - 19 - gapAdjustment - extraWidth,
                     _ => -CompactTagWidth / 2
                 };
-                float y = side < 3 ? -CompactTagHeight - 8 - gap : 12 + gap;
+                float y = side >= 6 ? -CompactTagHeight / 2 :
+                    side < 3 ? -CompactTagHeight - 8 - gapAdjustment - gap : 12 + gapAdjustment + gap;
                 var candidateOffset = new Vector2(x, y);
                 Rect candidate = CompactTagRect(point, candidateOffset);
                 Vector2 endpoint = LeaderEndpoint(point, candidate);
@@ -726,7 +769,7 @@ namespace ATC.Presentation
                 // A new position needs a little extra clearance to avoid repeated switches.
                 var padded = new Rect(candidate.x - 3, candidate.y - 3, candidate.width + 6, candidate.height + 6);
                 if (!TagIsClear(padded)) continue;
-                float score = LeaderPlacementScore(point, endpoint, distance, bestScore);
+                float score = LeaderPlacementScore(point, candidate.center, endpoint, distance, bestScore);
                 if (score >= bestScore) continue;
                 bestScore = score;
                 offset = candidateOffset;
@@ -742,7 +785,7 @@ namespace ATC.Presentation
                 Vector2 endpoint = LeaderEndpoint(point, candidate);
                 float distance = (endpoint - point).sqrMagnitude;
                 if (distance >= bestScore || !TagIsClear(candidate, firstTargetObstacle)) continue;
-                float score = LeaderPlacementScore(point, endpoint, distance, bestScore);
+                float score = LeaderPlacementScore(point, candidate.center, endpoint, distance, bestScore);
                 if (score >= bestScore) continue;
                 bestScore = score;
                 offset = candidateOffset;
@@ -750,9 +793,14 @@ namespace ATC.Presentation
             return !float.IsPositiveInfinity(bestScore);
         }
 
-        private float LeaderPlacementScore(Vector2 point, Vector2 endpoint, float score, float bestScore)
+        private float LeaderPlacementScore(Vector2 point, Vector2 tagCenter, Vector2 endpoint, float score, float bestScore)
         {
             const float crossingPenalty = 64 * 64;
+            if (display.LeaderDirection != LeaderDirection.Auto)
+            {
+                float alignment = Vector2.Dot((tagCenter - point).normalized, preferredLeaderDirection);
+                score += (1 - alignment) * crossingPenalty;
+            }
             foreach (var target in scopeTargets)
             {
                 if (!LeadersCross(point, endpoint, target.Point, target.Leader)) continue;
@@ -840,14 +888,18 @@ namespace ATC.Presentation
             return Mathf.Max(0, width) * Mathf.Max(0, height);
         }
 
-        private void DrawTrack(Aircraft flight, Vector2 point)
+        private void DrawTrack(Aircraft flight)
         {
             Color color = TargetColor(flight);
             var trail = flight.Trail;
-            for (int i = 0; i < trail.Count; i++)
+            if (trail.Count == 0) return;
+            int stride = display.HistoryStride;
+            int count = Mathf.Min(display.HistoryPoints, (trail.Count - 1) / stride + 1);
+            int oldest = trail.Count - 1 - (count - 1) * stride;
+            for (int i = 0; i < count; i++)
             {
-                Vector2 dot = Map(trail[i]);
-                Fill(new Rect(dot.x - 1, dot.y - 1, 3, 3), new Color(color.r, color.g, color.b, 0.17f + 0.55f * i / trail.Count));
+                Vector2 dot = Map(trail[oldest + i * stride]);
+                Fill(new Rect(dot.x - 1, dot.y - 1, 3, 3), new Color(color.r, color.g, color.b, 0.17f + 0.55f * i / count));
             }
         }
 
@@ -856,6 +908,9 @@ namespace ATC.Presentation
             Aircraft flight = simulation.Find(selected);
             if (flight == null || !flight.IsActive || flight.Status == FlightStatus.HoldingShort) return;
             Vector2 point = Map(flight.Position);
+            bool showsRoute = flight.Hold != null || flight.DirectFix != null ||
+                (flight.DepartureGate != null && (flight.FollowsExitRoute || flight.Status == FlightStatus.TakingOff));
+            if (flight.IsAirborne && display.PredictionSeconds > 0) DrawPredictedTrack(flight, point, showsRoute);
             if (flight.Hold != null)
             {
                 IReadOnlyList<Position> route = flight.Hold.Waypoints;
@@ -907,11 +962,14 @@ namespace ATC.Presentation
                 Vector2 waypoint = Map(fix.Position);
                 DrawDashedLeg(point, waypoint, amber);
                 if (!LayerOn(ScopeLayer.ApproachFixes)) DrawFixSymbol(waypoint, amber);
-                return;
             }
+        }
 
+        private void DrawPredictedTrack(Aircraft flight, Vector2 point, bool showsRoute)
+        {
             Color color = TargetColor(flight);
-            Vector2 end = Map(Navigation.AdvanceWithVelocity(flight.Position, flight.GroundVelocity, 60));
+            if (showsRoute) color.a *= 0.5f;
+            Vector2 end = Map(Navigation.AdvanceWithVelocity(flight.Position, flight.GroundVelocity, display.PredictionSeconds));
             Vector2 direction = (end - point).normalized;
             Vector2 cross = new Vector2(-direction.y, direction.x);
             Line(point, end, color);
@@ -1069,6 +1127,7 @@ namespace ATC.Presentation
             label.style.top = y;
             label.style.width = width;
             label.style.height = height;
+            color.a *= mapOpacity;
             label.style.color = color;
             label.style.unityTextAlign = kind == TextKind.Bearing ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
             label.style.unityFontStyleAndWeight = kind == TextKind.Heading || kind == TextKind.TagTitle || kind == TextKind.Bearing
@@ -1094,6 +1153,7 @@ namespace ATC.Presentation
 
         private void Quad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color color)
         {
+            color.a *= mapOpacity;
             ushort start = (ushort)vertices.Count;
             vertices.Add(new Vertex { position = new Vector3(a.x, a.y, Vertex.nearZ), tint = color });
             vertices.Add(new Vertex { position = new Vector3(b.x, b.y, Vertex.nearZ), tint = color });
