@@ -29,7 +29,7 @@ namespace ATC.Presentation
         private readonly Label[] logLines = new Label[6];
 
         private PanelSettings panelSettings;
-        private VisualElement canvas, game, overlay, options, startCard;
+        private VisualElement canvas, game, overlay, options, startCard, clearanceSidebar;
         private RadarScope scope;
         private ScrollView stripList;
         private VisualElement activeStrips, completedStrips;
@@ -110,6 +110,7 @@ namespace ATC.Presentation
             BuildGame();
             BuildScopeFilters();
             BuildScopeDisplay();
+            BuildScopeInspection();
             BuildOverlay();
             BuildShiftMenus();
             BuildOptions();
@@ -163,6 +164,7 @@ namespace ATC.Presentation
 
             scope = Place(game, new RadarScope(Select, fix => IssueDirect(fix.Name)), 24, 116, 850, 740);
             VisualElement sidebar = Place(game, new VisualElement(), 898, 116, 518, 740);
+            clearanceSidebar = sidebar;
             sidebar.style.backgroundColor = Panel;
             AddLabel(sidebar, "FLIGHT STRIPS", 18, 11, 300, 29, 16, Muted, true);
             runwayChangeButton = AddButton(sidebar, "", 207, 12, 176, 28,
@@ -470,6 +472,8 @@ namespace ATC.Presentation
             long scopeStart = benchmark == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
             scope.Refresh(simulation, flight, textScale);
             benchmark?.FinishScope(scopeStart);
+            RefreshQuickLook();
+            RefreshDwell();
         }
 
         private string DepartureGuidance(Aircraft flight)
@@ -534,19 +538,7 @@ namespace ATC.Presentation
                 VisualElement group = entry.IsActive ? activeStrips : completedStrips;
                 if (strip.parent != group) group.Add(strip);
                 SeparationStatus separation = simulation.GetSeparationStatus(entry);
-                string intent = entry.Status switch
-                {
-                    FlightStatus.Holding => (entry.EstablishedInHold ? "Hold " : "To hold ") + entry.Hold.Name,
-                    FlightStatus.GoAround => "GA " + entry.DirectFix.Name,
-                    FlightStatus.Approach => $"Final {entry.AssignedRunway.Designator()}",
-                    FlightStatus.Controlled => entry.DirectFix == null ? "Vectors" : "Direct " + entry.DirectFix.Name,
-                    FlightStatus.HoldingShort => "Holding short",
-                    FlightStatus.TakingOff => "Takeoff roll",
-                    FlightStatus.Departure when simulation.CanHandOff(entry) => "Handoff ready",
-                    FlightStatus.Departure => entry.FollowsExitRoute ? entry.DepartureGate.Name : "Vectors",
-                    FlightStatus.HandedOff => "Handed off",
-                    _ => entry.Status.ToString()
-                };
+                string intent = DescribeFlightIntent(entry);
                 string status = separation switch
                 {
                     SeparationStatus.Breach => $"SEP · {intent}",
@@ -559,6 +551,20 @@ namespace ATC.Presentation
             }
         }
 
+        private string DescribeFlightIntent(Aircraft flight) => flight.Status switch
+        {
+            FlightStatus.Holding => (flight.EstablishedInHold ? "Hold " : "To hold ") + flight.Hold.Name,
+            FlightStatus.GoAround => "GA " + flight.DirectFix.Name,
+            FlightStatus.Approach => $"Final {flight.AssignedRunway.Designator()}",
+            FlightStatus.Controlled => flight.DirectFix == null ? "Vectors" : "Direct " + flight.DirectFix.Name,
+            FlightStatus.HoldingShort => "Holding short",
+            FlightStatus.TakingOff => "Takeoff roll",
+            FlightStatus.Departure when simulation.CanHandOff(flight) => "Handoff ready",
+            FlightStatus.Departure => flight.FollowsExitRoute ? flight.DepartureGate.Name : "Vectors",
+            FlightStatus.HandedOff => "Handed off",
+            _ => flight.Status.ToString()
+        };
+
         private void Begin(bool guided)
         {
             Simulation model = guided
@@ -570,6 +576,8 @@ namespace ATC.Presentation
         private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None)
         {
             readbacks.Cancel();
+            SetQuickLook(false);
+            ClearDwell();
             ShowScopeFilters(false);
             ShowScopeDisplay(false);
             ResetScopeFilters(false, false);
@@ -614,6 +622,8 @@ namespace ATC.Presentation
         {
             SaveActiveCheckpoint();
             readbacks.Cancel();
+            SetQuickLook(false);
+            ClearDwell();
             ShowScopeFilters(false);
             ShowScopeDisplay(false);
             simulation = null;
@@ -884,6 +894,14 @@ namespace ATC.Presentation
                 ShowScopeFilters(false);
                 ShowScopeDisplay(false);
             }
+            else if (quickLookOpen)
+            {
+                if (simulation == null || overlay.style.display.value == DisplayStyle.Flex ||
+                    options.style.display.value == DisplayStyle.Flex) return;
+                if (input.keyCode == KeyCode.Q || input.keyCode == KeyCode.Escape) SetQuickLook(false);
+                else if (input.keyCode == KeyCode.P) TogglePause();
+                else if (!HandleScopeNavigationKey(input.keyCode)) return;
+            }
             else
             {
                 if (simulation == null || overlay.style.display.value == DisplayStyle.Flex ||
@@ -900,16 +918,25 @@ namespace ATC.Presentation
                         case KeyCode.A: IssueApproach(); break;
                         case KeyCode.P: TogglePause(); break;
                         case KeyCode.H: ToggleHelp(); break;
-                        case KeyCode.Home: scope.ResetView(); break;
-                        case KeyCode.LeftArrow: scope.PanBy(new Vector2(30, 0)); break;
-                        case KeyCode.RightArrow: scope.PanBy(new Vector2(-30, 0)); break;
-                        case KeyCode.UpArrow: scope.PanBy(new Vector2(0, 30)); break;
-                        case KeyCode.DownArrow: scope.PanBy(new Vector2(0, -30)); break;
-                        default: return;
+                        case KeyCode.Q: ToggleQuickLook(); break;
+                        default: if (!HandleScopeNavigationKey(input.keyCode)) return; break;
                     }
                 }
             }
             input.StopImmediatePropagation();
+        }
+
+        private bool HandleScopeNavigationKey(KeyCode key)
+        {
+            switch (key)
+            {
+                case KeyCode.Home: scope.ResetView(); return true;
+                case KeyCode.LeftArrow: scope.PanBy(new Vector2(30, 0)); return true;
+                case KeyCode.RightArrow: scope.PanBy(new Vector2(-30, 0)); return true;
+                case KeyCode.UpArrow: scope.PanBy(new Vector2(0, 30)); return true;
+                case KeyCode.DownArrow: scope.PanBy(new Vector2(0, -30)); return true;
+                default: return false;
+            }
         }
 
         private void ToggleFullscreen()

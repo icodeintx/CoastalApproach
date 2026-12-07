@@ -125,7 +125,11 @@ namespace ATC.Presentation
         private void ShowScopeFilters(bool show)
         {
             SetVisible(scopeFilterPanel, show);
-            if (show) ShowScopeDisplay(false);
+            if (show)
+            {
+                SetQuickLook(false);
+                ShowScopeDisplay(false);
+            }
             else canvas.Focus();
         }
 

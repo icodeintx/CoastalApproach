@@ -77,6 +77,8 @@ namespace ATC.Presentation
         private readonly List<Aircraft> hits = new List<Aircraft>(4);
         private readonly Action<Aircraft> select;
         private readonly Action<ApproachFix> direct;
+        private Action<Aircraft> inspect;
+        private Aircraft inspected;
         private Simulation simulation;
         private string selected;
         private long renderedRevision;
@@ -96,6 +98,7 @@ namespace ATC.Presentation
         private int firstTargetObstacle;
         private Rect selectedTagBounds;
         private int dragPointer = -1, labelCount;
+        public long TargetLayoutRevision { get; private set; }
         private enum TextKind { Heading, Data, TagTitle, Map, Bearing }
         private const TextKind headingStyle = TextKind.Heading, tagData = TextKind.Data,
             tagTitle = TextKind.TagTitle, mapLabel = TextKind.Map, bearingStyle = TextKind.Bearing;
@@ -165,6 +168,51 @@ namespace ATC.Presentation
         private bool LayerOn(ScopeLayer layer) => (layers & layer) != 0 && display.Brightness(layer) > 0;
         private float LeaderGapAdjustment => display.LeaderLength == 0 ? -5 : display.LeaderLength == 2 ? 22 : 0;
 
+        public void SetQuickLook(Action<Aircraft> inspection) => inspect = inspection;
+
+        public void SetInspectedAircraft(Aircraft flight)
+        {
+            if (inspected == flight) return;
+            inspected = flight;
+            viewDirty = true;
+        }
+
+        public void CopyVisibleAircraft(List<Aircraft> flights)
+        {
+            flights.Clear();
+            foreach (var target in scopeTargets) flights.Add(target.Flight);
+        }
+
+        public Aircraft AircraftUnderPointer() => dragPointer < 0 ? InspectionTarget(pointer) : null;
+
+        private Aircraft InspectionTarget(Vector2 point)
+        {
+            if (point.x < 0 || point.x >= ScopeBounds.width || point.y < 0 || point.y >= 701) return null;
+            Aircraft nearest = null;
+            float distance = 12 * 12;
+            foreach (var target in scopeTargets)
+            {
+                float candidate = (target.Point - point).sqrMagnitude;
+                if (candidate >= distance) continue;
+                distance = candidate;
+                nearest = target.Flight;
+            }
+            if (nearest != null) return nearest;
+
+            Aircraft tag = null;
+            int priority = -1;
+            foreach (var target in scopeTargets)
+            {
+                bool isSelected = target.Flight.Callsign == selected;
+                if (!(isSelected ? selectedTagBounds : target.Tag).Contains(point)) continue;
+                int candidate = 2 * (int)simulation.GetSeparationStatus(target.Flight) + (isSelected ? 1 : 0);
+                if (candidate <= priority) continue;
+                priority = candidate;
+                tag = target.Flight;
+            }
+            return tag;
+        }
+
         public void Refresh(Simulation model, Aircraft selection, float scale)
         {
             string callsign = selection?.Callsign;
@@ -191,6 +239,7 @@ namespace ATC.Presentation
             if (relayout)
             {
                 LayoutTargets();
+                TargetLayoutRevision++;
                 filtersDirty = false;
                 layoutZoom = zoom;
                 layoutPan = pan;
@@ -260,6 +309,7 @@ namespace ATC.Presentation
         private void OnPointerDown(PointerDownEvent input)
         {
             Vector2 point = this.WorldToLocal((Vector2)input.position);
+            SetPointer(point);
             if (point.y >= 701) return;
             if (input.button == 1 || input.button == 2)
             {
@@ -270,6 +320,13 @@ namespace ATC.Presentation
                 return;
             }
             if (input.button != 0 || simulation == null) return;
+            if (inspect != null)
+            {
+                Aircraft target = InspectionTarget(point);
+                if (target != null) inspect(target);
+                input.StopPropagation();
+                return;
+            }
             hits.Clear();
             foreach (var target in scopeTargets)
                 if ((point - target.Point).sqrMagnitude < 12 * 12) hits.Add(target.Flight);
@@ -1060,6 +1117,12 @@ namespace ATC.Presentation
         {
             Color color = TargetColor(flight);
             if (flight.Callsign == selected) Circle(point, 11, color);
+            if (flight == inspected)
+            {
+                Vector2 left = point + Vector2.left * 14, right = point + Vector2.right * 14;
+                Line(left + Vector2.up * 6, left + Vector2.down * 6, cyan, 2);
+                Line(right + Vector2.up * 6, right + Vector2.down * 6, cyan, 2);
+            }
             if (simulation.GetSeparationStatus(flight) != SeparationStatus.Clear) DrawFixSymbol(point, color, 8);
             Fill(new Rect(point.x - 4, point.y - 4, 8, 8), color);
             Fill(new Rect(point.x - 2, point.y - 2, 4, 4), ScopeBackground);

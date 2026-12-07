@@ -213,7 +213,11 @@ namespace ATC.Presentation
         private void ShowScopeDisplay(bool show)
         {
             SetVisible(scopeDisplayPanel, show);
-            if (show) ShowScopeFilters(false);
+            if (show)
+            {
+                SetQuickLook(false);
+                ShowScopeFilters(false);
+            }
             else canvas.Focus();
         }
     }

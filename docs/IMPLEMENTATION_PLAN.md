@@ -113,7 +113,7 @@ Use the FAA controller procedures and technical handbook as a capability invento
 
 | Order | Capability | Planned simulator work |
 |---|---|---|
-| 1 | Display controls | Add quick look and dwell. Saved display profiles already capture map visibility and brightness as well as track, trail, and leader settings. |
+| 1 | Display controls | Implemented Quick Look for scope traffic and dwell for hover inspection. Saved display profiles capture map visibility and brightness as well as track, trail, and leader settings. Quick Look can be extended to controller-owned traffic as sector coordination is added. |
 | 2 | Track and flight data | Add discrete beacon codes and code-bank filters, IDENT, correlated and uncorrelated targets, controller ownership, full and limited data blocks, flight-plan entry and amendment, and entries for special conditions. |
 | 3 | Sector coordination | Model initiating and terminating tracks, accepting and transferring handoffs, point-outs, and coordination between approach, departure, tower, and adjacent positions. |
 | 4 | Surveillance and weather | Simulate radar and ADS-B sources, fused and single-site modes, sensor update intervals and outages, track coasting and reacquisition, and selectable precipitation levels. |

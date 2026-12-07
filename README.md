@@ -42,6 +42,8 @@ Use **Display** beneath the radar to set preferred leader direction and length, 
 
 Enter a name and select **Save** to store the display controls and map-layer visibility. Select a profile and choose **Load** to restore it. The game starts with the last loaded or saved profile. Choose **Default** to restore the original display. Saving with an existing name updates that profile.
 
+Press **Q** or choose **Quick Look** to see a read-only list of traffic shown by the scope filters. Click a row, target, or tag to inspect current and assigned flight data. **Dwell** shows a temporary readout below the scope after you hover over a target or tag for half a second, even while paused. Both keep the current clearance selection, tag positions, and leader lines in place. Press **Q** or **Esc** to close Quick Look.
+
 A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. Both aircraft have outlined target symbols and tags, including when neither is selected.
 
 In **Options → Separation warning look-ahead**, choose **Off** or 15–180 seconds in 15-second steps. The default is 90 seconds of simulation time. Forecasts update as aircraft move and when you change a clearance or the look-ahead while paused. They use wind-adjusted ground velocity, assigned climbs and descents through level-off, and a glide-slope descent based on ground progress on final. Switching warnings off keeps breach indications and penalties active.
