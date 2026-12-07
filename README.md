@@ -32,7 +32,9 @@ On Windows, turn on **Radio Readbacks** in **Options** to hear accepted approach
 
 ### Predictive separation
 
-A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. The flight strips also display **Warning** or **Breach**.
+Compact radar tags show callsign, altitude in hundreds of feet, and altitude trend. Select an aircraft to expand its tag on the same side of the target and show ground speed, track, and clearance status.
+
+A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. Both aircraft have outlined target symbols and tags, including when neither is selected.
 
 In **Options → Separation warning look-ahead**, choose **Off** or 15–180 seconds in 15-second steps. The default is 90 seconds of simulation time. Forecasts update as aircraft move and when you change a clearance or the look-ahead while paused. They use wind-adjusted ground velocity, assigned climbs and descents through level-off, and a glide-slope descent based on ground progress on final. Switching warnings off keeps breach indications and penalties active.
 
@@ -95,7 +97,7 @@ This is an executable test harness, so use `dotnet run`, not `dotnet test`. It e
 |---|---|
 | Coordinates | NM east/north of runway threshold; north is up |
 | Heading | Degrees clockwise from north; 360 normalizes to 000 |
-| Flight speed | Clearances use airspeed in knots. Radar tags and strips show ground speed (GS). |
+| Flight speed | Clearances use airspeed in knots. The expanded radar tag and flight strips show ground speed (GS). |
 | Manual altitude / airspeed | 2,000–15,000 ft; 120–300 kt |
 | Sector boundary | ±30 NM east/north (square boundary) |
 | Separation breach | Less than 3 NM **and** less than 1,000 ft |

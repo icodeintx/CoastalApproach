@@ -113,13 +113,13 @@ namespace ATC.Presentation
             BuildOptions();
             ShowStart();
             benchmark = RadarBenchmark.TryStart(out Simulation benchmarkModel);
-            if (benchmark != null)
+            if (benchmarkModel != null)
             {
                 StartRun(benchmarkModel, null, null);
                 simulation.LookAheadSeconds = Simulation.DefaultLookAheadSeconds;
                 textScale = 1;
                 foreach (var entry in text) entry.Element.style.fontSize = entry.Size;
-                timeScale = RadarBenchmark.TimeScale;
+                if (benchmark != null) timeScale = RadarBenchmark.TimeScale;
             }
             canvas.Focus();
         }

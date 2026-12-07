@@ -31,11 +31,9 @@ namespace ATC.Presentation
             if (Application.isEditor) return null;
             string[] args = Environment.GetCommandLineArgs();
             int flag = Array.IndexOf(args, "-profileRadar");
-            if (flag < 0 || flag + 1 >= args.Length) return null;
+            bool profile = flag >= 0 && flag + 1 < args.Length;
+            if (!profile && Array.IndexOf(args, "-radarPlaytest") < 0) return null;
 
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = -1;
-            Application.runInBackground = true;
             var flights = new Aircraft[40];
             var profiles = new[] { AircraftPerformance.Light, AircraftPerformance.Medium, AircraftPerformance.Heavy };
             for (int i = 0; i < flights.Length; i++)
@@ -46,6 +44,16 @@ namespace ATC.Presentation
                     profiles[i % profiles.Length]);
             }
             model = new Simulation(flights);
+            if (!profile)
+            {
+                // Freeze the end-of-benchmark traffic for repeatable inspection and selection.
+                model.Advance((WarmupFrames + SampleFrames) * FrameStep, TimeScale);
+                model.Paused = true;
+                return null;
+            }
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            Application.runInBackground = true;
             return new RadarBenchmark(Path.GetFullPath(args[flag + 1]));
         }
 
