@@ -28,6 +28,8 @@ In the Windows player, use the title bar's **Maximize** button to enlarge the wi
 
 Scroll on the radar to zoom, right-drag to pan, and click **Center Map** to reset the view. Click repeatedly on overlapping targets to cycle through them. **N** selects the next active aircraft, **V** focuses the vector fields, **Ctrl+Enter** issues a vector, **A** clears approach, and **P** pauses. **Options** keeps text size, volumes, and separation look-ahead between launches.
 
+On Windows, turn on **Radio Readbacks** in **Options** to hear accepted approach, takeoff, hold, release, and handoff clearances. The local Windows voice uses the Master and Effects volume settings. Readbacks start off and the game remembers your choice.
+
 ### Predictive separation
 
 A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. The flight strips also display **Warning** or **Breach**.

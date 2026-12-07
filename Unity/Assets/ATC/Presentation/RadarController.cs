@@ -57,6 +57,8 @@ namespace ATC.Presentation
         private int? scheduledSeed;
         private AudioSource audioSource;
         private AudioClip acceptedTone, rejectedTone, conflictTone;
+        private readonly RadioReadbacks readbacks = new RadioReadbacks();
+        private bool readbacksEnabled;
         private float master, effects, textScale;
         private int timeScale = 1, lastSeparationCount;
         private int lookAheadSeconds;
@@ -80,6 +82,7 @@ namespace ATC.Presentation
         {
             master = Mathf.Clamp01(PlayerPrefs.GetFloat(PreferencePrefix + "Master", 0.65f));
             effects = Mathf.Clamp01(PlayerPrefs.GetFloat(PreferencePrefix + "Effects", 0.45f));
+            readbacksEnabled = RadioReadbacks.Supported && PlayerPrefs.GetInt(PreferencePrefix + "RadioReadbacks", 0) == 1;
             textScale = Mathf.Clamp(PlayerPrefs.GetFloat(PreferencePrefix + "TextScale", 1), 1, 1.2f);
             lookAheadSeconds = Mathf.Clamp(PlayerPrefs.GetInt(PreferencePrefix + "LookAheadSeconds",
                 Simulation.DefaultLookAheadSeconds), 0, Simulation.MaximumLookAheadSeconds);
@@ -123,6 +126,7 @@ namespace ATC.Presentation
 
         private void OnDestroy()
         {
+            readbacks.Dispose();
             if (panelSettings != null) Destroy(panelSettings);
             if (acceptedTone != null) Destroy(acceptedTone);
             if (rejectedTone != null) Destroy(rejectedTone);
@@ -264,19 +268,21 @@ namespace ATC.Presentation
         {
             options = Place(canvas, new VisualElement(), 0, 0, 1440, 900);
             options.style.backgroundColor = new Color(0.02f, 0.035f, 0.055f, 0.94f);
-            VisualElement card = Place(options, new VisualElement(), 385, 157, 670, 581);
+            VisualElement card = Place(options, new VisualElement(), 385, 125, 670, 650);
             card.style.backgroundColor = Panel;
             AddLabel(card, "OPTIONS", 38, 35, 594, 52, 30, Cyan, true);
             AddSlider(card, "Master volume", 116, 0, 1, master, 0.05f, value =>
             {
                 master = value;
                 SavePreference("Master", value);
+                readbacks.Cancel();
                 Play(acceptedTone);
             }, value => $"{value:P0}");
             AddSlider(card, "Effects volume", 209, 0, 1, effects, 0.05f, value =>
             {
                 effects = value;
                 SavePreference("Effects", value);
+                readbacks.Cancel();
                 Play(acceptedTone);
             }, value => $"{value:P0}");
             AddSlider(card, "Text size", 302, 1, 1.2f, textScale, 0.1f, value =>
@@ -297,7 +303,19 @@ namespace ATC.Presentation
                         Refresh();
                     }
                 }, value => value == 0 ? "Off" : $"{value:0} s");
-            AddButton(card, "DONE", 38, 508, 594, 43, () => ShowOptions(false));
+            AddLabel(card, "Radio readbacks", 38, 488, 385, 34, 18, Color.white, true);
+            var radioButton = AddButton(card, "", 450, 488, 182, 34, null);
+            radioButton.SetEnabled(RadioReadbacks.Supported);
+            radioButton.text = RadioReadbacks.Supported ? (readbacksEnabled ? "ON" : "OFF") : "WINDOWS ONLY";
+            radioButton.clicked += () =>
+            {
+                readbacksEnabled = !readbacksEnabled;
+                radioButton.text = readbacksEnabled ? "ON" : "OFF";
+                PlayerPrefs.SetInt(PreferencePrefix + "RadioReadbacks", readbacksEnabled ? 1 : 0);
+                PlayerPrefs.Save();
+                if (!readbacksEnabled) readbacks.Dispose();
+            };
+            AddButton(card, "DONE", 38, 565, 594, 43, () => ShowOptions(false));
             SetVisible(options, false);
         }
 
@@ -329,6 +347,7 @@ namespace ATC.Presentation
             if (simulation.SeparationEvents > lastSeparationCount)
             {
                 lastSeparationCount = simulation.SeparationEvents;
+                readbacks.Cancel();
                 Play(conflictTone);
             }
             if (lesson?.Current == TrainingLesson.Step.Intercept && simulation.Aircraft[0].Position.North <= 11.8)
@@ -547,6 +566,7 @@ namespace ATC.Presentation
 
         private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None)
         {
+            readbacks.Cancel();
             lesson = tutorial;
             operationsMode = operations;
             operationsLesson = operations == OperationsMode.Guided ? new OperationsLesson(model) : null;
@@ -587,6 +607,7 @@ namespace ATC.Presentation
         private void ShowStart()
         {
             SaveActiveCheckpoint();
+            readbacks.Cancel();
             simulation = null;
             SetVisible(game, false);
             ConfigureOverlay("Choose a shift",
@@ -744,8 +765,14 @@ namespace ATC.Presentation
         {
             if (!approachButton.enabledSelf) return;
             Aircraft flight = selection.Flight;
-            if (flight?.Status == FlightStatus.HoldingShort) Report(simulation.ClearTakeoff(flight.Callsign));
-            else if (flight?.Status == FlightStatus.Departure) Report(simulation.HandOff(flight.Callsign));
+            if (flight?.Status == FlightStatus.HoldingShort)
+            {
+                string runway = RadioReadbacks.SpeakIdentifier(simulation.ActiveRunway.Designator());
+                ReportReadback(simulation.ClearTakeoff(flight.Callsign), flight,
+                    FormattableString.Invariant($"cleared for takeoff, runway {runway}, climb to {ExitGate.ClimbTargetFeet:0} feet, via {flight.DepartureGate.Name}"));
+            }
+            else if (flight?.Status == FlightStatus.Departure)
+                ReportReadback(simulation.HandOff(flight.Callsign), flight, $"leaving via {flight.DepartureGate.Name}");
             else if (lesson == null && flight?.Status == FlightStatus.Approach) Report(simulation.GoAround(flight.Callsign));
             else IssueApproach();
         }
@@ -763,12 +790,19 @@ namespace ATC.Presentation
                 Report(new CommandResult(false, "Use 3,500 ft for this exercise."));
                 return;
             }
-            Report(simulation.ClearHold(selection.Flight.Callsign, pattern.Name, altitude));
+            Aircraft flight = selection.Flight;
+            string spokenFix = pattern.Name == "ANCHR" ? "Anchor" : pattern.Name;
+            ReportReadback(simulation.ClearHold(flight.Callsign, pattern.Name, altitude), flight,
+                FormattableString.Invariant($"holding at {spokenFix}, maintain {altitude:0} feet and {HoldingPattern.AirspeedKnots:0} knots"));
         }
 
         private void ReleaseHold()
         {
-            if (releaseHoldButton.enabledSelf) Report(simulation.ReleaseHold(selection.Flight.Callsign));
+            if (!releaseHoldButton.enabledSelf) return;
+            Aircraft flight = selection.Flight;
+            string heading = FormattableString.Invariant($"{Math.Round(flight.Heading) % 360:000}");
+            ReportReadback(simulation.ReleaseHold(flight.Callsign), flight,
+                $"leaving the hold, maintain heading {RadioReadbacks.SpeakIdentifier(heading)}");
         }
 
         private void IssueApproach()
@@ -777,7 +811,9 @@ namespace ATC.Presentation
                 operationsLesson?.AllowsRunwayAction(selection.Flight) == false ||
                 simulation.ActiveRunwayStatus == RunwayStatus.Closed) return;
             CommandResult result = simulation.ClearApproach(selection.Flight.Callsign);
-            Report(result);
+            Aircraft flight = selection.Flight;
+            ReportReadback(result, flight,
+                $"cleared approach, runway {RadioReadbacks.SpeakIdentifier(flight.AssignedRunway.Designator())}");
             if (result.Accepted && lesson != null)
             {
                 lesson.Advance();
@@ -792,11 +828,19 @@ namespace ATC.Presentation
             feedback.style.color = accepted ? Amber : Alert;
         }
 
-        private void Report(CommandResult result)
+        private void ReportReadback(CommandResult result, Aircraft flight, string instruction)
+        {
+            bool queued = result.Accepted && readbacksEnabled &&
+                readbacks.TrySpeak($"{RadioReadbacks.SpeakIdentifier(flight.Callsign)}, {instruction}.",
+                    Mathf.RoundToInt(master * effects * 100));
+            Report(result, queued);
+        }
+
+        private void Report(CommandResult result, bool readbackQueued = false)
         {
             SetFeedback(result.Accepted ? result.Message : $"▲ {result.Message}", result.Accepted);
             closureRejectionShown = result.BlockedByRunwayClosure;
-            Play(result.Accepted ? acceptedTone : rejectedTone);
+            if (!readbackQueued) Play(result.Accepted ? acceptedTone : rejectedTone);
         }
 
         private bool CanTogglePause => operationsLesson?.IsWaiting ?? lesson?.CanPause ?? true;

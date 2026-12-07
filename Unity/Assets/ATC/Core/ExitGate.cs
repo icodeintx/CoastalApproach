@@ -9,7 +9,7 @@ namespace ATC.Core
         public const double HandoffRangeNm = 3;
         public const double HandoffMinimumFeet = 4000;
         public const double InitialClimbNm = 5;
-        internal const double ClimbTargetFeet = 5000;
+        public const double ClimbTargetFeet = 5000;
         internal const double DepartureSpeedKnots = 190;
 
         public static IReadOnlyList<ExitGate> All { get; } = Array.AsReadOnly(new[]

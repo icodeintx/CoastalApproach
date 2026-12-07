@@ -103,7 +103,7 @@ Acceptance: three complete 10–20 minute scenarios; same seed and commands repr
 5. Implemented an operations tutorial with pauses for holding, runway sequencing, releasing and resequencing an arrival, and handing off a departure. The same traffic is available in prompt-free practice.
 6. Implemented a configurable temporary runway closure in Bay Operations, with radar and clearance-panel countdowns, disabled runway clearances while closed, and deterministic checkpoint and replay support.
 7. Added a zoom-dependent Bay Field map with runway markings, taxiway connections, apron, terminal, and hangars.
-8. Evaluate optional radio readbacks after mixed traffic is enjoyable.
+8. Added optional Windows radio readbacks for approach, takeoff, holding, release, and handoff clearances.
 
 Acceptance: a mixed-arrival/departure shift can be completed safely; runway changes have predictable effects; wind changes do not break units, separation prediction or approach capture.
 
