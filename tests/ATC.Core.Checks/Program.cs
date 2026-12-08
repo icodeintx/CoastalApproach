@@ -2,6 +2,18 @@ using ATC.Core;
 
 var checks = new (string Name, Action Run)[]
 {
+    ("Approach controls its tracks and can acquire unowned traffic", () =>
+    {
+        var unowned = new Aircraft("FREE", new Position(0, 15), 180, 3000, 180, owner: TrackOwner.Unowned);
+        var adjacent = new Aircraft("ADJ", new Position(10, 15), 180, 4000, 180, owner: TrackOwner.Adjacent);
+        var simulation = new Simulation(new[] { unowned, adjacent }) { Paused = true };
+        True(!simulation.IssueVector("FREE", 180, 3000, 170).Accepted);
+        True(!simulation.AcquireTrack("ADJ").Accepted && !simulation.ClearDirect("ADJ", "HARBX").Accepted);
+        True(!simulation.AssignBeaconCode("ADJ", "0456").Accepted && !simulation.RequestIdent("ADJ").Accepted);
+        True(simulation.AcquireTrack("FREE").Accepted && unowned.OwnedByApproach);
+        True(simulation.IssueVector("FREE", 180, 3000, 170).Accepted);
+        True(adjacent.Owner == TrackOwner.Adjacent);
+    }),
     ("Discrete beacon codes are unique and correlation follows the simulated reply", () =>
     {
         var filed = new Aircraft("FILED", new Position(0, 10), 180, 3000, 180);
@@ -746,6 +758,7 @@ var checks = new (string Name, Action Run)[]
     ("Coastal shift can land all four arrivals without a separation breach", () =>
     {
         var shift = Simulation.CoastalArrival(49484);
+        True(shift.AcquireTrack("BAY315").Accepted);
         var actions = new (int Time, string Flight, (int Heading, int Altitude, int Speed)? Vector)[]
         {
             (0, "GULF21", (180, 3000, 180)),

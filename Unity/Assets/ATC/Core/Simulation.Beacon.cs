@@ -23,6 +23,7 @@ namespace ATC.Core
         {
             Aircraft flight = Find(callsign);
             if (flight?.IsActive != true) return Result(false, "Select an active aircraft to assign its beacon code.");
+            if (flight.Owner == TrackOwner.Adjacent) return OwnershipRejection(flight);
             if (!IsDiscreteBeaconCode(code))
                 return Result(false, "Use four digits from 0 to 7. A discrete code cannot end in 00.");
             if (BeaconCodeInUse(code, flight))
@@ -41,6 +42,7 @@ namespace ATC.Core
         {
             Aircraft flight = Find(callsign);
             if (flight?.IsActive != true) return Result(false, "Select an active aircraft to request IDENT.");
+            if (flight.Owner == TrackOwner.Adjacent) return OwnershipRejection(flight);
             flight.IdentUntilTick = ticks + ToTicks(IdentSeconds);
             Record(ShiftCommandKind.Ident, flight);
             StateRevision++;

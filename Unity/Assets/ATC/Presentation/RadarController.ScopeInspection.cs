@@ -107,7 +107,8 @@ namespace ATC.Presentation
             quickLookCurrent.text = quickLookFlight == null ? "" : InspectionMotion(quickLookFlight);
             quickLookAssigned.text = quickLookFlight == null ? "" :
                 $"ASSIGNED   {InspectionBearing(quickLookFlight.TargetHeading)}   {quickLookFlight.TargetAltitude:N0} FT   {quickLookFlight.TargetSpeed:0} KT IAS";
-            quickLookBeacon.text = quickLookFlight == null ? "" : $"BEACON   {BeaconCaption(quickLookFlight)}";
+            quickLookBeacon.text = quickLookFlight == null ? "" :
+                $"BEACON   {BeaconCaption(quickLookFlight)}   ·   {quickLookFlight.Owner.ToString().ToUpperInvariant()}";
 
             while (quickLookRows.Count < quickLookFlights.Count)
             {

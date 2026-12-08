@@ -40,6 +40,7 @@ namespace ATC.Presentation
         private VisualElement holdControls;
         private TextField holdAltitudeField;
         private Label directLabel;
+        private Button trackOwnerButton;
         private Label windLabel, groundReadout, activeRunwayLabel, clearanceClosureLabel;
         private Label clock, clearanceTitle, guidance, feedback, overlayTitle, overlayBody, arrivalStatus;
         private Button primaryOverlay, secondaryOverlay, thirdOverlay;
@@ -180,7 +181,11 @@ namespace ATC.Presentation
             stripList.Add(activeStrips);
             stripList.Add(completedStrips);
 
-            clearanceTitle = AddLabel(sidebar, "", 18, 186, 482, 29, 18, Amber, true);
+            clearanceTitle = AddLabel(sidebar, "", 18, 186, 362, 29, 18, Amber, true);
+            clearanceTitle.style.overflow = Overflow.Hidden;
+            clearanceTitle.style.textOverflow = TextOverflow.Ellipsis;
+            trackOwnerButton = AddButton(sidebar, "", 388, 186, 112, 29,
+                () => Report(simulation.AcquireTrack(selection.Flight?.Callsign)), 12);
             groundReadout = AddLabel(sidebar, "", 18, 216, 482, 22, 14, Cyan);
             AddLabel(sidebar, "CURRENT", 18, 260, 100, 22, 13, Muted, true);
             AddLabel(sidebar, "ASSIGNED", 18, 284, 100, 19, 13, Muted, true);
@@ -377,6 +382,15 @@ namespace ATC.Presentation
         {
             Aircraft flight = selection.Flight;
             bool active = flight?.IsActive == true && !simulation.Finished;
+            bool canControl = active && flight.OwnedByApproach;
+            SetVisible(trackOwnerButton, active);
+            trackOwnerButton.text = flight?.Owner switch
+            {
+                TrackOwner.Unowned => "ACQUIRE TRACK",
+                TrackOwner.Adjacent => "ADJACENT",
+                _ => "APPROACH"
+            };
+            trackOwnerButton.SetEnabled(active && flight.Owner == TrackOwner.Unowned);
             bool departure = flight?.DepartureGate != null;
             bool runwayClosed = simulation.ActiveRunwayStatus == RunwayStatus.Closed;
             string reopening = runwayClosed ? $"REOPENS IN {Math.Ceiling(simulation.ActiveRunwayStatusSecondsRemaining):0}s" : "";
@@ -384,7 +398,7 @@ namespace ATC.Presentation
                 SetFeedback("", true);
             bool allowsVector = operationsLesson?.AllowsVector(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Vector);
             bool allowsDirect = operationsLesson == null && (lesson == null || lesson.Current == TrainingLesson.Step.Direct);
-            bool vectorAvailable = active && flight.CanVector && allowsVector;
+            bool vectorAvailable = canControl && flight.CanVector && allowsVector;
             vectorButton.SetEnabled(vectorAvailable);
             approachButton.text = flight?.Status switch
             {
@@ -396,7 +410,7 @@ namespace ATC.Presentation
                 FlightStatus.Approach when lesson == null => "GO AROUND",
                 _ => "CLEAR APPROACH"
             };
-            bool runwayActionAvailable = active && flight.Hold == null && flight.Status != FlightStatus.GoAround &&
+            bool runwayActionAvailable = canControl && flight.Hold == null && flight.Status != FlightStatus.GoAround &&
                 flight.Status != FlightStatus.TakingOff &&
                 (operationsLesson?.AllowsRunwayAction(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Approach));
             bool clearanceBlockedByClosure = runwayClosed && runwayActionAvailable &&
@@ -405,7 +419,7 @@ namespace ATC.Presentation
             clearanceClosureLabel.text = reopening;
             SetVisible(clearanceClosureLabel, clearanceBlockedByClosure);
             SetVisible(holdControls, lesson == null && active && !departure);
-            bool canHold = active && !departure && flight.Status != FlightStatus.Approach;
+            bool canHold = canControl && !departure && flight.Status != FlightStatus.Approach;
             holdAltitudeField.SetEnabled(canHold &&
                 (operationsLesson?.AllowsHold(flight, HoldingPattern.Published[0]) ?? true));
             for (int i = 0; i < holdButtons.Length; i++)
@@ -414,7 +428,7 @@ namespace ATC.Presentation
                 holdButtons[i].SetEnabled(enabled);
                 holdButtons[i].EnableInClassList("lesson-action", enabled && operationsLesson != null);
             }
-            releaseHoldButton.SetEnabled(active && flight.Hold != null && (operationsLesson?.AllowsRelease(flight) ?? true));
+            releaseHoldButton.SetEnabled(canControl && flight.Hold != null && (operationsLesson?.AllowsRelease(flight) ?? true));
             SetVisible(directLabel, !departure);
             SetVisible(resumeDepartureButton, departure);
             resumeDepartureButton.SetEnabled(departure && vectorAvailable && !flight.FollowsExitRoute);
@@ -430,7 +444,7 @@ namespace ATC.Presentation
                 Button button = directButtons[i];
                 button.text = fixes[i].Name;
                 SetVisible(button, !departure);
-                button.SetEnabled(active && !departure && allowsDirect);
+                button.SetEnabled(canControl && !departure && allowsDirect);
             }
             foreach (TextField field in vectorFields) field.SetEnabled(vectorAvailable);
             pauseButton.SetEnabled(!simulation.Finished && CanTogglePause);
@@ -462,6 +476,9 @@ namespace ATC.Presentation
                 : simulation.DepartureCount > 0
                     ? $"Sequence landings and takeoffs on runway {runway.Designator()}, then hand off departures at their exit gates."
                     : $"Land all arrivals without a loss of separation. Runway {runway.Designator()} capture is between {fixes[0].Name} and {fixes[2].Name}.");
+            if (active && !canControl)
+                guidance.text = flight.Owner == TrackOwner.Unowned ? "Acquire this track to issue clearances." :
+                    "This track belongs to the adjacent controller.";
             bool quiz = lesson?.Current == TrainingLesson.Step.Separation;
             SetVisible(answerA, quiz);
             SetVisible(answerB, quiz);

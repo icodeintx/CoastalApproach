@@ -41,7 +41,8 @@ namespace ATC.Presentation
                 int row = i / 8, column = i % 8;
                 flights[i] = new Aircraft($"ATC{i + 1:00}", new Position(column * 7 - 24.5, row * 10 - 20),
                     (row + column) % 2 == 0 ? 90 : 270, 3000 + row * 700 + i % 3 * 200, 185 + i % 5 * 10,
-                    profiles[i % profiles.Length], hasFlightPlan: i % 10 != 9);
+                    profiles[i % profiles.Length], hasFlightPlan: i % 10 != 9,
+                    owner: (i % 4) switch { 1 => TrackOwner.Adjacent, 3 => TrackOwner.Unowned, _ => TrackOwner.Approach });
             }
             model = new Simulation(flights);
             if (!profile)

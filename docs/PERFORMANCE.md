@@ -41,3 +41,5 @@ Quick Look listed all 40 aircraft in the paused Windows snapshot at 1440 × 900.
 In the 40-aircraft Windows beacon test, ATC01 rejected ATC02's assigned code, accepted 0456, and regained its match when 0456 was observed two simulation seconds later. IDENT remained visible when ATC02 was selected, then expired as the shift continued. Quick Look showed the unfiled ATC10 on code 1200 as Unmatched.
 
 The Windows code-bank test showed 36 of 40 targets with bank 04 while ATC25 still squawked 4227. The count rose to 37 when the scope observed 0456. Departures Only hid ATC25 again, with the alerted targets still visible. Selecting banks 04 and 42 restored all 40 targets. An invalid bank preserved the applied filter, and Reset Filters cleared it.
+
+The Windows track ownership test used 20 Approach-owned, 10 adjacent-owned, and 10 unowned tracks. Selecting ATC02 kept its limited block and disabled clearance controls. Acquiring ATC04 expanded its block in place, enabled clearance controls, and preserved both breach markings for the pair. One moving 40-aircraft run averaged 0.53 ms per scope update.

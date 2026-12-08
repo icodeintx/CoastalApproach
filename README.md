@@ -32,7 +32,9 @@ On Windows, turn on **Radio Readbacks** in **Options** to hear accepted approach
 
 ### Predictive separation
 
-Compact radar tags show callsign, altitude in hundreds of feet, and altitude trend. Select an aircraft to expand its tag on the same side of the target and show ground speed, track, and clearance status.
+Approach-owned tracks use full data blocks with callsign, altitude in hundreds of feet, altitude trend, ground track, ground speed, and clearance status. Limited blocks show callsign, altitude, trend, and an ownership marker. **ADJ** marks a track owned by the adjacent controller and **UN** marks an unowned track. Separation warning and breach markers appear on both block types.
+
+Select an unowned track and choose **Acquire Track** before issuing clearances. BAY315 starts unowned in Coastal Shift. Select an adjacent track to inspect it while its controller retains clearance authority.
 
 **Scope Filters** sets an inclusive altitude band in feet and shows all traffic, arrivals, or departures. Leave either altitude field blank for an open limit. The selected aircraft and both aircraft in each separation alert stay visible. The scope shows the visible and total target counts, and flight strips remain available for selecting any flight.
 

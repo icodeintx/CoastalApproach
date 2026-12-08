@@ -4,6 +4,7 @@ using System.Collections.Generic;
 namespace ATC.Core
 {
     public enum FlightStatus { Controlled, Approach, Landed, Exited, GoAround, HoldingShort, TakingOff, Departure, HandedOff, Holding }
+    public enum TrackOwner { Approach, Adjacent, Unowned }
     internal enum ApproachOutcome { Continuing, Touchdown, Unstable, Missed }
 
     public sealed class Aircraft
@@ -54,6 +55,8 @@ namespace ATC.Core
         public bool CanVector => IsAirborne && (DepartureGate == null || InitialClimbComplete);
         public IReadOnlyList<Position> Trail { get; }
         public bool HasFlightPlan { get; }
+        public TrackOwner Owner { get; internal set; }
+        public bool OwnedByApproach => Owner == TrackOwner.Approach;
         public string ObservedBeaconCode { get; internal set; } = "1200";
         public string AssignedBeaconCode { get; internal set; }
         public bool BeaconChangePending => BeaconReplyTick != 0;
@@ -63,9 +66,11 @@ namespace ATC.Core
         private double trailElapsed;
 
         public Aircraft(string callsign, Position position, double heading, double altitude, double speed,
-            AircraftPerformance performance = null, bool hasFlightPlan = true)
+            AircraftPerformance performance = null, bool hasFlightPlan = true, TrackOwner owner = TrackOwner.Approach)
             : this(callsign, position, heading, altitude, speed, performance, null, hasFlightPlan)
         {
+            if (!Enum.IsDefined(typeof(TrackOwner), owner)) throw new ArgumentOutOfRangeException(nameof(owner));
+            Owner = owner;
         }
 
         internal Aircraft(string callsign, ExitGate gate, AircraftPerformance performance)

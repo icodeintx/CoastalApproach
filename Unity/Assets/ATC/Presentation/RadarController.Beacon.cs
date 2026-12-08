@@ -40,9 +40,10 @@ namespace ATC.Presentation
             beaconReadout.text = active ? BeaconCaption(flight) : "BEACON  —";
             beaconReadout.style.color = identifying ? Cyan : active && !flight.FlightPlanMatched ? Amber : Muted;
             identButton.EnableInClassList("selected", identifying);
-            beaconEntry.SetEnabled(active);
-            squawkButton.SetEnabled(active);
-            identButton.SetEnabled(active);
+            bool canRequest = active && flight.Owner != TrackOwner.Adjacent;
+            beaconEntry.SetEnabled(canRequest);
+            squawkButton.SetEnabled(canRequest);
+            identButton.SetEnabled(canRequest);
         }
 
         private string BeaconCaption(Aircraft flight)

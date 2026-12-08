@@ -7,7 +7,7 @@ using System.Runtime.Serialization.Json;
 
 namespace ATC.Core
 {
-    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold, BeaconCode, Ident }
+    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold, BeaconCode, Ident, AcquireTrack }
 
     [DataContract]
     public sealed class ShiftCommand
@@ -50,6 +50,7 @@ namespace ATC.Core
             ShiftCommandKind.ReleaseHold => model.ReleaseHold(Callsign),
             ShiftCommandKind.BeaconCode => model.AssignBeaconCode(Callsign, BeaconCode),
             ShiftCommandKind.Ident => model.RequestIdent(Callsign),
+            ShiftCommandKind.AcquireTrack => model.AcquireTrack(Callsign),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
     }

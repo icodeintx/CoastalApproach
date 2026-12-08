@@ -219,16 +219,35 @@ namespace ATC.Core
                 new Aircraft("GULF21", new Position(Between(-1, 1), Between(16, 21)), 180, 4000, 200),
                 new Aircraft("LONE42", new Position(Between(10, 18), Between(11, 19)), 225, 7000, 230),
                 new Aircraft("COAST7", new Position(Between(-24, -16), Between(0, 8)), 90, 6000, 210),
-                new Aircraft("BAY315", new Position(Between(-16, -8), Between(19, 27)), 155, 9000, 240)
+                new Aircraft("BAY315", new Position(Between(-16, -8), Between(19, 27)), 155, 9000, 240,
+                    owner: TrackOwner.Unowned)
             });
         }
 
         public Aircraft Find(string callsign) => aircraft.FirstOrDefault(a =>
             string.Equals(a.Callsign, callsign, StringComparison.OrdinalIgnoreCase));
 
+        public CommandResult AcquireTrack(string callsign)
+        {
+            Aircraft flight = Find(callsign);
+            if (flight?.IsActive != true) return Result(false, "Select an active track to acquire.");
+            if (flight.OwnedByApproach) return Result(true, $"{flight.Callsign} is already owned by Approach.");
+            if (flight.Owner == TrackOwner.Adjacent) return Result(false, $"{flight.Callsign} is owned by the adjacent controller.");
+            flight.Owner = TrackOwner.Approach;
+            Record(ShiftCommandKind.AcquireTrack, flight);
+            StateRevision++;
+            return Result(true, $"{flight.Callsign}: track acquired by Approach.");
+        }
+
+        private static bool HasOtherOwner(Aircraft flight) => flight?.IsActive == true && !flight.OwnedByApproach;
+        private CommandResult OwnershipRejection(Aircraft flight) => Result(false, flight.Owner == TrackOwner.Unowned
+            ? $"Acquire {flight.Callsign} before issuing a clearance."
+            : $"{flight.Callsign} is owned by the adjacent controller.");
+
         public CommandResult IssueVector(string callsign, double heading, double altitude, double speed)
         {
             Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
             if (flight?.CanVector != true) return Result(false, "Select an airborne aircraft clear of its initial departure climb.");
             if (!Navigation.IsFinite(heading) || heading < 0 || heading > 360 ||
                 !Navigation.IsFinite(altitude) || altitude < 2000 || altitude > 15000 ||
@@ -273,6 +292,7 @@ namespace ATC.Core
         public CommandResult ClearApproach(string callsign)
         {
             Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
             if (flight == null || !flight.IsActive) return Result(false, "Select an active aircraft.");
             if (flight.DepartureGate != null) return Result(false, "Select an arrival for approach clearance.");
             if (RunwayClosed) return RejectClosedRunway();
@@ -318,6 +338,7 @@ namespace ATC.Core
         public CommandResult GoAround(string callsign)
         {
             Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
             if (flight?.Status != FlightStatus.Approach)
                 return Result(false, "Select an aircraft cleared for approach.");
             StartGoAround(flight, "controller instruction");
@@ -329,6 +350,7 @@ namespace ATC.Core
         public CommandResult ClearDirect(string callsign, string fixName)
         {
             Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
             if (flight == null || !flight.IsActive) return Result(false, "Select an active aircraft.");
             if (flight.DepartureGate != null) return Result(false, "Arrival fixes are for inbound aircraft. Vector the departure or resume its exit route.");
             ApproachFix fix = ActiveRunway.ArrivalFixes().FirstOrDefault(candidate =>
@@ -345,6 +367,7 @@ namespace ATC.Core
         public CommandResult ClearHold(string callsign, string fixName, double altitude)
         {
             Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
             if (flight?.IsAirborne != true || flight.DepartureGate != null)
                 return Result(false, "Select an airborne arrival to issue a hold.");
             if (flight.Status == FlightStatus.Approach)
@@ -367,6 +390,7 @@ namespace ATC.Core
         public CommandResult ReleaseHold(string callsign)
         {
             Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
             if (flight?.Hold == null) return Result(false, "Select an arrival cleared to hold.");
             string fix = flight.Hold.Name;
             flight.Assign(flight.Heading, flight.TargetAltitude, flight.TargetSpeed);
@@ -378,6 +402,7 @@ namespace ATC.Core
         public CommandResult ClearTakeoff(string callsign)
         {
             Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
             string runway = ActiveRunway.Designator();
             if (flight?.Status != FlightStatus.HoldingShort)
                 return Result(false, $"Select a departure holding short of runway {runway}.");
@@ -416,6 +441,7 @@ namespace ATC.Core
         public CommandResult ResumeDepartureRoute(string callsign)
         {
             Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
             if (flight?.Status != FlightStatus.Departure || !flight.CanVector)
                 return Result(false, "Select a departure clear of the initial climb corridor.");
             flight.ResumeExitRoute();
@@ -438,11 +464,13 @@ namespace ATC.Core
         public CommandResult HandOff(string callsign)
         {
             Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
             if (flight?.Status != FlightStatus.Departure) return Result(false, "Select an airborne departure.");
             if (!CanHandOff(flight))
                 return Result(false, $"{flight.DepartureGate.Name}: hand off within {ExitGate.HandoffRangeNm:0} NM, at or above " +
                     $"{ExitGate.HandoffMinimumFeet:0} ft, on course through the gate.");
             flight.HandOff();
+            flight.Owner = TrackOwner.Adjacent;
             flight.CompletionSeconds = ElapsedSeconds;
             HandedOff++;
             Score += HandoffPoints;

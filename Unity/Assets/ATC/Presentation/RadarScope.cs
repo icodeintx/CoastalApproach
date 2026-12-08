@@ -29,7 +29,7 @@ namespace ATC.Presentation
             = new List<(Aircraft, Vector2, Rect, Vector2)>();
         private readonly List<int> newTags = new List<int>();
         private readonly List<Rect> tagObstacles = new List<Rect>(80);
-        private readonly Dictionary<Aircraft, Vector2> tagOffsets = new Dictionary<Aircraft, Vector2>();
+        private readonly Dictionary<Aircraft, (Vector2 Offset, Vector2 Size)> tagOffsets = new();
         private readonly List<Aircraft> visibleFlights = new List<Aircraft>();
         private static readonly Rect ScopeBounds = new Rect(24, 116, 850, 740);
         private static readonly Rect LeftHud = new Rect(0, 0, 250, 79);
@@ -67,8 +67,8 @@ namespace ATC.Presentation
         private const float BasePixelsPerNm = 10.2f;
         private float TagWidth => 132 * textScale;
         private float TagHeight => 56 * textScale;
-        private float CompactTagWidth => 100 * textScale;
-        private float CompactTagHeight => 38 * textScale;
+        private Vector2 BlockSize(Aircraft flight) =>
+            (flight.OwnedByApproach ? new Vector2(116, 54) : new Vector2(100, 38)) * textScale;
         private float PixelsPerNm => BasePixelsPerNm * zoom;
         private Vector2 ScopeCenter => HomeCenter + pan;
         private readonly List<Vertex> vertices = new List<Vertex>(2400);
@@ -208,7 +208,8 @@ namespace ATC.Presentation
             foreach (var target in scopeTargets)
             {
                 bool isSelected = target.Flight.Callsign == selected;
-                if (!(isSelected ? selectedTagBounds : target.Tag).Contains(point)) continue;
+                Rect bounds = isSelected ? selectedTagBounds : target.Tag;
+                if (!bounds.Contains(point)) continue;
                 int candidate = 2 * (int)simulation.GetSeparationStatus(target.Flight) + (isSelected ? 1 : 0);
                 if (candidate <= priority) continue;
                 priority = candidate;
@@ -252,7 +253,8 @@ namespace ATC.Presentation
             foreach (var target in scopeTargets)
             {
                 if (target.Flight.Callsign != selected) continue;
-                selectedTagBounds = ExpandTag(target.Flight, target.Tag, target.Leader);
+                selectedTagBounds = target.Flight.OwnedByApproach ? ExpandTag(target.Flight, target.Tag, target.Leader) :
+                    target.Tag;
                 break;
             }
             if (LayerOn(ScopeLayer.Coastline))
@@ -336,7 +338,7 @@ namespace ATC.Presentation
                 if ((point - target.Point).sqrMagnitude < 12 * 12) hits.Add(target.Flight);
             Aircraft selectedFlight = simulation.Find(selected);
             if (hits.Count == 0 && LayerOn(ScopeLayer.ApproachFixes) &&
-                selectedFlight?.IsAirborne == true && selectedFlight.DepartureGate == null)
+                selectedFlight?.IsAirborne == true && selectedFlight.OwnedByApproach && selectedFlight.DepartureGate == null)
             {
                 foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes())
                 {
@@ -736,21 +738,28 @@ namespace ATC.Presentation
         private void PlaceTag(Aircraft flight)
         {
             Vector2 point = Map(flight.Position);
-            bool anchored = tagOffsets.TryGetValue(flight, out Vector2 offset);
+            Vector2 size = BlockSize(flight);
+            bool anchored = tagOffsets.TryGetValue(flight, out var saved);
+            Vector2 offset = saved.Offset;
             if (!anchored)
             {
-                offset = new Vector2(19 + LeaderGapAdjustment, -CompactTagHeight - 8 - LeaderGapAdjustment);
+                offset = new Vector2(19 + LeaderGapAdjustment, -size.y - 8 - LeaderGapAdjustment);
                 newTags.Add(scopeTargets.Count);
             }
+            else if (saved.Size != size)
+            {
+                if (offset.x <= -saved.Size.x) offset.x -= size.x - saved.Size.x;
+                if (offset.y <= -saved.Size.y) offset.y -= size.y - saved.Size.y;
+            }
 
-            Rect compact = CompactTagRect(point, offset);
+            Rect compact = CompactTagRect(point, offset, size);
             // A valid anchor stays in place as the view updates. Selection only expands the compact tag.
-            if ((!anchored || !TagIsClear(compact, firstTargetObstacle)) && TryFindTagPosition(point, out Vector2 clearOffset))
+            if ((!anchored || !TagIsClear(compact, firstTargetObstacle)) && TryFindTagPosition(point, size, out Vector2 clearOffset))
             {
                 offset = clearOffset;
-                compact = CompactTagRect(point, offset);
+                compact = CompactTagRect(point, offset, size);
             }
-            tagOffsets[flight] = offset;
+            tagOffsets[flight] = (offset, size);
             scopeTargets.Add((flight, point, compact, LeaderEndpoint(point, compact)));
         }
 
@@ -763,12 +772,13 @@ namespace ATC.Presentation
                 int firstIndex = newTags[i], secondIndex = newTags[j];
                 var first = scopeTargets[firstIndex];
                 var second = scopeTargets[secondIndex];
+                if (first.Tag.size != second.Tag.size) continue;
                 if (!LeadersCross(first.Point, first.Leader, second.Point, second.Leader)) continue;
 
                 Vector2 firstOffset = second.Tag.position - first.Point;
                 Vector2 secondOffset = first.Tag.position - second.Point;
-                if ((CompactTagRect(first.Point, firstOffset).position - second.Tag.position).sqrMagnitude > 0.01f ||
-                    (CompactTagRect(second.Point, secondOffset).position - first.Tag.position).sqrMagnitude > 0.01f) continue;
+                if ((CompactTagRect(first.Point, firstOffset, first.Tag.size).position - second.Tag.position).sqrMagnitude > 0.01f ||
+                    (CompactTagRect(second.Point, secondOffset, second.Tag.size).position - first.Tag.position).sqrMagnitude > 0.01f) continue;
 
                 Vector2 firstLeader = LeaderEndpoint(first.Point, second.Tag);
                 Vector2 secondLeader = LeaderEndpoint(second.Point, first.Tag);
@@ -779,8 +789,8 @@ namespace ATC.Presentation
 
                 scopeTargets[firstIndex] = (first.Flight, first.Point, second.Tag, firstLeader);
                 scopeTargets[secondIndex] = (second.Flight, second.Point, first.Tag, secondLeader);
-                tagOffsets[first.Flight] = firstOffset;
-                tagOffsets[second.Flight] = secondOffset;
+                tagOffsets[first.Flight] = (firstOffset, first.Tag.size);
+                tagOffsets[second.Flight] = (secondOffset, second.Tag.size);
             }
         }
 
@@ -808,7 +818,7 @@ namespace ATC.Presentation
                 Mathf.Clamp(point.y, tag.yMin + cornerInset, tag.yMax - cornerInset));
         }
 
-        private bool TryFindTagPosition(Vector2 point, out Vector2 offset)
+        private bool TryFindTagPosition(Vector2 point, Vector2 size, out Vector2 offset)
         {
             const int searchStep = 20;
             const int maxSteps = 5;
@@ -828,13 +838,13 @@ namespace ATC.Presentation
                 float x = alignment switch
                 {
                     0 => 19 + gapAdjustment + extraWidth,
-                    1 => -CompactTagWidth - 19 - gapAdjustment - extraWidth,
-                    _ => -CompactTagWidth / 2
+                    1 => -size.x - 19 - gapAdjustment - extraWidth,
+                    _ => -size.x / 2
                 };
-                float y = side >= 6 ? -CompactTagHeight / 2 :
-                    side < 3 ? -CompactTagHeight - 8 - gapAdjustment - gap : 12 + gapAdjustment + gap;
+                float y = side >= 6 ? -size.y / 2 :
+                    side < 3 ? -size.y - 8 - gapAdjustment - gap : 12 + gapAdjustment + gap;
                 var candidateOffset = new Vector2(x, y);
-                Rect candidate = CompactTagRect(point, candidateOffset);
+                Rect candidate = CompactTagRect(point, candidateOffset, size);
                 Vector2 endpoint = LeaderEndpoint(point, candidate);
                 float distance = (endpoint - point).sqrMagnitude;
                 if (distance >= bestScore) continue;
@@ -849,11 +859,11 @@ namespace ATC.Presentation
             if (!float.IsPositiveInfinity(bestScore)) return true;
 
             // When local space runs out, keep the text readable and give way to other targets before map captions.
-            for (float y = 77; y + CompactTagHeight <= 696; y += 16)
-            for (float x = 8; x + CompactTagWidth <= ScopeBounds.width - 8; x += 20)
+            for (float y = 77; y + size.y <= 696; y += 16)
+            for (float x = 8; x + size.x <= ScopeBounds.width - 8; x += 20)
             {
                 Vector2 candidateOffset = new Vector2(x - point.x, y - point.y);
-                Rect candidate = CompactTagRect(point, candidateOffset);
+                Rect candidate = CompactTagRect(point, candidateOffset, size);
                 Vector2 endpoint = LeaderEndpoint(point, candidate);
                 float distance = (endpoint - point).sqrMagnitude;
                 if (distance >= bestScore || !TagIsClear(candidate, firstTargetObstacle)) continue;
@@ -920,21 +930,20 @@ namespace ATC.Presentation
                 (direction.x * (d.y - a.y) - direction.y * (d.x - a.x)) < 0;
         }
 
-        private Rect CompactTagRect(Vector2 point, Vector2 offset)
+        private Rect CompactTagRect(Vector2 point, Vector2 offset, Vector2 size)
         {
-            float extraWidth = TagWidth - CompactTagWidth;
-            float extraHeight = TagHeight - CompactTagHeight;
+            float extraWidth = TagWidth - size.x;
             return new Rect(
                 Mathf.Clamp(point.x + offset.x, offset.x > 0 ? 8 : 8 + extraWidth,
-                    ScopeBounds.width - 8 - (offset.x > 0 ? TagWidth : CompactTagWidth)),
-                Mathf.Clamp(point.y + offset.y, 77 + extraHeight, 696 - TagHeight), CompactTagWidth, CompactTagHeight);
+                    ScopeBounds.width - 8 - (offset.x > 0 ? TagWidth : size.x)),
+                Mathf.Clamp(point.y + offset.y, 79, 694 - size.y), size.x, size.y);
         }
 
         private Rect ExpandTag(Aircraft flight, Rect compact, Vector2 leader)
         {
             float x = leader.x == compact.xMin ? compact.xMin : leader.x == compact.xMax ? compact.xMax - TagWidth :
                 Mathf.Clamp(compact.center.x - TagWidth / 2, 8, ScopeBounds.width - TagWidth - 8);
-            float extraHeight = TagHeight - CompactTagHeight;
+            float extraHeight = TagHeight - compact.height;
             var above = new Rect(x, compact.y - extraHeight, TagWidth, TagHeight);
             var below = new Rect(x, compact.y, TagWidth, TagHeight);
             if (leader.y == compact.yMax) return above;
@@ -1079,22 +1088,32 @@ namespace ATC.Presentation
             }
         }
 
-        private void DrawTag(Aircraft flight, Vector2 point, Rect tag, Vector2 leader, SeparationStatus separation, bool expanded)
+        private Rect BlockBody(Rect tag, Vector2 leader)
+        {
+            float height = 36 * textScale;
+            float y = leader.y > tag.center.y ? tag.yMax - height : tag.yMin;
+            return new Rect(tag.x, y, tag.width, height);
+        }
+
+        private void DrawTag(Aircraft flight, Vector2 point, Rect tag, Vector2 leader, SeparationStatus separation, bool selectedTag)
         {
             Color color = TargetColor(flight);
-            Rect bounds = expanded ? selectedTagBounds : tag;
-            DrawTagConnection(point, bounds, leader, color, expanded, separation != SeparationStatus.Clear);
+            Rect body = flight.OwnedByApproach ? BlockBody(tag, leader) : tag;
+            Rect bounds = selectedTag ? selectedTagBounds : tag;
+            DrawTagConnection(point, bounds, leader, color, selectedTag, separation != SeparationStatus.Clear);
             double altitudeDifference = flight.TargetAltitude - flight.Altitude;
             string trend = altitudeDifference > 1 ? "↑" : altitudeDifference < -1 ? "↓" : "–";
             float contentX = tag.x + 8 * textScale;
             float contentWidth = tag.width - 13 * textScale;
-            float altitudeY = tag.y + 19 * textScale;
-            Text(contentX, tag.y + textScale, contentWidth, 19 * textScale, flight.Callsign, tagTitle, color);
+            float altitudeY = body.y + 18 * textScale;
+            float titleY = body.y + textScale;
+            Text(contentX, titleY, flight.OwnedByApproach ? contentWidth : contentWidth - 29 * textScale,
+                18 * textScale, flight.Callsign, tagTitle, color);
             Text(contentX, altitudeY, 44 * textScale, 18 * textScale, $"{flight.Altitude / 100:000} {trend}", tagData, color);
 
-            if (expanded)
+            if (flight.OwnedByApproach)
             {
-                float detailsY = bounds.yMin < tag.yMin ? bounds.yMin : tag.yMax - 1;
+                float detailsY = body.yMin > tag.yMin ? tag.yMin : body.yMax;
                 string mode = flight.Status == FlightStatus.Approach ? "FINAL" : flight.DirectFix != null ? "DCT" : "VECT";
                 if (flight.Status == FlightStatus.GoAround) mode = "GA";
                 else if (flight.Hold != null) mode = flight.EstablishedInHold ? "HOLD" : "TO HLD";
@@ -1102,10 +1121,13 @@ namespace ATC.Presentation
                     mode = flight.Status == FlightStatus.HoldingShort ? "H/S" :
                         flight.Status == FlightStatus.TakingOff ? "ROLL" : simulation.CanHandOff(flight) ? "XFER" : "DEP";
                 Text(bounds.x + 8 * textScale, detailsY, bounds.width - 13 * textScale, 18 * textScale,
-                    $"{FormatBearing(flight.GroundTrack)}T  {flight.GroundSpeed:000} GS  {mode}", tagData, color);
+                    $"{FormatBearing(flight.GroundTrack)} {flight.GroundSpeed:000}GS {mode}", tagData, color);
             }
+            else
+                Text(tag.xMax - 32 * textScale, titleY, 29 * textScale, 18 * textScale,
+                    flight.Owner == TrackOwner.Adjacent ? "ADJ" : "UN", tagData, color);
 
-            if (separation != SeparationStatus.Clear || (!expanded && flight.Status == FlightStatus.GoAround))
+            if (separation != SeparationStatus.Clear || (!flight.OwnedByApproach && flight.Status == FlightStatus.GoAround))
             {
                 string badge = separation == SeparationStatus.Breach ? "SEP" :
                     separation == SeparationStatus.Warning ? "WARN" : "GA";
