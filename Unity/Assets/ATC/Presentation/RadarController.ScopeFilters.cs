@@ -22,8 +22,8 @@ namespace ATC.Presentation
     {
         private VisualElement scopeFilterPanel;
         private Button scopeFilterButton;
-        private TextField minimumScopeAltitude, maximumScopeAltitude;
-        private Label altitudeFilterMessage;
+        private TextField minimumScopeAltitude, maximumScopeAltitude, beaconBankField;
+        private Label altitudeFilterMessage, beaconBankMessage;
         private readonly Button[] trafficChoices = new Button[3];
         private static readonly (ScopeLayer Layer, string Label)[] ScopeLayers =
         {
@@ -36,6 +36,7 @@ namespace ATC.Presentation
         private readonly Button[] layerChoices = new Button[ScopeLayers.Length];
         private int? scopeFloor, scopeCeiling;
         private ScopeTraffic scopeTraffic;
+        private ulong scopeBeaconBanks;
         private ScopeLayer scopeLayers = ScopeLayer.All;
 
         private void BuildScopeFilters()
@@ -51,8 +52,8 @@ namespace ATC.Presentation
             AddLabel(scopeFilterPanel, "ALTITUDE", 22, 112, 472, 24, 16, Color.white, true);
             AddLabel(scopeFilterPanel, "Minimum ft", 22, 145, 164, 22, 14, Muted);
             AddLabel(scopeFilterPanel, "Maximum ft", 201, 145, 164, 22, 14, Muted);
-            minimumScopeAltitude = AddAltitudeFilterField(22, "No minimum");
-            maximumScopeAltitude = AddAltitudeFilterField(201, "No maximum");
+            minimumScopeAltitude = AddFilterField(22, 172, 167, 10, "No minimum");
+            maximumScopeAltitude = AddFilterField(201, 172, 167, 10, "No maximum");
             AddButton(scopeFilterPanel, "APPLY", 387, 172, 107, 35, ApplyScopeAltitude, 13);
             altitudeFilterMessage = AddLabel(scopeFilterPanel, "", 22, 216, 472, 25, 13, Muted);
 
@@ -68,11 +69,16 @@ namespace ATC.Presentation
                 }, 13);
             }
 
-            AddLabel(scopeFilterPanel, "MAP LAYERS", 22, 358, 472, 26, 16, Color.white, true);
+            AddLabel(scopeFilterPanel, "BEACON CODE BANKS", 22, 345, 472, 24, 16, Color.white, true);
+            beaconBankField = AddFilterField(22, 375, 346, 320, "All banks · e.g. 12, 42");
+            AddButton(scopeFilterPanel, "APPLY", 387, 375, 107, 35, ApplyBeaconBanks, 13);
+            beaconBankMessage = AddLabel(scopeFilterPanel, "", 22, 413, 472, 25, 13, Muted);
+
+            AddLabel(scopeFilterPanel, "MAP LAYERS", 22, 446, 472, 26, 16, Color.white, true);
             for (int i = 0; i < ScopeLayers.Length; i++)
             {
                 var (layer, label) = ScopeLayers[i];
-                int y = 394 + 44 * i;
+                int y = 478 + 39 * i;
                 AddLabel(scopeFilterPanel, label, 22, y, 345, 35, 15, Muted);
                 layerChoices[i] = AddButton(scopeFilterPanel, "", 387, y, 107, 35, () =>
                 {
@@ -80,19 +86,47 @@ namespace ATC.Presentation
                     RefreshScopeFilters();
                 }, 13);
             }
-            AddButton(scopeFilterPanel, "RESET FILTERS", 22, 647, 472, 40, () => ResetScopeFilters(), 13);
+            AddButton(scopeFilterPanel, "RESET FILTERS", 22, 686, 472, 34, () => ResetScopeFilters(), 13);
             ResetScopeFilters();
             ShowScopeFilters(false);
         }
 
-        private TextField AddAltitudeFilterField(int x, string placeholder)
+        private TextField AddFilterField(int x, int y, int width, int maxLength, string placeholder)
         {
-            var field = Place(scopeFilterPanel, new TextField { maxLength = 10 }, x, 172, 167, 35);
+            var field = Place(scopeFilterPanel, new TextField { maxLength = maxLength }, x, y, width, 35);
             field.textEdition.placeholder = placeholder;
             Normalize(field);
             field.AddToClassList("atc-field");
             TrackText(field, 15);
             return field;
+        }
+
+        private void ApplyBeaconBanks()
+        {
+            ulong banks = 0;
+            if (!string.IsNullOrWhiteSpace(beaconBankField.value))
+            {
+                foreach (string entry in beaconBankField.value.Split(','))
+                {
+                    string bank = entry.Trim();
+                    if (bank.Length != 2 || bank[0] < '0' || bank[0] > '7' || bank[1] < '0' || bank[1] > '7')
+                    {
+                        beaconBankMessage.text = "Enter two digits from 0 to 7 per bank, separated by commas.";
+                        beaconBankMessage.style.color = Alert;
+                        return;
+                    }
+                    banks |= 1UL << ((bank[0] - '0') * 8 + bank[1] - '0');
+                }
+            }
+            scopeBeaconBanks = banks;
+            UpdateBeaconBankMessage();
+            RefreshScopeFilters();
+        }
+
+        private void UpdateBeaconBankMessage()
+        {
+            beaconBankMessage.text = scopeBeaconBanks == 0 ? "Showing all beacon banks" : "Filtering by the first two digits of the observed code";
+            beaconBankMessage.style.color = Muted;
         }
 
         private void ApplyScopeAltitude()
@@ -137,10 +171,13 @@ namespace ATC.Presentation
         {
             scopeFloor = scopeCeiling = null;
             scopeTraffic = ScopeTraffic.All;
+            scopeBeaconBanks = 0;
             if (resetLayers) scopeLayers = ScopeLayer.All;
             minimumScopeAltitude.SetValueWithoutNotify("");
             maximumScopeAltitude.SetValueWithoutNotify("");
+            beaconBankField.SetValueWithoutNotify("");
             UpdateAltitudeFilterMessage();
+            UpdateBeaconBankMessage();
             RefreshScopeFilters(updateRadar);
         }
 
@@ -158,7 +195,8 @@ namespace ATC.Presentation
 
         private void RefreshScopeFilters(bool updateRadar = true)
         {
-            bool active = scopeFloor.HasValue || scopeCeiling.HasValue || scopeTraffic != ScopeTraffic.All || scopeLayers != ScopeLayer.All;
+            bool active = scopeFloor.HasValue || scopeCeiling.HasValue || scopeTraffic != ScopeTraffic.All ||
+                scopeBeaconBanks != 0 || scopeLayers != ScopeLayer.All;
             scopeFilterButton.text = active ? "FILTERS ACTIVE" : "SCOPE FILTERS";
             scopeFilterButton.EnableInClassList("selected", active);
             for (int i = 0; i < trafficChoices.Length; i++)
@@ -169,7 +207,7 @@ namespace ATC.Presentation
                 layerChoices[i].text = enabled ? "ON" : "OFF";
                 layerChoices[i].EnableInClassList("selected", enabled);
             }
-            scope.SetFilters(scopeFloor, scopeCeiling, scopeTraffic, scopeLayers);
+            scope.SetFilters(scopeFloor, scopeCeiling, scopeTraffic, scopeBeaconBanks, scopeLayers);
             if (updateRadar && simulation != null) Refresh();
         }
     }

@@ -86,6 +86,7 @@ namespace ATC.Presentation
         private bool filtersDirty;
         private int? altitudeFloor, altitudeCeiling;
         private ScopeTraffic trafficFilter;
+        private ulong beaconBanks;
         private ScopeLayer layers = ScopeLayer.All;
         private ScopeDisplaySettings display = ScopeDisplaySettings.Default;
         private Vector2 preferredLeaderDirection;
@@ -135,12 +136,14 @@ namespace ATC.Presentation
             viewDirty = true;
         }
 
-        public void SetFilters(int? floor, int? ceiling, ScopeTraffic traffic, ScopeLayer visibleLayers)
+        public void SetFilters(int? floor, int? ceiling, ScopeTraffic traffic, ulong banks, ScopeLayer visibleLayers)
         {
-            if (altitudeFloor == floor && altitudeCeiling == ceiling && trafficFilter == traffic && layers == visibleLayers) return;
+            if (altitudeFloor == floor && altitudeCeiling == ceiling && trafficFilter == traffic &&
+                beaconBanks == banks && layers == visibleLayers) return;
             altitudeFloor = floor;
             altitudeCeiling = ceiling;
             trafficFilter = traffic;
+            beaconBanks = banks;
             layers = visibleLayers;
             filtersDirty = viewDirty = true;
         }
@@ -164,7 +167,8 @@ namespace ATC.Presentation
             viewDirty = true;
         }
 
-        private bool TrafficFilterActive => altitudeFloor.HasValue || altitudeCeiling.HasValue || trafficFilter != ScopeTraffic.All;
+        private bool TrafficFilterActive => altitudeFloor.HasValue || altitudeCeiling.HasValue ||
+            trafficFilter != ScopeTraffic.All || beaconBanks != 0;
         private bool LayerOn(ScopeLayer layer) => (layers & layer) != 0 && display.Brightness(layer) > 0;
         private float LeaderGapAdjustment => display.LeaderLength == 0 ? -5 : display.LeaderLength == 2 ? 22 : 0;
 
@@ -715,12 +719,19 @@ namespace ATC.Presentation
             flight.Status != FlightStatus.HoldingShort &&
             (!altitudeFloor.HasValue || flight.Altitude >= altitudeFloor.Value) &&
             (!altitudeCeiling.HasValue || flight.Altitude <= altitudeCeiling.Value) &&
+            (beaconBanks == 0 || MatchesBeaconBank(flight.ObservedBeaconCode)) &&
             (trafficFilter switch
             {
                 ScopeTraffic.Arrivals => flight.DepartureGate == null,
                 ScopeTraffic.Departures => flight.DepartureGate != null,
                 _ => true
             });
+
+        private bool MatchesBeaconBank(string observedCode)
+        {
+            int bank = (observedCode[0] - '0') * 8 + observedCode[1] - '0';
+            return (beaconBanks & (1UL << bank)) != 0;
+        }
 
         private void PlaceTag(Aircraft flight)
         {

@@ -36,7 +36,9 @@ Compact radar tags show callsign, altitude in hundreds of feet, and altitude tre
 
 **Scope Filters** sets an inclusive altitude band in feet and shows all traffic, arrivals, or departures. Leave either altitude field blank for an open limit. The selected aircraft and both aircraft in each separation alert stay visible. The scope shows the visible and total target counts, and flight strips remain available for selecting any flight.
 
-Toggle range rings and bearings, coastline, airport detail, approach and hold fixes, and exit gates independently. The runway, separation links, and the selected aircraft's route remain visible. With approach references off, use the clearance panel to send an arrival direct to a fix. **Reset Filters** restores all traffic and layers. Starting a new shift clears altitude and traffic filters and retains the map display.
+Under **Beacon Code Banks**, enter comma-separated two-digit prefixes such as `12, 42` and choose **Apply**. The scope uses the observed beacon code and combines the bank selection with the altitude and traffic filters. Clear the field and apply to show all banks.
+
+Toggle range rings and bearings, coastline, airport detail, approach and hold fixes, and exit gates independently. The runway, separation links, and the selected aircraft's route remain visible. With approach references off, use the clearance panel to send an arrival direct to a fix. **Reset Filters** restores all traffic and layers. Starting a new shift clears altitude, traffic, and beacon-bank filters and retains the map display.
 
 Use **Display** beneath the radar to set preferred leader direction and length, show up to 12 history dots at 5-, 10-, or 15-second spacing, set the selected aircraft's ground-track projection up to 180 seconds, and dim individual map layers. History uses the scope's most recent minute of samples. A brightness of 0% hides that layer. The projection follows current ground track, and planned routes and separation alerts remain visible independently.
 
