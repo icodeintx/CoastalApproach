@@ -589,6 +589,10 @@ namespace ATC.Presentation
             Fill(RightHud, ScopeBackground);
             Text(17, 14, 235, 24, "SECTOR 01 / APPROACH", headingStyle, cyan);
             Text(17, 39, 236, 20, LayerOn(ScopeLayer.RangeRings) ? "NORTH UP · 10 NM RINGS" : "NORTH UP", tagData, muted);
+            DrawBeaconSymbol(new Vector2(275, 44), muted, true);
+            Text(288, 34, 81, 20, "MATCHED", tagData, muted);
+            DrawBeaconSymbol(new Vector2(384, 44), muted, false);
+            Text(398, 34, 103, 20, "UNMATCHED", tagData, muted);
             string traffic = TrafficFilterActive ? $"SHOWN {scopeTargets.Count:00}/{radarTargetCount:00}" : $"ACTIVE  {scopeTargets.Count:00}";
             Text(628, 14, 208, 24, $"{traffic}    FINAL  {approachCount:00}", tagData, cyan);
             int conflicts = simulation.Conflicts.Count;
@@ -1124,8 +1128,25 @@ namespace ATC.Presentation
                 Line(right + Vector2.up * 6, right + Vector2.down * 6, cyan, 2);
             }
             if (simulation.GetSeparationStatus(flight) != SeparationStatus.Clear) DrawFixSymbol(point, color, 8);
-            Fill(new Rect(point.x - 4, point.y - 4, 8, 8), color);
-            Fill(new Rect(point.x - 2, point.y - 2, 4, 4), ScopeBackground);
+            DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
+            if (simulation.IsIdentActive(flight))
+            {
+                const float inner = 11, outer = 18;
+                Line(point + Vector2.up * inner, point + Vector2.up * outer, cyan, 2);
+                Line(point + Vector2.down * inner, point + Vector2.down * outer, cyan, 2);
+                Line(point + Vector2.left * inner, point + Vector2.left * outer, cyan, 2);
+                Line(point + Vector2.right * inner, point + Vector2.right * outer, cyan, 2);
+            }
+        }
+
+        private void DrawBeaconSymbol(Vector2 point, Color color, bool matched)
+        {
+            if (matched)
+            {
+                Fill(new Rect(point.x - 4, point.y - 4, 8, 8), color);
+                Fill(new Rect(point.x - 2, point.y - 2, 4, 4), ScopeBackground);
+            }
+            else Circle(point, 5, color);
         }
 
         private Color TargetColor(Aircraft flight) => simulation.GetSeparationStatus(flight) switch

@@ -213,6 +213,7 @@ namespace ATC.Presentation
                 () => Report(simulation.ResumeDepartureRoute(selection.Flight.Callsign)), 13);
             feedback = AddLabel(sidebar, "", 18, 443, 482, 56, 14, Amber, wrap: true);
             guidance = AddLabel(sidebar, "", 18, 508, 482, 73, 15, Cyan, wrap: true);
+            BuildBeaconControls(sidebar);
             holdControls = Place(sidebar, new VisualElement(), 18, 581, 482, 32);
             AddLabel(holdControls, "HOLD FT", 0, 0, 85, 32, 13, Muted, true);
             holdAltitudeField = Place(holdControls, new TextField { maxLength = 8 }, 87, 0, 82, 32);
@@ -442,6 +443,7 @@ namespace ATC.Presentation
                 $"CLEARANCE   /   {flight.Callsign} · {flight.Performance.Name.ToUpperInvariant()}";
             groundReadout.text = flight == null ? "" :
                 $"GROUND TRACK {Math.Round(flight.GroundTrack) % 360:000}°    ·    GROUND SPEED {flight.GroundSpeed:0} KT";
+            RefreshBeaconControls(flight);
             RefreshTraffic();
 
             currentValues[0].text = flight == null ? "—" : $"{Math.Round(flight.Heading) % 360:000}°";
@@ -715,6 +717,7 @@ namespace ATC.Presentation
         {
             selection.Set(flight);
             draft.Load(flight);
+            beaconEntry.SetValueWithoutNotify(flight?.AssignedBeaconCode ?? "");
             vectorFields[0].SetValueWithoutNotify(draft.Heading);
             vectorFields[1].SetValueWithoutNotify(draft.Altitude);
             vectorFields[2].SetValueWithoutNotify(draft.Speed);

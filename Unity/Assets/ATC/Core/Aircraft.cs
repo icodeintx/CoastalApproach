@@ -53,20 +53,28 @@ namespace ATC.Core
         public bool IsActive => IsAirborne || Status == FlightStatus.HoldingShort || Status == FlightStatus.TakingOff;
         public bool CanVector => IsAirborne && (DepartureGate == null || InitialClimbComplete);
         public IReadOnlyList<Position> Trail { get; }
+        public bool HasFlightPlan { get; }
+        public string ObservedBeaconCode { get; internal set; } = "1200";
+        public string AssignedBeaconCode { get; internal set; }
+        public bool BeaconChangePending => BeaconReplyTick != 0;
+        public bool FlightPlanMatched => HasFlightPlan && AssignedBeaconCode != null && AssignedBeaconCode == ObservedBeaconCode;
+        internal long BeaconReplyTick { get; set; }
+        internal long IdentUntilTick { get; set; }
         private double trailElapsed;
 
         public Aircraft(string callsign, Position position, double heading, double altitude, double speed,
-            AircraftPerformance performance = null) : this(callsign, position, heading, altitude, speed, performance, null)
+            AircraftPerformance performance = null, bool hasFlightPlan = true)
+            : this(callsign, position, heading, altitude, speed, performance, null, hasFlightPlan)
         {
         }
 
         internal Aircraft(string callsign, ExitGate gate, AircraftPerformance performance)
-            : this(callsign, new Position(-0.75, 0), 180, 0, 0, performance, gate)
+            : this(callsign, new Position(-0.75, 0), 180, 0, 0, performance, gate, true)
         {
         }
 
         private Aircraft(string callsign, Position position, double heading, double altitude, double speed,
-            AircraftPerformance performance, ExitGate gate)
+            AircraftPerformance performance, ExitGate gate, bool hasFlightPlan)
         {
             if (string.IsNullOrWhiteSpace(callsign)) throw new ArgumentException("Callsign required.", nameof(callsign));
             if (!Navigation.IsFinite(position.East) || !Navigation.IsFinite(position.North) ||
@@ -75,6 +83,7 @@ namespace ATC.Core
                 throw new ArgumentOutOfRangeException(nameof(position), "Invalid initial aircraft state.");
             Callsign = callsign; Position = position;
             Performance = performance ?? AircraftPerformance.Medium;
+            HasFlightPlan = hasFlightPlan;
             DepartureGate = gate;
             Heading = TargetHeading = Navigation.Normalize(heading);
             Altitude = TargetAltitude = altitude;

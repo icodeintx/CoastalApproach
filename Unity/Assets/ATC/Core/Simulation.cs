@@ -49,7 +49,7 @@ namespace ATC.Core
     public enum SeparationStatus { Clear, Warning, Breach }
     public enum RunwayStatus { Clear, Occupied, Spacing, Closed }
 
-    public sealed class Simulation
+    public sealed partial class Simulation
     {
         public const double StepSeconds = 0.1;
         public const double SectorHalfWidthNm = 30;
@@ -165,7 +165,11 @@ namespace ATC.Core
                 aircraft.Select(a => a.Callsign).Distinct(StringComparer.OrdinalIgnoreCase).Count() != aircraft.Count)
                 throw new ArgumentException("Provide nonempty flights with unique callsigns.", nameof(flights));
             aircraftView = aircraft.AsReadOnly();
-            foreach (Aircraft flight in aircraft) flight.SetWind(Wind);
+            foreach (Aircraft flight in aircraft)
+            {
+                flight.SetWind(Wind);
+                InitializeBeacon(flight);
+            }
             Log("Sector open. Select an aircraft and issue a clearance.");
             UpdateRunwayClosure();
             DetectSeparation();
@@ -490,6 +494,7 @@ namespace ATC.Core
                 foreach (Aircraft flight in aircraft)
                 {
                     bool active = flight.IsActive;
+                    ReceiveBeaconReply(flight);
                     bool rolling = flight.Status == FlightStatus.TakingOff;
                     ApproachFix fix = flight.DirectFix;
                     bool wasGoingAround = flight.Status == FlightStatus.GoAround;
@@ -580,6 +585,7 @@ namespace ATC.Core
                 }
 
                 entry.Flight.CheckInSeconds = ElapsedSeconds;
+                InitializeBeacon(entry.Flight);
                 aircraft.Add(entry.Flight);
                 pending.RemoveAt(i);
                 Log($"{entry.Flight.Callsign} checked in via {entry.Gate} at {entry.Flight.Altitude:0} ft.");
@@ -594,6 +600,7 @@ namespace ATC.Core
                 pendingDepartures.RemoveAt(0);
                 entry.Flight.CheckInSeconds = ElapsedSeconds;
                 entry.Flight.SetHoldingRunway(ActiveRunway);
+                InitializeBeacon(entry.Flight);
                 aircraft.Add(entry.Flight);
                 Log($"{entry.Flight.Callsign} holding short RWY{ActiveRunway.Designator()} for {entry.Gate}.");
             }
@@ -648,10 +655,10 @@ namespace ATC.Core
         public ShiftCheckpoint CreateCheckpoint(int seed) => new ShiftCheckpoint(seed, ticks, commands.ToArray(), Wind, Closure);
 
         private void Record(ShiftCommandKind kind, Aircraft flight, double heading = 0, double altitude = 0,
-            double speed = 0, string fix = null)
+            double speed = 0, string fix = null, string beaconCode = null)
         {
             if (recordsCommands)
-                commands.Add(new ShiftCommand(ticks, kind, flight.Callsign, heading, altitude, speed, fix));
+                commands.Add(new ShiftCommand(ticks, kind, flight.Callsign, heading, altitude, speed, fix, beaconCode: beaconCode));
         }
 
         private void Log(string message)

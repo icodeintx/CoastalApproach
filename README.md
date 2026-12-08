@@ -44,6 +44,12 @@ Enter a name and select **Save** to store the display controls and map-layer vis
 
 Press **Q** or choose **Quick Look** to see a read-only list of traffic shown by the scope filters. Click a row, target, or tag to inspect current and assigned flight data. **Dwell** shows a temporary readout below the scope after you hover over a target or tag for half a second, even while paused. Both keep the current clearance selection, tag positions, and leader lines in place. Press **Q** or **Esc** to close Quick Look.
 
+### Beacon codes and IDENT
+
+Squares mark targets matched to a flight plan. Circles mark unmatched targets. The clearance panel and Quick Look show the observed beacon code and match status. Flights with a plan check in on a unique code. Unfiled arrivals initially show 1200.
+
+Select an aircraft, enter four digits from 0 to 7, and choose **Squawk** to assign a discrete code. Codes ending in 00 and codes already used by another active aircraft are rejected. The new code appears after a two-second simulated reply. **IDENT** adds cyan ticks around that target for 15 simulation seconds, including when you select a different aircraft. The change and IDENT timer pause with the shift and are restored by saved-shift replay.
+
 A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. Both aircraft have outlined target symbols and tags, including when neither is selected.
 
 In **Options → Separation warning look-ahead**, choose **Off** or 15–180 seconds in 15-second steps. The default is 90 seconds of simulation time. Forecasts update as aircraft move and when you change a clearance or the look-ahead while paused. They use wind-adjusted ground velocity, assigned climbs and descents through level-off, and a glide-slope descent based on ground progress on final. Switching warnings off keeps breach indications and penalties active.
@@ -63,7 +69,7 @@ Each scenario and difficulty keeps its own best score, completed and clean shift
 
 The debrief shows elapsed time, score by category, landings, successful handoffs, exits, go-arounds, separation events, and entry holds. The per-aircraft table includes check-in and finish times, time in sector, and each aircraft's go-arounds and separation events. Progress is stored in versioned local JSON at `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Coastal Approach\progress.json` with a backup.
 
-Scenario files live in [Scenarios](Unity/Assets/ATC/Presentation/Resources/Scenarios). Version 1 requires a scenario ID, display name, advance notice in seconds, and an arrivals array. Each entry specifies its callsign, gate, scheduled seconds, position east and north of runway 18 in NM, heading in degrees, altitude in feet, and speed in knots. Optional `jitterNm` bounds the seeded position variation on each axis. Optional `performance` accepts `light`, `medium`, or `heavy` and defaults to Medium. The loader rejects invalid entries, duplicate callsigns, and unsafe initial entry spacing.
+Scenario files live in [Scenarios](Unity/Assets/ATC/Presentation/Resources/Scenarios). Version 1 requires a scenario ID, display name, advance notice in seconds, and an arrivals array. Each entry specifies its callsign, gate, scheduled seconds, position east and north of runway 18 in NM, heading in degrees, altitude in feet, and speed in knots. Optional `jitterNm` bounds the seeded position variation on each axis. Optional `performance` accepts `light`, `medium`, or `heavy` and defaults to Medium. Use `"hasFlightPlan": false` for an unfiled arrival, as with TERN7 in Busy Bay. The loader rejects invalid entries, duplicate callsigns, and unsafe initial entry spacing.
 
 Scenarios can also include a `departures` array. Each departure has a `callsign`, a hold-short ready time in `atSeconds`, an `exitGate` of `WEST OUT`, `SOUTH OUT`, or `EAST OUT`, and an optional `performance` profile.
 

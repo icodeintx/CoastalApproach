@@ -2,6 +2,57 @@ using ATC.Core;
 
 var checks = new (string Name, Action Run)[]
 {
+    ("Discrete beacon codes are unique and correlation follows the simulated reply", () =>
+    {
+        var filed = new Aircraft("FILED", new Position(0, 10), 180, 3000, 180);
+        var other = new Aircraft("OTHER", new Position(10, 10), 180, 4000, 180);
+        var unfiled = new Aircraft("UNFILED", new Position(-10, 10), 180, 5000, 180, hasFlightPlan: false);
+        var s = new Simulation(new[] { filed, other, unfiled });
+        string old = filed.ObservedBeaconCode;
+        True(filed.FlightPlanMatched && other.FlightPlanMatched && old != other.ObservedBeaconCode);
+        True(unfiled.ObservedBeaconCode == "1200" && !unfiled.FlightPlanMatched);
+        True(!s.AssignBeaconCode(filed.Callsign, "4281").Accepted);
+        True(!s.AssignBeaconCode(filed.Callsign, "4200").Accepted);
+        True(!s.AssignBeaconCode(filed.Callsign, other.ObservedBeaconCode).Accepted);
+        True(s.AssignBeaconCode(filed.Callsign, "0456").Accepted);
+        True(filed.BeaconChangePending && !filed.FlightPlanMatched && filed.ObservedBeaconCode == old);
+        True(!s.AssignBeaconCode(other.Callsign, old).Accepted);
+        True(!s.AssignBeaconCode(other.Callsign, "0456").Accepted);
+        s.Advance(Simulation.BeaconReplySeconds);
+        True(!filed.BeaconChangePending && filed.FlightPlanMatched && filed.ObservedBeaconCode == "0456");
+        True(s.AssignBeaconCode(unfiled.Callsign, old).Accepted);
+        s.Advance(Simulation.BeaconReplySeconds);
+        True(unfiled.ObservedBeaconCode == old && !unfiled.FlightPlanMatched);
+    }),
+    ("Beacon changes and IDENT replay through a saved checkpoint and respect simulation time", () =>
+    {
+        var scenario = ScenarioJson.Parse("""
+            {"version":1,"id":"beacon-check","name":"Beacon check","advanceNoticeSeconds":10,"arrivals":[
+            {"callsign":"FILED","atSeconds":0,"gate":"N","eastNm":0,"northNm":18,"heading":180,"altitudeFt":3000,"speedKt":180},
+            {"callsign":"UNFILED","hasFlightPlan":false,"atSeconds":0,"gate":"N","eastNm":10,"northNm":18,"heading":180,"altitudeFt":3000,"speedKt":180}
+            ]}
+            """);
+        var model = scenario.CreateSimulation(42);
+        var flight = model.Find("FILED");
+        True(flight.FlightPlanMatched && !model.Find("UNFILED").HasFlightPlan);
+        True(!model.RequestIdent("MISSING").Accepted);
+        True(model.AssignBeaconCode("FILED", "0456").Accepted && model.RequestIdent("UNFILED").Accepted);
+        model.Advance(1);
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, model.CreateCheckpoint(42));
+        saved.Position = 0;
+        var checkpoint = (ShiftCheckpoint)serializer.ReadObject(saved)!;
+        var replay = checkpoint.Restore(scenario, ShiftDifficulty.Standard);
+        True(replay.Paused && replay.Find("FILED").BeaconChangePending);
+        True(replay.IsIdentActive(replay.Find("UNFILED")) && !replay.Find("UNFILED").FlightPlanMatched);
+        replay.Advance(Simulation.IdentSeconds);
+        True(replay.IsIdentActive(replay.Find("UNFILED")));
+        replay.Paused = false;
+        replay.Advance(Simulation.IdentSeconds - 1);
+        True(!replay.IsIdentActive(replay.Find("UNFILED")));
+        True(replay.Find("FILED").FlightPlanMatched && replay.Find("FILED").ObservedBeaconCode == "0456");
+    }),
     ("Cardinal headings and knots-to-NM conversion", () =>
     {
         foreach (var (h, east, north) in new[] { (0, 0, 1), (90, 1, 0), (180, 0, -1), (270, -1, 0) })

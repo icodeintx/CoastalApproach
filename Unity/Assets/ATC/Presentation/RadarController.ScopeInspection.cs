@@ -11,7 +11,7 @@ namespace ATC.Presentation
         private VisualElement quickLookPanel;
         private ScrollView quickLookList;
         private Button quickLookButton, dwellButton;
-        private Label quickLookSummary, quickLookTitle, quickLookCurrent, quickLookAssigned;
+        private Label quickLookSummary, quickLookTitle, quickLookCurrent, quickLookAssigned, quickLookBeacon;
         private Label dwellTitle, dwellCurrent;
         private readonly List<Aircraft> quickLookFlights = new List<Aircraft>();
         private readonly List<(Button Button, Label[] Cells)> quickLookRows = new List<(Button, Label[])>();
@@ -35,26 +35,28 @@ namespace ATC.Presentation
             AddLabel(quickLookPanel, "QUICK LOOK", 22, 17, 345, 35, 23, Cyan, true);
             AddButton(quickLookPanel, "DONE", 395, 18, 99, 34, () => SetQuickLook(false), 13);
             quickLookSummary = AddLabel(quickLookPanel, "", 22, 60, 472, 25, 14, Muted);
-            var readout = Place(quickLookPanel, new VisualElement(), 22, 96, 472, 100);
+            var readout = Place(quickLookPanel, new VisualElement(), 22, 96, 472, 115);
             readout.style.backgroundColor = Background;
             quickLookTitle = AddLabel(readout, "", 11, 6, 450, 28, 16, Cyan, true);
             quickLookCurrent = AddLabel(readout, "", 11, 35, 450, 24, 14, Color.white);
             quickLookAssigned = AddLabel(readout, "", 11, 63, 450, 23, 13, Muted);
+            quickLookBeacon = AddLabel(readout, "", 11, 87, 450, 22, 13, Cyan);
 
-            var headings = Place(quickLookPanel, new VisualElement(), 22, 217, 452, 25);
-            AddQuickLookColumns(headings, "CALLSIGN", "ALT FT", "TRK", "GS KT", "STATUS");
-            quickLookList = Place(quickLookPanel, new ScrollView(ScrollViewMode.Vertical), 22, 247, 472, 471);
+            var headings = Place(quickLookPanel, new VisualElement(), 22, 229, 452, 25);
+            AddQuickLookColumns(headings, "CALLSIGN", "ALT FT", "TRK", "GS KT", "PLAN", "STATUS");
+            quickLookList = Place(quickLookPanel, new ScrollView(ScrollViewMode.Vertical), 22, 259, 472, 459);
             quickLookList.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             SetVisible(quickLookPanel, false);
         }
 
         private Label[] AddQuickLookColumns(VisualElement row, params string[] names) => new[]
         {
-            AddLabel(row, names[0], 10, 0, 103, 28, 13, Cyan, true),
-            AddLabel(row, names[1], 116, 0, 66, 28, 13, Muted),
-            AddLabel(row, names[2], 187, 0, 58, 28, 13, Muted),
-            AddLabel(row, names[3], 248, 0, 62, 28, 13, Muted),
-            AddLabel(row, names[4], 313, 0, 133, 28, 13, Muted)
+            AddLabel(row, names[0], 10, 0, 88, 28, 13, Cyan, true),
+            AddLabel(row, names[1], 102, 0, 61, 28, 13, Muted),
+            AddLabel(row, names[2], 164, 0, 48, 28, 13, Muted),
+            AddLabel(row, names[3], 216, 0, 50, 28, 13, Muted),
+            AddLabel(row, names[4], 268, 0, 79, 28, 13, Muted),
+            AddLabel(row, names[5], 350, 0, 103, 28, 13, Muted)
         };
 
         private void ToggleQuickLook() => SetQuickLook(!quickLookOpen);
@@ -105,6 +107,7 @@ namespace ATC.Presentation
             quickLookCurrent.text = quickLookFlight == null ? "" : InspectionMotion(quickLookFlight);
             quickLookAssigned.text = quickLookFlight == null ? "" :
                 $"ASSIGNED   {InspectionBearing(quickLookFlight.TargetHeading)}   {quickLookFlight.TargetAltitude:N0} FT   {quickLookFlight.TargetSpeed:0} KT IAS";
+            quickLookBeacon.text = quickLookFlight == null ? "" : $"BEACON   {BeaconCaption(quickLookFlight)}";
 
             while (quickLookRows.Count < quickLookFlights.Count)
             {
@@ -115,7 +118,7 @@ namespace ATC.Presentation
                 row.style.height = 28;
                 row.style.flexShrink = 0;
                 row.style.marginBottom = 3;
-                Label[] cells = AddQuickLookColumns(row, "", "", "", "", "");
+                Label[] cells = AddQuickLookColumns(row, "", "", "", "", "", "");
                 quickLookList.Add(row);
                 quickLookRows.Add((row, cells));
             }
@@ -130,9 +133,11 @@ namespace ATC.Presentation
                 cells[1].text = $"{entry.Altitude:N0}";
                 cells[2].text = InspectionBearing(entry.GroundTrack);
                 cells[3].text = $"{entry.GroundSpeed:0}";
+                cells[4].text = entry.FlightPlanMatched ? "Matched" : "Unmatched";
+                cells[4].style.color = entry.FlightPlanMatched ? Muted : Amber;
                 string alert = InspectionAlert(entry);
-                cells[4].text = alert.Length == 0 ? DescribeFlightIntent(entry) : alert;
-                cells[4].style.color = InspectionColor(entry);
+                cells[5].text = alert.Length == 0 ? DescribeFlightIntent(entry) : alert;
+                cells[5].style.color = InspectionColor(entry);
                 button.EnableInClassList("selected", entry == quickLookFlight);
             }
         }

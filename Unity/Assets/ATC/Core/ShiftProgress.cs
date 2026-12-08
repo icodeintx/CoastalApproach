@@ -7,7 +7,7 @@ using System.Runtime.Serialization.Json;
 
 namespace ATC.Core
 {
-    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold }
+    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold, BeaconCode, Ident }
 
     [DataContract]
     public sealed class ShiftCommand
@@ -20,9 +20,10 @@ namespace ATC.Core
         [DataMember] public double Speed { get; private set; }
         [DataMember(EmitDefaultValue = false)] public string Fix { get; private set; }
         [DataMember(EmitDefaultValue = false)] public RunwayEnd Runway { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public string BeaconCode { get; private set; }
 
         internal ShiftCommand(long tick, ShiftCommandKind kind, string callsign, double heading,
-            double altitude, double speed, string fix, RunwayEnd runway = default)
+            double altitude, double speed, string fix, RunwayEnd runway = default, string beaconCode = null)
         {
             Tick = tick;
             Kind = kind;
@@ -32,6 +33,7 @@ namespace ATC.Core
             Speed = speed;
             Fix = fix;
             Runway = runway;
+            BeaconCode = beaconCode;
         }
 
         internal CommandResult Apply(Simulation model) => Kind switch
@@ -46,6 +48,8 @@ namespace ATC.Core
             ShiftCommandKind.RunwayChange => model.ChangeRunway(Runway),
             ShiftCommandKind.Hold => model.ClearHold(Callsign, Fix, Altitude),
             ShiftCommandKind.ReleaseHold => model.ReleaseHold(Callsign),
+            ShiftCommandKind.BeaconCode => model.AssignBeaconCode(Callsign, BeaconCode),
+            ShiftCommandKind.Ident => model.RequestIdent(Callsign),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
     }
@@ -90,6 +94,7 @@ namespace ATC.Core
                         ? !Enum.IsDefined(typeof(RunwayEnd), command.Runway)
                         : string.IsNullOrWhiteSpace(command.Callsign) || command.Callsign.Length > 12) ||
                     !Enum.IsDefined(typeof(ShiftCommandKind), command.Kind) ||
+                    (command.Kind == ShiftCommandKind.BeaconCode && !Simulation.IsDiscreteBeaconCode(command.BeaconCode)) ||
                     !Navigation.IsFinite(command.Heading) || !Navigation.IsFinite(command.Altitude) ||
                     !Navigation.IsFinite(command.Speed))
                     throw new FormatException("The saved shift contains an invalid clearance.");
