@@ -56,7 +56,8 @@ namespace ATC.Core
         public bool IsActive => IsAirborne || Status == FlightStatus.HoldingShort || Status == FlightStatus.TakingOff;
         public bool CanVector => IsAirborne && (DepartureGate == null || InitialClimbComplete);
         public IReadOnlyList<Position> Trail { get; }
-        public bool HasFlightPlan { get; }
+        public FlightPlan Plan { get; internal set; }
+        public bool HasFlightPlan => Plan != null;
         public TrackOwner Owner { get; internal set; }
         public bool OwnedByApproach => Owner == TrackOwner.Approach;
         public bool TrackTerminated { get; internal set; }
@@ -97,7 +98,7 @@ namespace ATC.Core
                 throw new ArgumentOutOfRangeException(nameof(position), "Invalid initial aircraft state.");
             Callsign = callsign; Position = position;
             Performance = performance ?? AircraftPerformance.Medium;
-            HasFlightPlan = hasFlightPlan;
+            Plan = hasFlightPlan ? FlightPlan.FiledWithoutDetails : null;
             DepartureGate = gate;
             Heading = TargetHeading = Navigation.Normalize(heading);
             Altitude = TargetAltitude = altitude;

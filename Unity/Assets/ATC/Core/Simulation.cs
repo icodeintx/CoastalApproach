@@ -744,11 +744,12 @@ namespace ATC.Core
         public ShiftCheckpoint CreateCheckpoint(int seed) => new ShiftCheckpoint(seed, ticks, commands.ToArray(), Wind, Closure);
 
         private void Record(ShiftCommandKind kind, Aircraft flight, double heading = 0, double altitude = 0,
-            double speed = 0, string fix = null, string beaconCode = null, TrackOwner? handoffPosition = null)
+            double speed = 0, string fix = null, string beaconCode = null, TrackOwner? handoffPosition = null,
+            FlightPlan plan = null)
         {
             if (recordsCommands)
                 commands.Add(new ShiftCommand(ticks, kind, flight.Callsign, heading, altitude, speed, fix,
-                    beaconCode: beaconCode, handoffPosition: handoffPosition));
+                    beaconCode: beaconCode, handoffPosition: handoffPosition, plan: plan));
         }
 
         private void Log(string message)

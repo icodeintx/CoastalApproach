@@ -44,6 +44,57 @@ var checks = new (string Name, Action Run)[]
         restored = sim.CreateCheckpoint(42).Restore(scenario, ShiftDifficulty.Standard).Find("APP");
         True(restored.OwnedByApproach && !restored.TrackTerminated && restored.TargetAltitude == 5000);
     }),
+    ("Flight-plan filing and amendment preserve clearances and replay beacon correlation", () =>
+    {
+        var definition = new ScenarioDefinition("flight-plans", "Flight Plans", 30, new[]
+        {
+            new ScenarioArrival("NEW", 0, "WEST", new Position(-10, 15), 90, 5500, 180, hasFlightPlan: false),
+            new ScenarioArrival("FILED", 0, "EAST", new Position(20, 15), 270, 7500, 180),
+            new ScenarioArrival("OTHER", 0, "SOUTH", new Position(0, -10), 0, 6500, 180, inboundHandoff: true)
+        });
+        var sim = definition.CreateSimulation(42);
+        var track = sim.Find("NEW");
+        var filed = sim.Find("FILED");
+        string existingCode = filed.AssignedBeaconCode;
+        True(!track.HasFlightPlan && track.ObservedBeaconCode == "1200");
+        True(!sim.SaveFlightPlan("NEW", "XX", "KBAY", "DCT", 5000).Accepted);
+        True(!sim.SaveFlightPlan("NEW", "KDAL", "KBAY", "DCT @", 5000).Accepted);
+        True(!sim.SaveFlightPlan("NEW", "KDAL", "KBAY", "DCT", 5050).Accepted);
+        True(!sim.SaveFlightPlan("OTHER", "KDAL", "KBAY", "DCT", 5000).Accepted);
+        True(track.AssignedBeaconCode == null && !track.HasFlightPlan);
+        True(sim.ClearDirect("NEW", "HARBX").Accepted);
+        True(sim.SaveFlightPlan("NEW", " kdal ", "kbay", "dct\n harbx", 5000).Accepted);
+        string? assigned = track.AssignedBeaconCode;
+        True(track.HasFlightPlan && Simulation.IsDiscreteBeaconCode(assigned) && assigned != existingCode);
+        True(track.BeaconChangePending && !track.FlightPlanMatched && track.ObservedBeaconCode == "1200");
+        True(track.Plan.Origin == "KDAL" && track.Plan.Route == "DCT HARBX" &&
+            track.TargetAltitude == 5500 && track.DirectFix.Name == "HARBX");
+        True(sim.SaveFlightPlan("FILED", "KAUS", "KBAY", "DCT", 6600).Accepted &&
+            filed.AssignedBeaconCode == existingCode && filed.FlightPlanMatched);
+        sim.Advance(Simulation.BeaconReplySeconds);
+        True(track.FlightPlanMatched && track.ObservedBeaconCode == assigned);
+        True(sim.SaveFlightPlan("NEW", "KDAL", "KSEA", "DCT INLET", 7200).Accepted);
+        True(track.FlightPlanMatched && track.AssignedBeaconCode == assigned && !track.BeaconChangePending &&
+            track.TargetAltitude == 5500 && track.DirectFix.Name == "HARBX");
+
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var restored = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(definition, ShiftDifficulty.Standard).Find("NEW");
+        True(restored.Plan.Destination == "KSEA" && restored.Plan.RequestedAltitude == 7200 &&
+            restored.FlightPlanMatched && restored.AssignedBeaconCode == assigned && restored.DirectFix.Name == "HARBX");
+    }),
+    ("Filing an unowned track with a correlated squawk preserves its code and ownership", () =>
+    {
+        var track = new Aircraft("FREE", new Position(0, 15), 180, 3000, 180, hasFlightPlan: false, owner: TrackOwner.Unowned);
+        var sim = new Simulation(new[] { track });
+        True(sim.AssignBeaconCode("FREE", "0456").Accepted);
+        sim.Advance(Simulation.BeaconReplySeconds);
+        True(!track.FlightPlanMatched);
+        True(sim.SaveFlightPlan("FREE", "KDAL", "KBAY", "DCT", 3000).Accepted);
+        True(track.FlightPlanMatched && !track.BeaconChangePending && track.Owner == TrackOwner.Unowned);
+    }),
     ("Discrete beacon codes are unique and correlation follows the simulated reply", () =>
     {
         var filed = new Aircraft("FILED", new Position(0, 10), 180, 3000, 180);

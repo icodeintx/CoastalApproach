@@ -162,6 +162,7 @@ namespace ATC.Presentation
             SetVisible(scopeFilterPanel, show);
             if (show)
             {
+                CloseFlightPlan();
                 SetQuickLook(false);
                 ShowScopeDisplay(false);
             }

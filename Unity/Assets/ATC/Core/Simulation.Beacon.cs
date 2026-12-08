@@ -64,17 +64,21 @@ namespace ATC.Core
             flight.AssignedBeaconCode = null;
             flight.BeaconReplyTick = flight.IdentUntilTick = 0;
             if (!flight.HasFlightPlan || !flight.IsActive) return;
+            string code = FindAvailableBeaconCode(flight);
+            if (code != null) flight.AssignedBeaconCode = flight.ObservedBeaconCode = code;
+        }
 
+        private string FindAvailableBeaconCode(Aircraft flight)
+        {
             for (int i = 0; i < BeaconCodeCount; i++)
             {
                 int candidate = nextBeaconCode;
                 nextBeaconCode = (nextBeaconCode + 1) % BeaconCodeCount;
                 if ((candidate & 63) == 0) continue;
                 string code = Convert.ToString(candidate, 8).PadLeft(4, '0');
-                if (BeaconCodeInUse(code, flight)) continue;
-                flight.AssignedBeaconCode = flight.ObservedBeaconCode = code;
-                return;
+                if (!BeaconCodeInUse(code, flight)) return code;
             }
+            return null;
         }
 
         private void ReceiveBeaconReply(Aircraft flight)

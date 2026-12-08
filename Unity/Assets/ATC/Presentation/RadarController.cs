@@ -112,6 +112,7 @@ namespace ATC.Presentation
             BuildScopeFilters();
             BuildScopeDisplay();
             BuildScopeInspection();
+            BuildFlightPlanEditor();
             BuildOverlay();
             BuildShiftMenus();
             BuildOptions();
@@ -221,6 +222,7 @@ namespace ATC.Presentation
             resumeDepartureButton = AddButton(sidebar, "RESUME EXIT ROUTE", 111, 405, 258, 31,
                 () => Report(simulation.ResumeDepartureRoute(selection.Flight.Callsign)), 13);
             feedback = AddLabel(sidebar, "", 18, 443, 482, 56, 14, Amber, wrap: true);
+            openFlightPlanButton = AddButton(sidebar, "", 371, 443, 129, 30, OpenFlightPlan, 12);
             guidance = AddLabel(sidebar, "", 18, 508, 482, 73, 15, Cyan, wrap: true);
             BuildBeaconControls(sidebar);
             holdControls = Place(sidebar, new VisualElement(), 18, 581, 482, 32);
@@ -494,6 +496,7 @@ namespace ATC.Presentation
             groundReadout.text = flight == null ? "" :
                 $"{RadarScope.OwnerAbbreviation(flight.Owner)}  ·  TRK {Math.Round(flight.GroundTrack) % 360:000}°  ·  GS {flight.GroundSpeed:0} KT";
             RefreshBeaconControls(flight);
+            RefreshFlightPlanControls();
             RefreshTraffic();
 
             currentValues[0].text = flight == null ? "—" : $"{Math.Round(flight.Heading) % 360:000}°";
@@ -666,6 +669,7 @@ namespace ATC.Presentation
         private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None)
         {
             readbacks.Cancel();
+            CloseFlightPlan();
             SetQuickLook(false);
             ClearDwell();
             ShowScopeFilters(false);
@@ -712,6 +716,7 @@ namespace ATC.Presentation
         {
             SaveActiveCheckpoint();
             readbacks.Cancel();
+            CloseFlightPlan();
             SetQuickLook(false);
             ClearDwell();
             ShowScopeFilters(false);
@@ -795,7 +800,7 @@ namespace ATC.Presentation
 
         private void Select(Aircraft flight)
         {
-            if (flight == null || selection.Flight == flight) return;
+            if (flight == null || selection.Flight == flight || flightPlanSubject != null) return;
             ResetSelection(flight);
             if (lesson?.Current == TrainingLesson.Step.Select) lesson.Advance();
             SetFeedback($"{flight.Callsign} selected.", true);
@@ -853,7 +858,7 @@ namespace ATC.Presentation
 
         private void IssueDirect(string fix)
         {
-            if (operationsLesson != null || selection.Flight?.IsActive != true ||
+            if (flightPlanSubject != null || operationsLesson != null || selection.Flight?.IsActive != true ||
                 (lesson != null && lesson.Current != TrainingLesson.Step.Direct)) return;
             if (lesson != null && fix != "HARBX")
             {
@@ -980,6 +985,11 @@ namespace ATC.Presentation
         {
             if (input.keyCode == KeyCode.F11 && !Application.isEditor) ToggleFullscreen();
             else if (input.keyCode == KeyCode.Escape && options.style.display.value == DisplayStyle.Flex) ShowOptions(false);
+            else if (flightPlanSubject != null)
+            {
+                if (input.keyCode != KeyCode.Escape) return;
+                CloseFlightPlan();
+            }
             else if (scopeFilterPanel.style.display.value == DisplayStyle.Flex ||
                 scopeDisplayPanel.style.display.value == DisplayStyle.Flex)
             {

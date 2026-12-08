@@ -11,7 +11,7 @@ namespace ATC.Core
     {
         Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold,
         BeaconCode, Ident, AcquireTrack, OfferTrackHandoff, AcceptTrackHandoff, CancelTrackHandoff, ReceiveTrackHandoff,
-        PointOutTrack, TerminateTrack
+        PointOutTrack, TerminateTrack, SaveFlightPlan
     }
 
     [DataContract]
@@ -27,10 +27,11 @@ namespace ATC.Core
         [DataMember(EmitDefaultValue = false)] public RunwayEnd Runway { get; private set; }
         [DataMember(EmitDefaultValue = false)] public string BeaconCode { get; private set; }
         [DataMember(EmitDefaultValue = false)] public TrackOwner? HandoffPosition { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public FlightPlan Plan { get; private set; }
 
         internal ShiftCommand(long tick, ShiftCommandKind kind, string callsign, double heading,
             double altitude, double speed, string fix, RunwayEnd runway = default, string beaconCode = null,
-            TrackOwner? handoffPosition = null)
+            TrackOwner? handoffPosition = null, FlightPlan plan = null)
         {
             Tick = tick;
             Kind = kind;
@@ -42,6 +43,7 @@ namespace ATC.Core
             Runway = runway;
             BeaconCode = beaconCode;
             HandoffPosition = handoffPosition;
+            Plan = plan;
         }
 
         internal CommandResult Apply(Simulation model) => Kind switch
@@ -65,6 +67,7 @@ namespace ATC.Core
             ShiftCommandKind.ReceiveTrackHandoff => model.ReceiveTrackHandoff(Callsign),
             ShiftCommandKind.PointOutTrack => model.PointOutTrack(Callsign),
             ShiftCommandKind.TerminateTrack => model.TerminateTrack(Callsign),
+            ShiftCommandKind.SaveFlightPlan => model.SaveFlightPlan(Callsign, Plan.Origin, Plan.Destination, Plan.Route, Plan.RequestedAltitude),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
     }
@@ -112,6 +115,7 @@ namespace ATC.Core
                     (command.HandoffPosition.HasValue && (command.Kind != ShiftCommandKind.OfferTrackHandoff ||
                         !Simulation.IsHandoffPosition(command.HandoffPosition.Value))) ||
                     (command.Kind == ShiftCommandKind.BeaconCode && !Simulation.IsDiscreteBeaconCode(command.BeaconCode)) ||
+                    ((command.Kind == ShiftCommandKind.SaveFlightPlan) != (command.Plan != null)) ||
                     !Navigation.IsFinite(command.Heading) || !Navigation.IsFinite(command.Altitude) ||
                     !Navigation.IsFinite(command.Speed))
                     throw new FormatException("The saved shift contains an invalid clearance.");

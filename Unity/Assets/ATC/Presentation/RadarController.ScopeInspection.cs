@@ -64,6 +64,7 @@ namespace ATC.Presentation
         private void SetQuickLook(bool show)
         {
             if (quickLookOpen == show) return;
+            if (show) CloseFlightPlan();
             quickLookOpen = show;
             SetVisible(quickLookPanel, show);
             SetVisible(clearanceSidebar, !show);
