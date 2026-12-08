@@ -214,14 +214,17 @@ namespace ATC.Core
             double Between(double min, double max) => min + random.NextDouble() * (max - min);
 
             // Separate entry areas preserve room to plan and keep GULF21 close to north final.
-            return new Simulation(new[]
+            var model = new Simulation(new[]
             {
                 new Aircraft("GULF21", new Position(Between(-1, 1), Between(16, 21)), 180, 4000, 200),
-                new Aircraft("LONE42", new Position(Between(10, 18), Between(11, 19)), 225, 7000, 230),
+                new Aircraft("LONE42", new Position(Between(10, 18), Between(11, 19)), 225, 7000, 230,
+                    owner: TrackOwner.Adjacent),
                 new Aircraft("COAST7", new Position(Between(-24, -16), Between(0, 8)), 90, 6000, 210),
                 new Aircraft("BAY315", new Position(Between(-16, -8), Between(19, 27)), 155, 9000, 240,
                     owner: TrackOwner.Unowned)
             });
+            model.OfferInboundHandoff(model.Find("LONE42"));
+            return model;
         }
 
         public Aircraft Find(string callsign) => aircraft.FirstOrDefault(a =>
@@ -469,14 +472,21 @@ namespace ATC.Core
             if (!CanHandOff(flight))
                 return Result(false, $"{flight.DepartureGate.Name}: hand off within {ExitGate.HandoffRangeNm:0} NM, at or above " +
                     $"{ExitGate.HandoffMinimumFeet:0} ft, on course through the gate.");
+            if (flight.Handoff == TrackHandoff.OutboundPending)
+                return Result(false, "Wait for the adjacent controller to accept the pending handoff.");
+            CompleteDepartureHandoff(flight);
+            Record(ShiftCommandKind.Handoff, flight);
+            DetectSeparation();
+            return Result(true, $"{flight.Callsign} handed off via {flight.DepartureGate.Name}. +{HandoffPoints}");
+        }
+
+        private void CompleteDepartureHandoff(Aircraft flight)
+        {
             flight.HandOff();
             flight.Owner = TrackOwner.Adjacent;
             flight.CompletionSeconds = ElapsedSeconds;
             HandedOff++;
             Score += HandoffPoints;
-            Record(ShiftCommandKind.Handoff, flight);
-            DetectSeparation();
-            return Result(true, $"{flight.Callsign} handed off via {flight.DepartureGate.Name}. +{HandoffPoints}");
         }
 
         private static long ToTicks(int seconds) => (long)(seconds / StepSeconds);
@@ -522,6 +532,12 @@ namespace ATC.Core
                 foreach (Aircraft flight in aircraft)
                 {
                     bool active = flight.IsActive;
+                    if (active) UpdateTrackHandoff(flight);
+                    if (active && !flight.IsActive)
+                    {
+                        Log($"{flight.Callsign} handed off via {flight.DepartureGate.Name}. +{HandoffPoints}");
+                        continue;
+                    }
                     ReceiveBeaconReply(flight);
                     bool rolling = flight.Status == FlightStatus.TakingOff;
                     ApproachFix fix = flight.DirectFix;
@@ -538,6 +554,7 @@ namespace ATC.Core
                         if (!RunwayClosed && ticks >= runwayReadyAt)
                         {
                             flight.Land();
+                            SetHandoff(flight, TrackHandoff.None);
                             flight.CompletionSeconds = ElapsedSeconds;
                             runwayOccupant = landingBlocker = flight;
                             runwayVacatesAt = ticks + OccupancyTicks;
@@ -561,8 +578,23 @@ namespace ATC.Core
                         Log($"{flight.Callsign} reached {fix.Name}. Holding {flight.Heading:000}°.");
                     if (!active || flight.IsActive) continue;
                     scheduledTouchdowns.Remove(flight);
-                    Exited++;
                     flight.CompletionSeconds = ElapsedSeconds;
+                    SetHandoff(flight, TrackHandoff.None);
+                    if (flight.TransferredToAdjacent)
+                    {
+                        if (flight.DepartureGate != null)
+                        {
+                            CompleteDepartureHandoff(flight);
+                            Log($"{flight.Callsign} handed off via {flight.DepartureGate.Name}. +{HandoffPoints}");
+                        }
+                        else
+                        {
+                            flight.HandOff();
+                            Log($"{flight.Callsign} left the sector under adjacent control.");
+                        }
+                        continue;
+                    }
+                    Exited++;
                     Score -= ExitPenalty;
                     Log(flight.DepartureGate == null ? $"{flight.Callsign} left the sector. -{ExitPenalty}" :
                         $"{flight.Callsign} left without handoff at {flight.DepartureGate.Name}. -{ExitPenalty}");
@@ -617,6 +649,7 @@ namespace ATC.Core
                 aircraft.Add(entry.Flight);
                 pending.RemoveAt(i);
                 Log($"{entry.Flight.Callsign} checked in via {entry.Gate} at {entry.Flight.Altitude:0} ft.");
+                if (entry.Flight.Owner == TrackOwner.Adjacent) OfferInboundHandoff(entry.Flight);
             }
         }
 

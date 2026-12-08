@@ -36,6 +36,8 @@ Approach-owned tracks use full data blocks with callsign, altitude in hundreds o
 
 Select an unowned track and choose **Acquire Track** before issuing clearances. BAY315 starts unowned in Coastal Shift. Select an adjacent track to inspect it while its controller retains clearance authority.
 
+In Coastal Shift, LONE42 starts with an inbound handoff. Select it and choose **Accept Handoff** to take control. **Offer Handoff** transfers an arrival on vectors or a departure ready at its exit gate. The simulated adjacent controller responds after eight simulation seconds. Approach retains clearance authority and can cancel while the offer is pending. Radar tags show **I?** and **O?** for pending inbound and outbound transfers, then **I+** and **O+** for accepted transfers for 12 simulation seconds. Handoff markers remain visible through traffic filters, alongside any separation alerts.
+
 **Scope Filters** sets an inclusive altitude band in feet and shows all traffic, arrivals, or departures. Leave either altitude field blank for an open limit. The selected aircraft and both aircraft in each separation alert stay visible. The scope shows the visible and total target counts, and flight strips remain available for selecting any flight.
 
 Under **Beacon Code Banks**, enter comma-separated two-digit prefixes such as `12, 42` and choose **Apply**. The scope uses the observed beacon code and combines the bank selection with the altitude and traffic filters. Clear the field and apply to show all banks.

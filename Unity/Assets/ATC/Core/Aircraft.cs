@@ -5,6 +5,7 @@ namespace ATC.Core
 {
     public enum FlightStatus { Controlled, Approach, Landed, Exited, GoAround, HoldingShort, TakingOff, Departure, HandedOff, Holding }
     public enum TrackOwner { Approach, Adjacent, Unowned }
+    public enum TrackHandoff { None, InboundPending, OutboundPending, InboundAccepted, OutboundAccepted }
     internal enum ApproachOutcome { Continuing, Touchdown, Unstable, Missed }
 
     public sealed class Aircraft
@@ -57,6 +58,9 @@ namespace ATC.Core
         public bool HasFlightPlan { get; }
         public TrackOwner Owner { get; internal set; }
         public bool OwnedByApproach => Owner == TrackOwner.Approach;
+        public TrackHandoff Handoff { get; internal set; }
+        internal long HandoffUpdateTick { get; set; }
+        internal bool TransferredToAdjacent { get; set; }
         public string ObservedBeaconCode { get; internal set; } = "1200";
         public string AssignedBeaconCode { get; internal set; }
         public bool BeaconChangePending => BeaconReplyTick != 0;

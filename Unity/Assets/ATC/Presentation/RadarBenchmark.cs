@@ -49,6 +49,7 @@ namespace ATC.Presentation
             {
                 // Freeze the end-of-benchmark traffic for repeatable inspection and selection.
                 model.Advance((WarmupFrames + SampleFrames) * FrameStep, TimeScale);
+                model.ReceiveTrackHandoff("ATC02");
                 model.Paused = true;
                 return null;
             }

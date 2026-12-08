@@ -181,11 +181,10 @@ namespace ATC.Presentation
             stripList.Add(activeStrips);
             stripList.Add(completedStrips);
 
-            clearanceTitle = AddLabel(sidebar, "", 18, 186, 362, 29, 18, Amber, true);
+            clearanceTitle = AddLabel(sidebar, "", 18, 186, 347, 29, 18, Amber, true);
             clearanceTitle.style.overflow = Overflow.Hidden;
             clearanceTitle.style.textOverflow = TextOverflow.Ellipsis;
-            trackOwnerButton = AddButton(sidebar, "", 388, 186, 112, 29,
-                () => Report(simulation.AcquireTrack(selection.Flight?.Callsign)), 12);
+            trackOwnerButton = AddButton(sidebar, "", 371, 186, 129, 29, UseTrackOwnerButton, 12);
             groundReadout = AddLabel(sidebar, "", 18, 216, 482, 22, 14, Cyan);
             AddLabel(sidebar, "CURRENT", 18, 260, 100, 22, 13, Muted, true);
             AddLabel(sidebar, "ASSIGNED", 18, 284, 100, 19, 13, Muted, true);
@@ -384,13 +383,25 @@ namespace ATC.Presentation
             bool active = flight?.IsActive == true && !simulation.Finished;
             bool canControl = active && flight.OwnedByApproach;
             SetVisible(trackOwnerButton, active);
-            trackOwnerButton.text = flight?.Owner switch
+            bool allowsHandoff = lesson == null && operationsLesson == null;
+            bool canOfferHandoff = allowsHandoff && flight?.DepartureGate == null && simulation.CanOfferTrackHandoff(flight);
+            TrackHandoff handoff = flight?.Handoff ?? TrackHandoff.None;
+            trackOwnerButton.text = handoff switch
             {
-                TrackOwner.Unowned => "ACQUIRE TRACK",
-                TrackOwner.Adjacent => "ADJACENT",
+                TrackHandoff.InboundPending => "ACCEPT HANDOFF",
+                TrackHandoff.OutboundPending => "CANCEL HANDOFF",
+                TrackHandoff.InboundAccepted => "APP · ACCEPTED",
+                TrackHandoff.OutboundAccepted => "ADJ · ACCEPTED",
+                _ when flight?.Owner == TrackOwner.Unowned => "ACQUIRE TRACK",
+                _ when flight?.Owner == TrackOwner.Adjacent => "ADJACENT",
+                _ when canOfferHandoff => "OFFER HANDOFF",
                 _ => "APPROACH"
             };
-            trackOwnerButton.SetEnabled(active && flight.Owner == TrackOwner.Unowned);
+            trackOwnerButton.tooltip = canOfferHandoff && handoff == TrackHandoff.None
+                ? "Approach owns this track. Offer it to the adjacent controller." : trackOwnerButton.text;
+            trackOwnerButton.SetEnabled(active && (flight.Owner == TrackOwner.Unowned || allowsHandoff &&
+                (handoff is TrackHandoff.InboundPending or TrackHandoff.OutboundPending ||
+                 handoff == TrackHandoff.None && canOfferHandoff)));
             bool departure = flight?.DepartureGate != null;
             bool runwayClosed = simulation.ActiveRunwayStatus == RunwayStatus.Closed;
             string reopening = runwayClosed ? $"REOPENS IN {Math.Ceiling(simulation.ActiveRunwayStatusSecondsRemaining):0}s" : "";
@@ -404,6 +415,7 @@ namespace ATC.Presentation
             {
                 FlightStatus.HoldingShort => "CLEAR TAKEOFF",
                 FlightStatus.TakingOff => "TAKEOFF ROLL",
+                FlightStatus.Departure when allowsHandoff => $"OFFER HANDOFF · {flight.DepartureGate.Name}",
                 FlightStatus.Departure => $"HAND OFF · {flight.DepartureGate.Name}",
                 FlightStatus.HandedOff => "HANDED OFF",
                 FlightStatus.Exited when departure => "DEPARTURE EXITED",
@@ -412,6 +424,7 @@ namespace ATC.Presentation
             };
             bool runwayActionAvailable = canControl && flight.Hold == null && flight.Status != FlightStatus.GoAround &&
                 flight.Status != FlightStatus.TakingOff &&
+                !(flight.Status == FlightStatus.Departure && handoff == TrackHandoff.OutboundPending) &&
                 (operationsLesson?.AllowsRunwayAction(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Approach));
             bool clearanceBlockedByClosure = runwayClosed && runwayActionAvailable &&
                 flight.Status is FlightStatus.Controlled or FlightStatus.HoldingShort;
@@ -479,6 +492,14 @@ namespace ATC.Presentation
             if (active && !canControl)
                 guidance.text = flight.Owner == TrackOwner.Unowned ? "Acquire this track to issue clearances." :
                     "This track belongs to the adjacent controller.";
+            if (active && handoff != TrackHandoff.None)
+                guidance.text = handoff switch
+                {
+                    TrackHandoff.InboundPending => "Inbound handoff pending. Adjacent controls this track until you accept.",
+                    TrackHandoff.OutboundPending => "Outbound handoff pending. Approach retains clearance authority until Adjacent accepts.",
+                    TrackHandoff.InboundAccepted => "Inbound handoff accepted. Approach has clearance authority.",
+                    _ => "Outbound handoff accepted. Adjacent has clearance authority."
+                };
             bool quiz = lesson?.Current == TrainingLesson.Step.Separation;
             SetVisible(answerA, quiz);
             SetVisible(answerB, quiz);
@@ -495,6 +516,20 @@ namespace ATC.Presentation
             RefreshDwell();
         }
 
+        private void UseTrackOwnerButton()
+        {
+            Aircraft flight = selection.Flight;
+            if (flight == null || !trackOwnerButton.enabledSelf) return;
+            bool offering = flight.Handoff == TrackHandoff.None && flight.OwnedByApproach;
+            Report(flight.Handoff switch
+            {
+                TrackHandoff.InboundPending => simulation.AcceptTrackHandoff(flight.Callsign),
+                TrackHandoff.OutboundPending => simulation.CancelTrackHandoff(flight.Callsign),
+                _ when flight.Owner == TrackOwner.Unowned => simulation.AcquireTrack(flight.Callsign),
+                _ => simulation.OfferTrackHandoff(flight.Callsign)
+            }, showSuccessFeedback: !offering);
+        }
+
         private string DepartureGuidance(Aircraft flight)
         {
             if (flight.Status == FlightStatus.HandedOff) return $"Transferred via {flight.DepartureGate.Name}.";
@@ -504,7 +539,9 @@ namespace ATC.Presentation
             if (flight.Status == FlightStatus.TakingOff)
                 return $"Runway {flight.AssignedRunway.Designator()} in use. After liftoff, climb to 5,000 ft and fly to {flight.DepartureGate.Name}.";
             if (simulation.CanHandOff(flight))
-                return $"Ready for handoff at {flight.DepartureGate.Name}. Use Hand Off to transfer the flight.";
+                return operationsLesson == null
+                    ? $"Ready for handoff at {flight.DepartureGate.Name}. Offer the track to Adjacent."
+                    : $"Ready for handoff at {flight.DepartureGate.Name}. Use Hand Off to transfer the flight.";
             return $"Exit gate {flight.DepartureGate.Name}. Hand off within 3 NM at or above 4,000 ft, on course through the gate.";
         }
 
@@ -572,6 +609,10 @@ namespace ATC.Presentation
 
         private string DescribeFlightIntent(Aircraft flight) => flight.Status switch
         {
+            _ when flight.Handoff == TrackHandoff.InboundPending => "IN PEND",
+            _ when flight.Handoff == TrackHandoff.OutboundPending => "OUT PEND",
+            _ when flight.Handoff == TrackHandoff.InboundAccepted => "IN ACCEPT",
+            _ when flight.Handoff == TrackHandoff.OutboundAccepted => "OUT ACCEPT",
             FlightStatus.Holding => (flight.EstablishedInHold ? "Hold " : "To hold ") + flight.Hold.Name,
             FlightStatus.GoAround => "GA " + flight.DirectFix.Name,
             FlightStatus.Approach => $"Final {flight.AssignedRunway.Designator()}",
@@ -809,6 +850,8 @@ namespace ATC.Presentation
                 ReportReadback(simulation.ClearTakeoff(flight.Callsign), flight,
                     FormattableString.Invariant($"cleared for takeoff, runway {runway}, climb to {ExitGate.ClimbTargetFeet:0} feet, via {flight.DepartureGate.Name}"));
             }
+            else if (flight?.Status == FlightStatus.Departure && operationsLesson == null && lesson == null)
+                Report(simulation.OfferTrackHandoff(flight.Callsign), showSuccessFeedback: false);
             else if (flight?.Status == FlightStatus.Departure)
                 ReportReadback(simulation.HandOff(flight.Callsign), flight, $"leaving via {flight.DepartureGate.Name}");
             else if (lesson == null && flight?.Status == FlightStatus.Approach) Report(simulation.GoAround(flight.Callsign));
@@ -874,9 +917,9 @@ namespace ATC.Presentation
             Report(result, queued);
         }
 
-        private void Report(CommandResult result, bool readbackQueued = false)
+        private void Report(CommandResult result, bool readbackQueued = false, bool showSuccessFeedback = true)
         {
-            SetFeedback(result.Accepted ? result.Message : $"▲ {result.Message}", result.Accepted);
+            SetFeedback(result.Accepted ? (showSuccessFeedback ? result.Message : "") : $"▲ {result.Message}", result.Accepted);
             closureRejectionShown = result.BlockedByRunwayClosure;
             if (!readbackQueued) Play(result.Accepted ? acceptedTone : rejectedTone);
         }

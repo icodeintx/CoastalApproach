@@ -755,10 +755,53 @@ var checks = new (string Name, Action Run)[]
             True(shift.Find("GULF21").Status == FlightStatus.Landed);
         }
     }),
+    ("Track handoffs preserve clearance authority until accepted and replay pending and accepted states", () =>
+    {
+        var definition = new ScenarioDefinition("track-transfer", "Track Transfer", 30, new[]
+        {
+            new ScenarioArrival("IN", 0, "EAST", new Position(20, 15), 270, 5500, 180, inboundHandoff: true),
+            new ScenarioArrival("OUT", 0, "WEST", new Position(-20, 15), 270, 5500, 180)
+        });
+        var sim = definition.CreateSimulation(42, ShiftDifficulty.Standard);
+        var inbound = sim.Find("IN");
+        var outbound = sim.Find("OUT");
+        True(inbound.Handoff == TrackHandoff.InboundPending && !inbound.OwnedByApproach);
+        True(!sim.IssueVector("IN", 270, 5000, 180).Accepted && !sim.AcquireTrack("IN").Accepted);
+        True(sim.AcceptTrackHandoff("IN").Accepted && inbound.OwnedByApproach);
+        True(inbound.Handoff == TrackHandoff.InboundAccepted && !sim.AcceptTrackHandoff("IN").Accepted);
+        True(sim.IssueVector("IN", 270, 5000, 180).Accepted);
+        True(sim.OfferTrackHandoff("OUT").Accepted && outbound.OwnedByApproach);
+        True(!sim.OfferTrackHandoff("OUT").Accepted && !sim.AcceptTrackHandoff("OUT").Accepted);
+        True(sim.CancelTrackHandoff("OUT").Accepted && outbound.Handoff == TrackHandoff.None);
+        True(sim.OfferTrackHandoff("OUT").Accepted);
+        sim.Advance(Simulation.AdjacentHandoffResponseSeconds - Simulation.StepSeconds);
+        True(outbound.Handoff == TrackHandoff.OutboundPending && outbound.OwnedByApproach);
+        var pending = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(pending.Find("OUT").Handoff == TrackHandoff.OutboundPending && pending.Find("IN").OwnedByApproach);
+        True(sim.IssueVector("OUT", 270, 5500, 180).Accepted);
+        sim.Advance(Simulation.StepSeconds);
+        True(outbound.Handoff == TrackHandoff.OutboundAccepted && outbound.Owner == TrackOwner.Adjacent);
+        True(!sim.IssueVector("OUT", 0, 5500, 180).Accepted && !sim.CancelTrackHandoff("OUT").Accepted);
+        var accepted = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(accepted.Find("OUT").Handoff == TrackHandoff.OutboundAccepted && !accepted.Find("OUT").OwnedByApproach);
+        sim.Advance(Simulation.AcceptedHandoffDisplaySeconds);
+        True(inbound.Handoff == TrackHandoff.None && outbound.Handoff == TrackHandoff.None);
+        True(outbound.Owner == TrackOwner.Adjacent);
+        Fly(sim, 205);
+        True(outbound.Status == FlightStatus.HandedOff && sim.Exited == 0 && sim.Score == 0);
+    }),
+    ("An outbound offer expires if the track is no longer ready", () =>
+    {
+        var sim = One();
+        True(sim.OfferTrackHandoff("TEST1").Accepted && sim.ClearDirect("TEST1", "HARBX").Accepted);
+        sim.Advance(Simulation.AdjacentHandoffResponseSeconds);
+        True(sim.Find("TEST1").Handoff == TrackHandoff.None && sim.Find("TEST1").OwnedByApproach);
+    }),
     ("Coastal shift can land all four arrivals without a separation breach", () =>
     {
         var shift = Simulation.CoastalArrival(49484);
         True(shift.AcquireTrack("BAY315").Accepted);
+        True(shift.AcceptTrackHandoff("LONE42").Accepted);
         var actions = new (int Time, string Flight, (int Heading, int Altitude, int Speed)? Vector)[]
         {
             (0, "GULF21", (180, 3000, 180)),
@@ -1087,6 +1130,17 @@ var checks = new (string Name, Action Run)[]
         True(s.CanHandOff(flight) && s.HandOff("DEP").Accepted);
         True(s.Finished && s.CleanShift && s.HandedOff == 1 && s.Landed == 0 && s.Score == Simulation.HandoffPoints);
         True(flight.Status == FlightStatus.HandedOff && !s.HandOff("DEP").Accepted && s.Score == Simulation.HandoffPoints);
+
+        var coordinated = scenario.CreateSimulation(12);
+        True(coordinated.ClearTakeoff("DEP").Accepted && !coordinated.OfferTrackHandoff("DEP").Accepted);
+        var transferring = coordinated.Find("DEP");
+        for (int i = 0; i < 700 && !coordinated.CanHandOff(transferring) && !coordinated.Finished; i++)
+            coordinated.Advance(1);
+        True(coordinated.OfferTrackHandoff("DEP").Accepted && !coordinated.HandOff("DEP").Accepted);
+        coordinated.Advance(Simulation.AdjacentHandoffResponseSeconds);
+        True(transferring.Handoff == TrackHandoff.OutboundAccepted && transferring.IsActive && !transferring.OwnedByApproach);
+        coordinated.Advance(Simulation.AcceptedHandoffDisplaySeconds);
+        True(coordinated.CleanShift && coordinated.HandedOff == 1 && coordinated.Score == Simulation.HandoffPoints);
 
         var missed = scenario.CreateSimulation(12);
         True(missed.ClearTakeoff("DEP").Accepted);
