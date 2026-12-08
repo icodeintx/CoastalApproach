@@ -470,6 +470,39 @@ var checks = new (string Name, Action Run)[]
         True(!sim.Warnings.Any(w => w.First == "TURN" && w.Second == "CROSS"));
         True(sim.GetSeparationStatus(sim.Find("TURN")) == SeparationStatus.Breach);
     }),
+    ("Low-altitude alerts are independent of separation and account for cleared final in a 40-aircraft shift", () =>
+    {
+        var traffic = new List<Aircraft>
+        {
+            new("LOW", new Position(15, 10), 180, 1700, 180),
+            new("PEER", new Position(16, 10), 180, 2400, 180),
+            new("FINAL", new Position(0, 5), 180, 1500, 140),
+            new("OFFSET", new Position(1.4, 8.9), 180, 1850, 140)
+        };
+        for (int i = 0; i < 36; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic) { Paused = true, LookAheadSeconds = 0 };
+        var low = sim.Find("LOW");
+        var final = sim.Find("FINAL");
+        var offset = sim.Find("OFFSET");
+        True(sim.Aircraft.Count == 40 && sim.LowAltitudeAlertCount == 3);
+        True(sim.GetLowAltitudeAlertFloor(low) == Simulation.SectorMinimumAltitudeFeet);
+        True(sim.GetSeparationStatus(low) == SeparationStatus.Breach && sim.Warnings.Count == 0);
+        True(sim.GetLowAltitudeAlertFloor(sim.Find("PEER")) == null && sim.Score == -Simulation.SeparationPenalty);
+        True(sim.ClearApproach("FINAL").Accepted && sim.GetLowAltitudeAlertFloor(final) == null);
+
+        // An offset aircraft is eligible for approach capture, but its low-altitude floor still applies.
+        True(sim.ClearApproach("OFFSET").Accepted && sim.GetLowAltitudeAlertFloor(offset) == Simulation.SectorMinimumAltitudeFeet);
+        sim.Paused = false;
+        sim.Advance(18);
+        True(sim.GetLowAltitudeAlertFloor(final) == null && sim.GetLowAltitudeAlertFloor(low).HasValue);
+        True(sim.Messages.Count(entry => entry.Contains("LOW: LOW ALTITUDE")) == 1);
+        True(sim.IssueVector("FINAL", 90, 2200, 140).Accepted && sim.GetLowAltitudeAlertFloor(final).HasValue);
+        True(sim.IssueVector("LOW", 180, 2600, 180).Accepted);
+        sim.Advance(20);
+        True(sim.GetLowAltitudeAlertFloor(low) == null);
+        True(sim.Messages.Count(entry => entry.Contains("LOW: LOW ALTITUDE")) == 1);
+    }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
         var diverging = new Simulation(new[]
@@ -1411,10 +1444,12 @@ var checks = new (string Name, Action Run)[]
         Near(remaining, s.ActiveRunwayStatusSecondsRemaining);
         var dep = s.Find("DEP");
         True(dep.AssignedRunway == runway && s.ClearTakeoff("DEP").Accepted);
+        True(s.GetLowAltitudeAlertFloor(dep) == null);
         Near(runway.Threshold().North, dep.Position.North);
         True(!s.ChangeRunway(RunwayEnd.Runway18).Accepted);
         Fly(s, (int)dep.Performance.TakeoffRollSeconds + 1);
         True(dep.Status == FlightStatus.Departure && dep.Position.North > runway.Threshold().North);
+        True(dep.Altitude < Simulation.SectorMinimumAltitudeFeet && s.GetLowAltitudeAlertFloor(dep) == null);
         True(!s.ChangeRunway(RunwayEnd.Runway18).Accepted);
         var missed = s.Find("NORTH");
         for (int i = 0; i < 660 && missed.Status == FlightStatus.GoAround; i++) s.Advance(1);

@@ -35,6 +35,7 @@ namespace ATC.Presentation
         private VisualElement activeStrips, completedStrips;
         private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
         private Button surveillanceButton;
+        private Label lowAltitudeLabel;
         private SurveillanceMode surveillanceMode;
         private Button resumeDepartureButton, runwayChangeButton;
         private Button releaseHoldButton;
@@ -214,6 +215,7 @@ namespace ATC.Presentation
             approachButton = AddButton(sidebar, "CLEAR APPROACH", 254, 349, 246, 39, UseApproachButton);
             clearanceClosureLabel = AddLabel(sidebar, "", 254, 389, 246, 16, 12, Alert, true);
             clearanceClosureLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
+            lowAltitudeLabel = AddLabel(sidebar, "", 18, 389, 228, 16, 12, RadarScope.LowAltitudeColor, true);
             directLabel = AddLabel(sidebar, "DIRECT TO", 18, 401, 94, 34, 13, Muted, true);
             for (int i = 0; i < directButtons.Length; i++)
             {
@@ -461,6 +463,8 @@ namespace ATC.Presentation
             approachButton.SetEnabled(runwayActionAvailable && !clearanceBlockedByClosure);
             clearanceClosureLabel.text = reopening;
             SetVisible(clearanceClosureLabel, clearanceBlockedByClosure);
+            double? lowAltitudeFloor = simulation.GetLowAltitudeAlertFloor(flight);
+            lowAltitudeLabel.text = lowAltitudeFloor.HasValue ? $"LOW ALTITUDE · FLOOR {Math.Ceiling(lowAltitudeFloor.Value):0} FT" : "";
             SetVisible(holdControls, lesson == null && active && !departure);
             bool canHold = canControl && !departure && flight.Status != FlightStatus.Approach;
             holdAltitudeField.SetEnabled(canHold &&
@@ -638,6 +642,7 @@ namespace ATC.Presentation
                     SeparationStatus.Warning => $"WARN · {intent}",
                     _ => intent
                 };
+                if (simulation.GetLowAltitudeAlertFloor(entry).HasValue) status = $"LA · {status}";
                 strip.text = $"{entry.Callsign} {entry.Performance.Abbreviation}      {entry.Altitude:00000} FT      {entry.GroundSpeed:000} GS      {status}";
                 strip.EnableInClassList("selected", selection.Flight == entry);
                 strip.SetEnabled(entry.IsActive);

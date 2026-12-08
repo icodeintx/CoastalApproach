@@ -200,17 +200,23 @@ namespace ATC.Presentation
                 (alert.Length == 0 ? "" : $"   {alert}");
         }
 
-        private string InspectionAlert(Aircraft flight) => simulation.GetSeparationStatus(flight) switch
+        private string InspectionAlert(Aircraft flight)
         {
-            SeparationStatus.Warning => "WARN",
-            SeparationStatus.Breach => "SEP",
-            _ => ""
-        };
+            string traffic = simulation.GetSeparationStatus(flight) switch
+            {
+                SeparationStatus.Warning => "WARN",
+                SeparationStatus.Breach => "SEP",
+                _ => ""
+            };
+            if (!simulation.GetLowAltitudeAlertFloor(flight).HasValue) return traffic;
+            return traffic.Length == 0 ? "LA" : $"LA · {traffic}";
+        }
 
         private Color InspectionColor(Aircraft flight) => flight == null ? Cyan : simulation.GetSeparationStatus(flight) switch
         {
             SeparationStatus.Warning => Amber,
             SeparationStatus.Breach => Alert,
+            _ when simulation.GetLowAltitudeAlertFloor(flight).HasValue => RadarScope.LowAltitudeColor,
             _ => Cyan
         };
 

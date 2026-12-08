@@ -65,3 +65,5 @@ The 40-aircraft Windows coasting test stopped both sensors. All 40 tracks displa
 The Windows precipitation check used the paused 40-aircraft scope. Light, Moderate, and Heavy changed the return coverage and intensity while the tags and separation alerts remained readable. Off removed the returns and the WX label.
 
 The 40-aircraft Windows conflict-alert check displayed yellow WARN tags with broken target outlines and dashed links alongside red SEP tags with solid outlines and links. Both counts stayed separate as the shift advanced. The core 40-aircraft regression verified that an assigned turn and an acceleration produced warnings before any actual breach, and that changing the turn could clear its warning while paused.
+
+The Windows low-altitude check used 40 active aircraft with -lowAltitudePlaytest. ATC01 showed a violet LA marker alongside its red SEP data block and the clearance panel displayed the 2,000 ft floor. Departures Only retained low-altitude arrival ATC09. When ATC01 climbed through the floor, its LA marker cleared while SEP stayed active.

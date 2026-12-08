@@ -33,15 +33,19 @@ namespace ATC.Presentation
             int flag = Array.IndexOf(args, "-profileRadar");
             bool profile = flag >= 0 && flag + 1 < args.Length;
             bool coordinationPlaytest = Array.IndexOf(args, "-coordinationPlaytest") >= 0;
-            if (!profile && !coordinationPlaytest && Array.IndexOf(args, "-radarPlaytest") < 0) return null;
+            bool lowAltitudePlaytest = !profile && Array.IndexOf(args, "-lowAltitudePlaytest") >= 0;
+            if (!profile && !coordinationPlaytest && !lowAltitudePlaytest && Array.IndexOf(args, "-radarPlaytest") < 0) return null;
 
             var flights = new Aircraft[40];
             var profiles = new[] { AircraftPerformance.Light, AircraftPerformance.Medium, AircraftPerformance.Heavy };
             for (int i = 0; i < flights.Length; i++)
             {
                 int row = i / 8, column = i % 8;
+                int altitude = row * 700 + i % 3 * 200 + 3000;
+                if (lowAltitudePlaytest)
+                    altitude = i switch { 0 => 1750, 1 => 2400, 8 => 1600, _ => altitude };
                 flights[i] = new Aircraft($"ATC{i + 1:00}", new Position(column * 7 - 24.5, row * 10 - 20),
-                    (row + column) % 2 == 0 ? 90 : 270, 3000 + row * 700 + i % 3 * 200, 185 + i % 5 * 10,
+                    (row + column) % 2 == 0 ? 90 : 270, altitude, 185 + i % 5 * 10,
                     profiles[i % profiles.Length], hasFlightPlan: i % 10 != 9,
                     owner: (i % 4) switch { 1 => TrackOwner.Adjacent, 3 => TrackOwner.Unowned, _ => TrackOwner.Approach },
                     hasAdsb: i % 8 != 0);

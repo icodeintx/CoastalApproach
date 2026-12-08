@@ -22,6 +22,7 @@ namespace ATC.Presentation
             string.Join(" · ", SpecialConditions.Where(entry => (conditions & entry.Flag) != 0).Select(entry => entry.Caption));
 
         private static readonly Color ScopeBackground = new Color(0.027f, 0.066f, 0.077f);
+        internal static readonly Color LowAltitudeColor = new Color(0.86f, 0.67f, 1f);
         private readonly Color cyan = new Color(0.35f, 0.91f, 0.85f);
         private readonly Color muted = new Color(0.48f, 0.64f, 0.69f);
         private readonly Color amber = new Color(1f, 0.73f, 0.34f);
@@ -188,7 +189,8 @@ namespace ATC.Presentation
         }
 
         private bool RetainTrack(Aircraft flight) => simulation.GetSeparationStatus(flight) != SeparationStatus.Clear ||
-            flight.TrackTerminated || flight.Handoff != TrackHandoff.None || flight.PointOut != TrackPointOut.None;
+            simulation.GetLowAltitudeAlertFloor(flight).HasValue || flight.TrackTerminated ||
+            flight.Handoff != TrackHandoff.None || flight.PointOut != TrackPointOut.None;
 
         private SurveillanceTrack? DisplayTrack(Aircraft flight) => flight?.IsActive == true
             ? simulation.GetSurveillanceTrack(flight, surveillanceMode, flight.Callsign == selected || RetainTrack(flight))
@@ -244,7 +246,8 @@ namespace ATC.Presentation
                 bool isSelected = target.Flight.Callsign == selected;
                 Rect bounds = isSelected ? selectedTagBounds : target.Tag;
                 if (!bounds.Contains(point)) continue;
-                int candidate = 2 * (int)simulation.GetSeparationStatus(target.Flight) + (isSelected ? 1 : 0);
+                int candidate = 4 * (int)simulation.GetSeparationStatus(target.Flight) +
+                    (simulation.GetLowAltitudeAlertFloor(target.Flight).HasValue ? 2 : 0) + (isSelected ? 1 : 0);
                 if (candidate <= priority) continue;
                 priority = candidate;
                 tag = target.Flight;
@@ -662,6 +665,8 @@ namespace ATC.Presentation
             }
             DrawSensorStatus(SurveillanceSource.Radar, "RADAR", 267);
             DrawSensorStatus(SurveillanceSource.Adsb, "ADS-B", 476);
+            if (simulation.LowAltitudeAlertCount > 0)
+                Text(628, 0, 208, 18, $"LOW ALTITUDE  {simulation.LowAltitudeAlertCount:00}", tagData, LowAltitudeColor);
             string traffic = TrafficFilterActive || surveillanceMode == SurveillanceMode.Adsb || scopeTargets.Count != radarTargetCount
                 ? $"SHOWN {scopeTargets.Count:00}/{radarTargetCount:00}" : $"ACTIVE  {scopeTargets.Count:00}";
             string coasts = coastingCount > 0 ? $"   C {coastingCount:00}" : "";
@@ -804,6 +809,7 @@ namespace ATC.Presentation
 
                 Vector2 point = Map(track.Position);
                 tagObstacles.Add(new Rect(point.x - 13, point.y - 13, 26, 26));
+                if (simulation.GetLowAltitudeAlertFloor(flight).HasValue) tagObstacles.Add(LowAltitudeMarkerBounds(point));
             }
             foreach (Aircraft flight in visibleFlights) PlaceTag(flight);
             if (pinned != null) PlaceTag(pinned);
@@ -1293,6 +1299,14 @@ namespace ATC.Presentation
             if (separation != SeparationStatus.Clear)
                 DrawFixSymbol(point, color, 8, dashed: separation == SeparationStatus.Warning);
             DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
+            if (simulation.GetLowAltitudeAlertFloor(flight).HasValue)
+            {
+                Rect marker = LowAltitudeMarkerBounds(point);
+                Vector2 tip = point + new Vector2(8, 15);
+                Line(tip + new Vector2(-4, -5), tip, LowAltitudeColor, 1.5f);
+                Line(tip, tip + new Vector2(4, -5), LowAltitudeColor, 1.5f);
+                Text(marker.x + 9, marker.y, marker.width - 9, marker.height, "LA", TextKind.TagMarker, LowAltitudeColor);
+            }
             SurveillanceTrack track = DisplayTrack(flight).Value;
             if (track.State != SurveillanceTrackState.Live)
                 Text(point.x + 7, point.y - 20, 18 * textScale, 16 * textScale,
@@ -1310,6 +1324,9 @@ namespace ATC.Presentation
                 Line(point + Vector2.right * inner, point + Vector2.right * outer, cyan, 2);
             }
         }
+
+        private Rect LowAltitudeMarkerBounds(Vector2 point) =>
+            new Rect(point.x + 4, point.y + 4, 9 + 22 * textScale, Mathf.Max(12, 17 * textScale));
 
         private static bool HasSpecialCondition(Aircraft flight) =>
             flight.Plan != null && flight.Plan.Conditions != FlightPlanCondition.None;

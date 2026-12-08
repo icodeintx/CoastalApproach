@@ -705,6 +705,7 @@ namespace ATC.Core
         private void DetectSeparation()
         {
             StateRevision++;
+            UpdateLowAltitudeAlerts();
             conflicts.Clear();
             warnings.Clear();
             currentConflicts.Clear();
