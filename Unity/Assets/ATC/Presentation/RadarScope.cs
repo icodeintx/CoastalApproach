@@ -351,8 +351,10 @@ namespace ATC.Presentation
             if (display.HistoryPoints > 0)
                 foreach (var target in scopeTargets) DrawTrack(target.Flight);
             DrawSelectedRoute();
+            ArrivalSpacing? arrivalSpacing = VisibleArrivalSpacing(selection);
+            if (arrivalSpacing.HasValue) DrawArrivalSpacingRuler(arrivalSpacing.Value);
             DrawPrioritizedTargets();
-            DrawScopeStatus(firstWarning);
+            DrawScopeStatus(firstWarning, arrivalSpacing);
             for (int i = labelCount; i < labels.Count; i++) labels[i].style.display = DisplayStyle.None;
             MarkDirtyRepaint();
         }
@@ -653,7 +655,7 @@ namespace ATC.Presentation
                 acknowledged ? 1.7f : 2.5f);
         }
 
-        private void DrawScopeStatus(double firstWarning)
+        private void DrawScopeStatus(double firstWarning, ArrivalSpacing? arrivalSpacing)
         {
             int approachCount = 0;
             int coastingCount = 0;
@@ -733,9 +735,11 @@ namespace ATC.Presentation
                     : flight.Status == FlightStatus.GoAround ? $"GO-AROUND VIA {flight.DirectFix.Name}" :
                     flight.Hold != null ? $"{(flight.EstablishedInHold ? "HOLD" : "TO HOLD")} {flight.Hold.Name}" :
                     flight.DirectFix == null ? "TARGET" : $"DIRECT {flight.DirectFix.Name}";
-                Text(15, 721, 547, 18,
-                    $"{target}    {FormatBearing(flight.TargetHeading)} HDG   {flight.TargetAltitude:0} FT   {flight.TargetSpeed:0} KT AIR",
-                    tagData, flight.Status == FlightStatus.GoAround ? missedRoute : muted);
+                if (arrivalSpacing.HasValue) DrawArrivalSpacingReadout(arrivalSpacing.Value);
+                else
+                    Text(15, 721, 547, 18,
+                        $"{target}    {FormatBearing(flight.TargetHeading)} HDG   {flight.TargetAltitude:0} FT   {flight.TargetSpeed:0} KT AIR",
+                        tagData, flight.Status == FlightStatus.GoAround ? missedRoute : muted);
             }
             else if (flight != null)
                 Text(15, 708, 547, 24, $"{flight.Callsign}    " +

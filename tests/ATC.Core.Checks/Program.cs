@@ -654,6 +654,40 @@ var checks = new (string Name, Action Run)[]
             True(replay.Step == AlertPracticeStep.Retry);
         }
     }),
+    ("Arrival spacing projects wake and touchdown gaps with 40 aircraft on either runway", () =>
+    {
+        foreach (RunwayEnd runway in new[] { RunwayEnd.Runway18, RunwayEnd.Runway36 })
+        {
+            var wind = new Wind(270, 20);
+            double leadHeading = wind.HeadingForTrack(runway.Course(), 150);
+            double followHeading = wind.HeadingForTrack(runway.Course(), 200);
+            var traffic = new List<Aircraft>
+            {
+                new("HEAVY", runway.AtDistance(5), leadHeading, 1500, 150, AircraftPerformance.Heavy),
+                new("LIGHT", runway.AtDistance(11.5), followHeading, 3450, 200, AircraftPerformance.Light),
+                new("OFFSET", runway.AtDistance(8, 2), followHeading, 2400, 200)
+            };
+            for (int i = 0; i < 37; i++)
+                traffic.Add(new Aircraft($"BG{i:00}", new Position(-24 + i % 7 * 7, -27 + i / 7 * 5), 90, 12000, 160));
+            var sim = new Simulation(traffic, wind);
+            if (runway == RunwayEnd.Runway36) True(sim.ChangeRunway(runway).Accepted);
+            var lead = sim.Find("HEAVY");
+            var follow = sim.Find("LIGHT");
+            True(sim.Aircraft.Count == 40 && sim.GetArrivalSpacing(sim.Find("OFFSET")) == null);
+            ArrivalSpacing spacing = sim.GetArrivalSpacing(follow) ?? throw new Exception("Missing arrival pair.");
+            True(spacing.Leader == lead && spacing.Follower == follow && sim.GetArrivalSpacing(lead)?.Follower == follow);
+            True(spacing.UsesWakeSpacing && spacing.MinimumGapNm == 6 && Math.Abs(spacing.GapNm - 6.5) < 0.001);
+            True(!spacing.ShortNow && spacing.ShortAtLeadTouchdown && spacing.ShortTouchdownInterval);
+            True(spacing.GapAtLeadTouchdownNm > 4 && spacing.GapAtLeadTouchdownNm < 5);
+            True(sim.IssueVector("LIGHT", wind.HeadingForTrack(runway.Course(), 140), 3450, 140).Accepted);
+            sim.Advance(22);
+            spacing = sim.GetArrivalSpacing(follow) ?? throw new Exception("Arrival pair lost after speed adjustment.");
+            True(!spacing.ShortNow && !spacing.ShortAtLeadTouchdown && !spacing.ShortTouchdownInterval);
+            True(sim.Score == 0 && sim.SeparationEvents == 0);
+            True(sim.ChangeRunway(runway == RunwayEnd.Runway18 ? RunwayEnd.Runway36 : RunwayEnd.Runway18).Accepted);
+            True(sim.GetArrivalSpacing(follow) == null);
+        }
+    }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
         var diverging = new Simulation(new[]
