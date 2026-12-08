@@ -18,10 +18,11 @@ namespace ATC.Core
         public Step Current { get; private set; } = Step.Hold;
         public bool IsWaiting => Current is Step.WaitForGap or Step.WaitForRelease or Step.WaitForTurn or
             Step.WaitForFinal or Step.WaitForHandoff or Step.Landing;
-        public double VectorHeading => model.Wind.HeadingForTrack(Current == Step.WestVector ? 270 : 180, VectorSpeed);
+        public int VectorHeading => (int)Math.Round(WindCorrectedHeading) % 360;
 
         private readonly Simulation model;
         private readonly Aircraft lead, arrival, departure;
+        private double WindCorrectedHeading => model.Wind.HeadingForTrack(Current == Step.WestVector ? 270 : 180, VectorSpeed);
 
         public OperationsLesson(Simulation model)
         {
@@ -60,7 +61,7 @@ namespace ATC.Core
         };
 
         public bool MatchesVector(double heading, double altitude, double speed) =>
-            Math.Abs(Navigation.HeadingDelta(heading, VectorHeading)) <= 0.06 &&
+            Math.Abs(Navigation.HeadingDelta(heading, WindCorrectedHeading)) <= 0.5 &&
             altitude == VectorAltitude && speed == VectorSpeed;
 
         public void VectorIssued()

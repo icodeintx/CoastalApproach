@@ -31,22 +31,69 @@ namespace ATC.Presentation
             if (Application.isEditor) return null;
             string[] args = Environment.GetCommandLineArgs();
             int flag = Array.IndexOf(args, "-profileRadar");
-            if (flag < 0 || flag + 1 >= args.Length) return null;
+            bool profile = flag >= 0 && flag + 1 < args.Length;
+            bool coordinationPlaytest = Array.IndexOf(args, "-coordinationPlaytest") >= 0;
+            bool lowAltitudePlaytest = !profile && Array.IndexOf(args, "-lowAltitudePlaytest") >= 0;
+            bool terrainPlaytest = !profile && Array.IndexOf(args, "-terrainPlaytest") >= 0;
+            bool runwayVerificationPlaytest = !profile && Array.IndexOf(args, "-runwayVerificationPlaytest") >= 0;
+            if (!profile && !coordinationPlaytest && !lowAltitudePlaytest && !terrainPlaytest && !runwayVerificationPlaytest &&
+                Array.IndexOf(args, "-radarPlaytest") < 0) return null;
 
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = -1;
-            Application.runInBackground = true;
             var flights = new Aircraft[40];
             var profiles = new[] { AircraftPerformance.Light, AircraftPerformance.Medium, AircraftPerformance.Heavy };
             for (int i = 0; i < flights.Length; i++)
             {
                 int row = i / 8, column = i % 8;
+                int altitude = row * 700 + i % 3 * 200 + 3000;
+                if (lowAltitudePlaytest || terrainPlaytest || runwayVerificationPlaytest)
+                    altitude = i switch { 0 => 1750, 1 => 2400, 8 => 1600, _ => altitude };
+                if (terrainPlaytest || runwayVerificationPlaytest)
+                    altitude = i switch { 9 => 1400, 26 => 2500, _ => altitude };
                 flights[i] = new Aircraft($"ATC{i + 1:00}", new Position(column * 7 - 24.5, row * 10 - 20),
-                    (row + column) % 2 == 0 ? 90 : 270, 3000 + row * 700 + i % 3 * 200, 185 + i % 5 * 10,
-                    profiles[i % profiles.Length]);
+                    (row + column) % 2 == 0 ? 90 : 270, altitude, 185 + i % 5 * 10,
+                    profiles[i % profiles.Length], hasFlightPlan: i % 10 != 9,
+                    owner: (i % 4) switch { 1 => TrackOwner.Adjacent, 3 => TrackOwner.Unowned, _ => TrackOwner.Approach },
+                    hasAdsb: i % 8 != 0);
+            }
+            if (runwayVerificationPlaytest)
+            {
+                flights[28] = new Aircraft("ATC29", RunwayEnd.Runway36.AtDistance(10), 0, 2400, 160);
+                flights[12] = new Aircraft("ATC13", RunwayEnd.Runway18.AtDistance(10), 180, 2400, 160);
             }
             model = new Simulation(flights);
+            if (!profile)
+            {
+                // Freeze the end-of-benchmark traffic for repeatable inspection and selection.
+                model.Advance((WarmupFrames + SampleFrames) * FrameStep, TimeScale);
+                if (coordinationPlaytest) model = CreateCoordinationPlaytest(flights);
+                model.ReceiveTrackHandoff("ATC02");
+                model.Paused = true;
+                return null;
+            }
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            Application.runInBackground = true;
             return new RadarBenchmark(Path.GetFullPath(args[flag + 1]));
+        }
+
+        private static Simulation CreateCoordinationPlaytest(Aircraft[] flights)
+        {
+            flights[2] = new Aircraft("ATC03", new Position(0, 9), 180, 2700, 160);
+            var departureScenario = new ScenarioDefinition("coordination-playtest", "Coordination Playtest", 30,
+                Array.Empty<ScenarioArrival>(), new[] { new ScenarioDeparture("ATC04", 0, "WEST OUT") });
+            Simulation departureRun = departureScenario.CreateSimulation(42);
+            Aircraft departure = departureRun.Find("ATC04");
+            departureRun.ClearTakeoff(departure.Callsign);
+            for (int second = 0; second < 900 && !departureRun.CanHandOff(departure) && !departureRun.Finished; second++)
+                departureRun.Advance(1);
+            flights[3] = departure;
+            Aircraft inbound = flights[4];
+            flights[4] = new Aircraft(inbound.Callsign, inbound.Position, inbound.Heading, inbound.Altitude,
+                inbound.Airspeed, inbound.Performance, owner: TrackOwner.Departure, hasAdsb: inbound.HasAdsb);
+            var model = new Simulation(flights);
+            model.ClearApproach("ATC03");
+            model.ReceiveTrackHandoff("ATC05");
+            return model;
         }
 
         public long StartFrame()

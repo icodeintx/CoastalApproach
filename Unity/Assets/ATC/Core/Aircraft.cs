@@ -4,6 +4,9 @@ using System.Collections.Generic;
 namespace ATC.Core
 {
     public enum FlightStatus { Controlled, Approach, Landed, Exited, GoAround, HoldingShort, TakingOff, Departure, HandedOff, Holding }
+    public enum TrackOwner { Approach, Adjacent, Unowned, Tower, Departure }
+    public enum TrackHandoff { None, InboundPending, OutboundPending, InboundAccepted, OutboundAccepted }
+    public enum TrackPointOut { None, Pending, Acknowledged }
     internal enum ApproachOutcome { Continuing, Touchdown, Unstable, Missed }
 
     public sealed class Aircraft
@@ -13,6 +16,7 @@ namespace ATC.Core
         private const double FinalTimeLimitSeconds = 600;
         internal const double StabilityGateNm = 2;
         private readonly List<Position> trail = new List<Position>();
+        private readonly List<long> trailTicks = new List<long>();
         private int directTurn;
         private double finalElapsed;
         private double takeoffElapsed;
@@ -53,20 +57,45 @@ namespace ATC.Core
         public bool IsActive => IsAirborne || Status == FlightStatus.HoldingShort || Status == FlightStatus.TakingOff;
         public bool CanVector => IsAirborne && (DepartureGate == null || InitialClimbComplete);
         public IReadOnlyList<Position> Trail { get; }
+        public long LastTrailTick { get; private set; }
+        public bool HasAdsb { get; }
+        internal SurveillanceReport? RadarReport { get; set; }
+        internal SurveillanceReport? AdsbReport { get; set; }
+        public FlightPlan Plan { get; internal set; }
+        public bool HasFlightPlan => Plan != null;
+        public TrackOwner Owner { get; internal set; }
+        public bool OwnedByApproach => Owner == TrackOwner.Approach;
+        public bool TrackTerminated { get; internal set; }
+        public TrackHandoff Handoff { get; internal set; }
+        public TrackOwner? HandoffPartner { get; internal set; }
+        internal long HandoffUpdateTick { get; set; }
+        internal bool TransferredOutOfApproach { get; set; }
+        public TrackPointOut PointOut { get; internal set; }
+        internal long PointOutUpdateTick { get; set; }
+        public string ObservedBeaconCode { get; internal set; } = "1200";
+        public string AssignedBeaconCode { get; internal set; }
+        public bool BeaconChangePending => BeaconReplyTick != 0;
+        public bool FlightPlanMatched => HasFlightPlan && AssignedBeaconCode != null && AssignedBeaconCode == ObservedBeaconCode;
+        internal long BeaconReplyTick { get; set; }
+        internal long IdentUntilTick { get; set; }
         private double trailElapsed;
 
         public Aircraft(string callsign, Position position, double heading, double altitude, double speed,
-            AircraftPerformance performance = null) : this(callsign, position, heading, altitude, speed, performance, null)
+            AircraftPerformance performance = null, bool hasFlightPlan = true, TrackOwner owner = TrackOwner.Approach,
+            bool hasAdsb = true)
+            : this(callsign, position, heading, altitude, speed, performance, null, hasFlightPlan, hasAdsb)
         {
+            if (!Enum.IsDefined(typeof(TrackOwner), owner)) throw new ArgumentOutOfRangeException(nameof(owner));
+            Owner = owner;
         }
 
         internal Aircraft(string callsign, ExitGate gate, AircraftPerformance performance)
-            : this(callsign, new Position(-0.75, 0), 180, 0, 0, performance, gate)
+            : this(callsign, new Position(-0.75, 0), 180, 0, 0, performance, gate, true, true)
         {
         }
 
         private Aircraft(string callsign, Position position, double heading, double altitude, double speed,
-            AircraftPerformance performance, ExitGate gate)
+            AircraftPerformance performance, ExitGate gate, bool hasFlightPlan, bool hasAdsb)
         {
             if (string.IsNullOrWhiteSpace(callsign)) throw new ArgumentException("Callsign required.", nameof(callsign));
             if (!Navigation.IsFinite(position.East) || !Navigation.IsFinite(position.North) ||
@@ -75,6 +104,8 @@ namespace ATC.Core
                 throw new ArgumentOutOfRangeException(nameof(position), "Invalid initial aircraft state.");
             Callsign = callsign; Position = position;
             Performance = performance ?? AircraftPerformance.Medium;
+            Plan = hasFlightPlan ? FlightPlan.FiledWithoutDetails : null;
+            HasAdsb = hasAdsb;
             DepartureGate = gate;
             Heading = TargetHeading = Navigation.Normalize(heading);
             Altitude = TargetAltitude = altitude;
@@ -123,6 +154,7 @@ namespace ATC.Core
             Heading = TargetHeading = runway.Course();
             trail.Clear();
             trail.Add(Position);
+            trailTicks.Add(0);
         }
 
         internal void ResumeExitRoute()
@@ -214,7 +246,40 @@ namespace ATC.Core
             return 0;
         }
 
-        internal ApproachOutcome Tick(double seconds)
+        internal ApproachOutcome Tick(double seconds, long tick) => AdvanceFlight(seconds, tick);
+
+        internal bool NeedsManeuverForecast => Status == FlightStatus.Approach
+            ? Math.Abs(Position.East) > 0.05 || Math.Abs(Navigation.HeadingDelta(GroundTrack, AssignedRunway.Course())) > 0.2 ||
+                Math.Abs(Airspeed - FinalSpeedKnots) > 0.01 || GroundSpeed > 160
+            : DirectFix != null || Hold != null || followsExitRoute ||
+                Math.Abs(Navigation.HeadingDelta(Heading, TargetHeading)) > 0.01 || Math.Abs(Speed - TargetSpeed) > 0.01;
+
+        internal double WriteSeparationForecast(SeparationSample[] samples, int horizon)
+        {
+            // Only motion and clearance state advance on the preview. The real track history is shared and read-only here.
+            var preview = (Aircraft)MemberwiseClone();
+            samples[0] = new SeparationSample(preview.Position, preview.Altitude);
+            for (int second = 1; second <= horizon; second++)
+            {
+                Position previous = preview.Position;
+                ApproachOutcome outcome = preview.AdvanceFlight(1, null);
+                samples[second] = new SeparationSample(preview.Position, preview.Altitude);
+                if (preview.Status == FlightStatus.Exited)
+                    return second - 1 + SeparationProjection.TimeToSectorEdge(previous, preview.Position.East - previous.East,
+                        preview.Position.North - previous.North);
+                if (outcome == ApproachOutcome.Touchdown)
+                {
+                    double before = preview.AssignedRunway.DistanceToThreshold(previous.North);
+                    double after = preview.AssignedRunway.DistanceToThreshold(preview.Position.North);
+                    return second - 1 + before / (before - after);
+                }
+                if (outcome == ApproachOutcome.Unstable || outcome == ApproachOutcome.Missed)
+                    preview.BeginGoAround();
+            }
+            return horizon;
+        }
+
+        private ApproachOutcome AdvanceFlight(double seconds, long? historyTick)
         {
             if (!IsActive || Status == FlightStatus.HoldingShort) return ApproachOutcome.Continuing;
             if (Status == FlightStatus.TakingOff)
@@ -264,11 +329,20 @@ namespace ATC.Core
             Speed = motion.Speed;
             GroundVelocity = motion.GroundVelocity;
             CaptureRouteWaypoint();
-            trailElapsed += seconds;
-            if (trailElapsed >= 5)
+            if (historyTick.HasValue)
             {
-                trailElapsed -= 5; trail.Add(Position);
-                if (trail.Count > 12) trail.RemoveAt(0);
+                trailElapsed += seconds;
+                if (trailElapsed >= 5)
+                {
+                    trailElapsed -= 5; trail.Add(Position);
+                    trailTicks.Add(historyTick.Value);
+                    LastTrailTick = historyTick.Value;
+                    if (trail.Count > 12)
+                    {
+                        trail.RemoveAt(0);
+                        trailTicks.RemoveAt(0);
+                    }
+                }
             }
             if (!Simulation.IsInSector(Position))
             {
@@ -282,6 +356,13 @@ namespace ATC.Core
             ApproachOutcome outcome = AssessFinal(previousNorth, motion, AssignedRunway);
             return outcome == ApproachOutcome.Continuing && finalElapsed + 1e-8 >= FinalTimeLimitSeconds
                 ? ApproachOutcome.Missed : outcome;
+        }
+
+        public int LatestTrailIndexAt(long tick)
+        {
+            for (int i = trailTicks.Count - 1; i >= 0; i--)
+                if (trailTicks[i] <= tick) return i;
+            return -1;
         }
 
         private (double Heading, double Altitude) AdvanceOnFinal(ref Motion motion, RunwayEnd runway, double seconds)

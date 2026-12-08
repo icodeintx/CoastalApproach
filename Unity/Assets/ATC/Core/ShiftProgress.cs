@@ -7,7 +7,12 @@ using System.Runtime.Serialization.Json;
 
 namespace ATC.Core
 {
-    public enum ShiftCommandKind { Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold }
+    public enum ShiftCommandKind
+    {
+        Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold,
+        BeaconCode, Ident, AcquireTrack, OfferTrackHandoff, AcceptTrackHandoff, CancelTrackHandoff, ReceiveTrackHandoff,
+        PointOutTrack, TerminateTrack, SaveFlightPlan, SensorIntervals, RadarOutage, AdsbOutage
+    }
 
     [DataContract]
     public sealed class ShiftCommand
@@ -20,9 +25,18 @@ namespace ATC.Core
         [DataMember] public double Speed { get; private set; }
         [DataMember(EmitDefaultValue = false)] public string Fix { get; private set; }
         [DataMember(EmitDefaultValue = false)] public RunwayEnd Runway { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public string BeaconCode { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public TrackOwner? HandoffPosition { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public FlightPlan Plan { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public double RadarInterval { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public double AdsbInterval { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public int OutageSeconds { get; private set; }
+
+        internal bool IsSensorCommand => Kind is ShiftCommandKind.SensorIntervals or ShiftCommandKind.RadarOutage or ShiftCommandKind.AdsbOutage;
 
         internal ShiftCommand(long tick, ShiftCommandKind kind, string callsign, double heading,
-            double altitude, double speed, string fix, RunwayEnd runway = default)
+            double altitude, double speed, string fix, RunwayEnd runway = default, string beaconCode = null,
+            TrackOwner? handoffPosition = null, FlightPlan plan = null)
         {
             Tick = tick;
             Kind = kind;
@@ -32,7 +46,20 @@ namespace ATC.Core
             Speed = speed;
             Fix = fix;
             Runway = runway;
+            BeaconCode = beaconCode;
+            HandoffPosition = handoffPosition;
+            Plan = plan;
         }
+
+        internal static ShiftCommand ForSensorIntervals(long tick, double radarSeconds, double adsbSeconds) =>
+            new ShiftCommand(tick, ShiftCommandKind.SensorIntervals, null, 0, 0, 0, null)
+            {
+                RadarInterval = radarSeconds, AdsbInterval = adsbSeconds
+            };
+
+        internal static ShiftCommand ForSensorOutage(long tick, SurveillanceSource source, int seconds) =>
+            new ShiftCommand(tick, source == SurveillanceSource.Radar ? ShiftCommandKind.RadarOutage : ShiftCommandKind.AdsbOutage,
+                null, 0, 0, 0, null) { OutageSeconds = seconds };
 
         internal CommandResult Apply(Simulation model) => Kind switch
         {
@@ -46,6 +73,20 @@ namespace ATC.Core
             ShiftCommandKind.RunwayChange => model.ChangeRunway(Runway),
             ShiftCommandKind.Hold => model.ClearHold(Callsign, Fix, Altitude),
             ShiftCommandKind.ReleaseHold => model.ReleaseHold(Callsign),
+            ShiftCommandKind.BeaconCode => model.AssignBeaconCode(Callsign, BeaconCode),
+            ShiftCommandKind.Ident => model.RequestIdent(Callsign),
+            ShiftCommandKind.AcquireTrack => model.AcquireTrack(Callsign),
+            ShiftCommandKind.OfferTrackHandoff => model.OfferTrackHandoff(Callsign, HandoffPosition ?? TrackOwner.Adjacent),
+            ShiftCommandKind.AcceptTrackHandoff => model.AcceptTrackHandoff(Callsign),
+            ShiftCommandKind.CancelTrackHandoff => model.CancelTrackHandoff(Callsign),
+            ShiftCommandKind.ReceiveTrackHandoff => model.ReceiveTrackHandoff(Callsign),
+            ShiftCommandKind.PointOutTrack => model.PointOutTrack(Callsign),
+            ShiftCommandKind.TerminateTrack => model.TerminateTrack(Callsign),
+            ShiftCommandKind.SaveFlightPlan => model.SaveFlightPlan(Callsign, Plan.Origin, Plan.Destination, Plan.Route,
+                Plan.RequestedAltitude, Plan.Conditions),
+            ShiftCommandKind.SensorIntervals => model.SetSurveillanceIntervals(RadarInterval, AdsbInterval),
+            ShiftCommandKind.RadarOutage => model.SetSurveillanceOutage(SurveillanceSource.Radar, OutageSeconds),
+            ShiftCommandKind.AdsbOutage => model.SetSurveillanceOutage(SurveillanceSource.Adsb, OutageSeconds),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
     }
@@ -88,8 +129,16 @@ namespace ATC.Core
                 if (command == null || command.Tick < previous || command.Tick > Tick ||
                     (command.Kind == ShiftCommandKind.RunwayChange
                         ? !Enum.IsDefined(typeof(RunwayEnd), command.Runway)
-                        : string.IsNullOrWhiteSpace(command.Callsign) || command.Callsign.Length > 12) ||
+                        : !command.IsSensorCommand && (string.IsNullOrWhiteSpace(command.Callsign) || command.Callsign.Length > 12)) ||
                     !Enum.IsDefined(typeof(ShiftCommandKind), command.Kind) ||
+                    (command.Kind == ShiftCommandKind.SensorIntervals &&
+                        (!Simulation.IsSurveillanceIntervalValid(command.RadarInterval) || !Simulation.IsSurveillanceIntervalValid(command.AdsbInterval))) ||
+                    (command.Kind is ShiftCommandKind.RadarOutage or ShiftCommandKind.AdsbOutage &&
+                        (command.OutageSeconds < 0 || command.OutageSeconds > Simulation.MaximumSensorOutageSeconds)) ||
+                    (command.HandoffPosition.HasValue && (command.Kind != ShiftCommandKind.OfferTrackHandoff ||
+                        !Simulation.IsHandoffPosition(command.HandoffPosition.Value))) ||
+                    (command.Kind == ShiftCommandKind.BeaconCode && !Simulation.IsDiscreteBeaconCode(command.BeaconCode)) ||
+                    ((command.Kind == ShiftCommandKind.SaveFlightPlan) != (command.Plan != null)) ||
                     !Navigation.IsFinite(command.Heading) || !Navigation.IsFinite(command.Altitude) ||
                     !Navigation.IsFinite(command.Speed))
                     throw new FormatException("The saved shift contains an invalid clearance.");

@@ -40,7 +40,9 @@ namespace ATC.Core
                 return new ScenarioDefinition(document.Id, document.Name, document.AdvanceNoticeSeconds,
                     document.Arrivals?.Select(entry => entry == null ? null : new ScenarioArrival(
                         entry.Callsign, entry.AtSeconds, entry.Gate, new Position(entry.EastNm, entry.NorthNm),
-                        entry.Heading, entry.AltitudeFt, entry.SpeedKt, entry.JitterNm, ParsePerformance(entry.Callsign, entry.Performance))),
+                        entry.Heading, entry.AltitudeFt, entry.SpeedKt, entry.JitterNm,
+                        ParsePerformance(entry.Callsign, entry.Performance), entry.HasFlightPlan ?? true, entry.InboundHandoff,
+                        entry.HasAdsb ?? true)),
                     document.Departures?.Select(entry => entry == null ? null : new ScenarioDeparture(
                         entry.Callsign, entry.AtSeconds, entry.ExitGate, ParsePerformance(entry.Callsign, entry.Performance))),
                     document.Wind == null ? default : new Wind(document.Wind.FromDegrees, document.Wind.Knots));
@@ -104,5 +106,8 @@ namespace ATC.Core
         [DataMember(Name = "speedKt", IsRequired = true)] public double SpeedKt { get; set; }
         [DataMember(Name = "jitterNm")] public double JitterNm { get; set; }
         [DataMember(Name = "performance")] public string Performance { get; set; }
+        [DataMember(Name = "hasFlightPlan")] public bool? HasFlightPlan { get; set; }
+        [DataMember(Name = "inboundHandoff")] public bool InboundHandoff { get; set; }
+        [DataMember(Name = "hasAdsb")] public bool? HasAdsb { get; set; }
     }
 }

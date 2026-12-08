@@ -102,9 +102,28 @@ Acceptance: three complete 10–20 minute scenarios; same seed and commands repr
 4. Implemented published holds, release and altitude clearances, selected-aircraft hold routes, and flight-strip intent. The windy mixed-shift replay exercises holding a second arrival while a departure uses the runway.
 5. Implemented an operations tutorial with pauses for holding, runway sequencing, releasing and resequencing an arrival, and handing off a departure. The same traffic is available in prompt-free practice.
 6. Implemented a configurable temporary runway closure in Bay Operations, with radar and clearance-panel countdowns, disabled runway clearances while closed, and deterministic checkpoint and replay support.
-7. Evaluate richer airport maps and optional radio readbacks only after mixed traffic is enjoyable.
+7. Added a zoom-dependent Bay Field map with runway markings, taxiway connections, apron, terminal, and hangars.
+8. Added optional Windows radio readbacks for approach, takeoff, holding, release, and handoff clearances.
 
 Acceptance: a mixed-arrival/departure shift can be completed safely; runway changes have predictable effects; wind changes do not break units, separation prediction or approach capture.
+
+### M5 — STARS capabilities in the simulator
+
+Use the FAA controller procedures and technical handbook as a capability inventory. Track each capability against the scenarios and facility configurations that exercise it. The simulator has scope filters, selectable map layers, compact and expanded tags, adjustable leaders and history trails, a configurable selected-aircraft track projection, per-layer brightness, and named display profiles. [FAA STARS controller procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_14.html) · [FAA technical handbook](https://www.faa.gov/documentLibrary/media/Notice/JO_6191.5_Standard_Terminal_Automation_Replacement_System_%28STARS%29_Maintenance_Technical_Handbook_%28MTHB%29_Generation4_%28G4%29.pdf)
+
+| Order | Capability | Planned simulator work |
+|---|---|---|
+| 1 | Display controls | Implemented Quick Look for scope traffic and dwell for hover inspection. Saved display profiles capture map visibility and brightness as well as track, trail, and leader settings. Quick Look can be extended to controller-owned traffic as sector coordination is added. |
+| 2 | Track and flight data | Implemented discrete beacon code assignment, IDENT, flight-plan entry, amendment, correlation, and special-condition entries, plus beacon code-bank filters, controller ownership, and ownership-based full and limited data blocks. |
+| 3 | Sector coordination | Implemented track acquisition and termination, controller point-outs, and inbound and outbound handoffs with Adjacent, Tower, and Departure. Radar blocks show the current owner and coordination status. |
+| 4 | Surveillance and weather | Implemented radar and ADS-B reports, fused and single-site scope modes, configurable sensor timing, temporary outages with live status, track coasting and reacquisition, and selectable precipitation levels with a subdued radar layer. |
+| 5 | Safety alerts | Expanded predictive traffic warnings to cover assigned turns, speed changes, and procedure routing. Predictive warnings, actual breaches, low-altitude alerts, current or projected terrain alerts, and wrong-runway approach alerts have distinct scope indications and can be acknowledged without clearing their cues. Breaches draw above other alerts, with stronger cues for unacknowledged alerts. Add replayable alert scenarios. |
+| 6 | Arrival spacing and approach monitoring | Add simulated spacing and wake aids, then provide multi-runway facilities for converging runway and parallel approach monitoring. |
+| 7 | Facility configuration and recording | Add facility map and airspace profiles, position configuration, status and degraded-mode exercises, and replay of surveillance, display settings, and controller actions. |
+
+Build and validate each capability in a playable scenario. Verify that display settings preserve access to selected and alerted traffic, that handoffs preserve ownership, and that failures appear in both the live scope and replay. [FAA STARS overview](https://www.faa.gov/air_traffic/technology/tamr) · [FAA parallel approach monitoring procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_9.html)
+
+The point-out workflow uses a timed acknowledgment from the simulated adjacent controller. [FAA radar coordination and point-out procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_4.html)
 
 ## Verification strategy
 

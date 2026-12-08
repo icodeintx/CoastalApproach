@@ -28,9 +28,65 @@ In the Windows player, use the title bar's **Maximize** button to enlarge the wi
 
 Scroll on the radar to zoom, right-drag to pan, and click **Center Map** to reset the view. Click repeatedly on overlapping targets to cycle through them. **N** selects the next active aircraft, **V** focuses the vector fields, **Ctrl+Enter** issues a vector, **A** clears approach, and **P** pauses. **Options** keeps text size, volumes, and separation look-ahead between launches.
 
+On Windows, turn on **Radio Readbacks** in **Options** to hear accepted approach, takeoff, hold, release, and handoff clearances. The local Windows voice uses the Master and Effects volume settings. Readbacks start off and the game remembers your choice.
+
 ### Predictive separation
 
-A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. The flight strips also display **Warning** or **Breach**.
+Predictive traffic warnings follow assigned turns, speed changes, and published routing through holds, missed approaches, and departure routes. Yellow **WARN** tags, broken outlines, and dashed links mark expected losses within the configured look-ahead. Red **SEP** tags, solid outlines, and solid links mark an actual breach. Only actual breaches affect the score.
+
+A violet **LA** and downward chevron flag an airborne track below the simulated altitude floor. The sector floor is 2,000 ft, with lower floors in the aligned final approach and initial climb corridors. The clearance panel shows the applicable floor for the selected aircraft. Low-altitude alerts can appear alongside **WARN** or **SEP** and clear when the track returns to its floor.
+
+A copper **TER** and upward triangle flag a track with less than 500 ft of clearance over the fictional West Ridge or South Hills, either now or within 30 seconds on its projected path. Faint terrain contours give the alerts map context. Select the track to see the terrain name, clearance floor, and timing. **TER**, **LA**, **WARN**, and **SEP** can appear together.
+
+A white **ARV** and cross mark an arrival whose ground track lines up with the opposite runway end. The clearance panel shows both runway numbers. The check uses the cleared runway when an approach has been issued and the active runway for arrivals still being vectored. The alert clears when the arrival turns away or the runway expectation changes to match its lineup.
+
+Select an alerted aircraft and click **ACK ALERTS** above the event log. A check mark appears beside each acknowledged alert, and the alert keeps its radar color and stays visible until the underlying condition clears. Acknowledgment applies to both aircraft in a traffic alert. A new alert or a warning that escalates to a breach requires a fresh acknowledgment. Acknowledgments apply to the current session.
+
+Separation breaches draw above other alerts. Unacknowledged alerts use stronger outlines and symbols. Acknowledged alerts keep their colors and check marks, with quieter outlines.
+
+Approach-owned tracks use full data blocks with callsign, altitude in hundreds of feet, altitude trend, ground track, ground speed, and clearance status. Limited blocks show callsign, altitude, and trend. All blocks show their owner as **APP** (Approach), **TWR** (Tower), **DEP** (Departure), **ADJ** (Adjacent), or **UN** (unowned), alongside any separation alerts.
+
+Select an active track and use **File Plan** or **Edit Plan** to enter the origin, destination, route, and requested altitude. Plans on tracks owned by other controllers are available under **View Plan**. If the flight has no assigned discrete beacon code, filing assigns one and the track matches after its simulated reply. Use the clearance panel for tactical routing and altitude changes. Filed details are included in saved scheduled shifts.
+
+Flight plans can carry any combination of **Emergency**, **Radio failure**, **MEDEVAC**, and **Search and rescue**. Select or clear the conditions and save the amendment. Scenario flights with basic plans can record conditions directly. A short blue tick beside the radar target marks a flight with conditions. Select the flight or inspect it in Quick Look to read the conditions by name.
+
+Click **Source** to cycle **Fused**, **Radar**, and **ADS-B**. The default intervals are 4.8 seconds for radar and one second for ADS-B. Fused uses the newest report from an online source, with ADS-B taking precedence when both arrive together. The selected-track readout shows the source and age of the report. COAST7 in Coastal Shift is radar-only. Custom scenario arrivals can set `"hasAdsb": false`.
+
+Open **Sensors** to set each interval from 0.1 to 30 seconds or start a 1–300 second outage for either source. The scope shows each sensor’s status and remaining outage time. An outage ends on its own or when you choose **Restore Now**. **R** and **A** mark live fallback reports for selected tracks, separation alerts, or ongoing coordination. Timing changes and outages are included in saved scheduled shifts.
+
+When a track loses live reports, **C** marks its estimated position based on its last reported ground track and speed. The estimate lasts up to 15 simulation seconds from the interruption. After that, selected, alerted, and coordination tracks show their last measured position as **L**. A fresh report automatically restores the live plot.
+
+Select an unowned track and choose **Acquire Track** before issuing clearances. BAY315 starts unowned in Coastal Shift. Select an adjacent track to inspect it while its controller retains clearance authority.
+
+In Coastal Shift, LONE42 starts with an inbound handoff from Adjacent and COAST7 starts with one from Departure. Select the track and accept the sender's offer to take control. Offer an arrival on vectors to Adjacent, a cleared final to Tower, or an aircraft ready at its exit gate to Departure. If a Tower-owned arrival goes around, Tower offers the missed approach back to Approach.
+
+The simulated receiving controller responds after eight simulation seconds if the track is still eligible. Approach retains clearance authority and can cancel while the offer is pending. Radar tags show **I?** and **O?** for pending inbound and outbound transfers, then **I+** and **O+** for accepted transfers for 12 simulation seconds. Handoff markers stay visible through traffic filters.
+
+Select an airborne Approach-owned track and choose **Point Out** to flag it to Adjacent. Approach keeps the full data block and clearance controls. **P?** marks a pending point-out. Adjacent acknowledges it after five simulation seconds, and **P+** remains on the scope for 15 simulation seconds. Traffic filters keep point-outs visible, and the event log records the acknowledgment.
+
+Choose **Terminate Track** on an airborne Approach-owned track to drop ownership. The aircraft continues flying its existing clearance, and its limited **UN** data block stays visible through traffic filters and selection changes. Termination clears handoff and point-out markers for the track. Use **Acquire Track** to restore the full data block and issue clearances again.
+
+**Scope Filters** sets an inclusive altitude band in feet and shows all traffic, arrivals, or departures. Leave either altitude field blank for an open limit. The selected aircraft and both aircraft in each separation alert stay visible. The scope shows the visible and total target counts, and flight strips remain available for selecting any flight.
+
+Under **Beacon Code Banks**, enter comma-separated two-digit prefixes such as `12, 42` and choose **Apply**. The scope uses the observed beacon code and combines the bank selection with the altitude and traffic filters. Clear the field and apply to show all banks.
+
+Toggle range rings and bearings, coastline, airport detail, approach and hold fixes, and exit gates independently. The runway, separation links, and the selected aircraft's route remain visible. With approach references off, use the clearance panel to send an arrival direct to a fix. **Reset Filters** restores all traffic and layers. Starting a new shift clears altitude, traffic, and beacon-bank filters and retains the map display.
+
+Use **Display** beneath the radar to set preferred leader direction and length, show up to 12 history dots at 5-, 10-, or 15-second spacing, set the selected aircraft's ground-track projection up to 180 seconds, and dim individual map layers. History uses the scope's most recent minute of samples. A brightness of 0% hides that layer. The projection follows current ground track, and planned routes and separation alerts remain visible independently.
+
+In **Display**, set **Precipitation** to **Off**, **Light**, **Moderate**, or **Heavy**. The radar paints the simulated returns behind map features, routes, alerts, and tags. The scope shows the active level, and saved display profiles include the precipitation setting.
+
+Enter a name and select **Save** to store the display controls and map-layer visibility. Select a profile and choose **Load** to restore it. The game starts with the last loaded or saved profile. Choose **Default** to restore the original display. Saving with an existing name updates that profile.
+
+Press **Q** or choose **Quick Look** to see a read-only list of traffic shown by the scope filters. Click a row, target, or tag to inspect current and assigned flight data. **Dwell** shows a temporary readout below the scope after you hover over a target or tag for half a second, even while paused. Both keep the current clearance selection, tag positions, and leader lines in place. Press **Q** or **Esc** to close Quick Look.
+
+### Beacon codes and IDENT
+
+Squares mark targets matched to a flight plan. Circles mark unmatched targets. The clearance panel and Quick Look show the observed beacon code and match status. Flights with a plan check in on a unique code. Unfiled arrivals initially show 1200.
+
+Select an aircraft, enter four digits from 0 to 7, and choose **Squawk** to assign a discrete code. Codes ending in 00 and codes already used by another active aircraft are rejected. The new code appears after a two-second simulated reply. **IDENT** adds cyan ticks around that target for 15 simulation seconds, including when you select a different aircraft. The change and IDENT timer pause with the shift and are restored by saved-shift replay.
+
+A dashed yellow line and **WARN** tags identify pairs forecast to come within both 3 NM horizontally and 1,000 ft vertically. The warning counter shows the time to the earliest projected loss. An actual breach uses a solid red line and **SEP** tags and costs 25 points once per episode. Both aircraft have outlined target symbols and tags, including when neither is selected.
 
 In **Options → Separation warning look-ahead**, choose **Off** or 15–180 seconds in 15-second steps. The default is 90 seconds of simulation time. Forecasts update as aircraft move and when you change a clearance or the look-ahead while paused. They use wind-adjusted ground velocity, assigned climbs and descents through level-off, and a glide-slope descent based on ground progress on final. Switching warnings off keeps breach indications and penalties active.
 
@@ -49,7 +105,7 @@ Each scenario and difficulty keeps its own best score, completed and clean shift
 
 The debrief shows elapsed time, score by category, landings, successful handoffs, exits, go-arounds, separation events, and entry holds. The per-aircraft table includes check-in and finish times, time in sector, and each aircraft's go-arounds and separation events. Progress is stored in versioned local JSON at `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Coastal Approach\progress.json` with a backup.
 
-Scenario files live in [Scenarios](Unity/Assets/ATC/Presentation/Resources/Scenarios). Version 1 requires a scenario ID, display name, advance notice in seconds, and an arrivals array. Each entry specifies its callsign, gate, scheduled seconds, position east and north of runway 18 in NM, heading in degrees, altitude in feet, and speed in knots. Optional `jitterNm` bounds the seeded position variation on each axis. Optional `performance` accepts `light`, `medium`, or `heavy` and defaults to Medium. The loader rejects invalid entries, duplicate callsigns, and unsafe initial entry spacing.
+Scenario files live in [Scenarios](Unity/Assets/ATC/Presentation/Resources/Scenarios). Version 1 requires a scenario ID, display name, advance notice in seconds, and an arrivals array. Each entry specifies its callsign, gate, scheduled seconds, position east and north of runway 18 in NM, heading in degrees, altitude in feet, and speed in knots. Optional `jitterNm` bounds the seeded position variation on each axis. Optional `performance` accepts `light`, `medium`, or `heavy` and defaults to Medium. Use `"hasFlightPlan": false` for an unfiled arrival, as with TERN7 in Busy Bay. The loader rejects invalid entries, duplicate callsigns, and unsafe initial entry spacing.
 
 Scenarios can also include a `departures` array. Each departure has a `callsign`, a hold-short ready time in `atSeconds`, an `exitGate` of `WEST OUT`, `SOUTH OUT`, or `EAST OUT`, and an optional `performance` profile.
 
@@ -93,7 +149,7 @@ This is an executable test harness, so use `dotnet run`, not `dotnet test`. It e
 |---|---|
 | Coordinates | NM east/north of runway threshold; north is up |
 | Heading | Degrees clockwise from north; 360 normalizes to 000 |
-| Flight speed | Clearances use airspeed in knots. Radar tags and strips show ground speed (GS). |
+| Flight speed | Clearances use airspeed in knots. The expanded radar tag and flight strips show ground speed (GS). |
 | Manual altitude / airspeed | 2,000–15,000 ft; 120–300 kt |
 | Sector boundary | ±30 NM east/north (square boundary) |
 | Separation breach | Less than 3 NM **and** less than 1,000 ft |
@@ -107,7 +163,7 @@ This is an executable test harness, so use `dotnet run`, not `dotnet test`. It e
 
 Issuing a manual vector cancels approach guidance. You can issue commands while paused. The radar's circular range rings sit inside the square control sector, and targets near the corners remain inside the scope panel.
 
-HARBX, DUNES, and INLET mark 12, 8, and 4 NM from the runway 18 threshold. The coastline, taxiway, and apron are schematic map references. Approach clearance still uses the capture envelope listed above.
+HARBX, DUNES, and INLET mark 12, 8, and 4 NM from the runway 18 threshold. The sector view shows the runway, parallel taxiway, and apron. Zoom in to see runway markings, the angled exit, holding lines, terminal, and hangars. Bay Field's layout is schematic.
 
 The runway indicator at the bottom right of the scope shows **Occupied** with the aircraft and countdown, **Spacing** with the time until the runway is ready, or **Clear for next arrival**. The runway symbol also changes color. Approach clearance checks projected touchdowns, so you can clear the next arrival before the runway is free if it will land at least 90 seconds after the preceding aircraft. A vector or direct-to-fix clearance cancels the aircraft's previous approach and frees its slot.
 
@@ -137,7 +193,7 @@ In **Scheduled Shift → Bay Operations**, select a departure marked **Holding s
 
 The takeoff roll uses a fixed profile on the runway. Once airborne, the departure climbs toward 5,000 ft and 190 kt airspeed, tracks the runway centerline direction for the first 5 NM, then follows its assigned exit route. After the initial climb you can vector it or select **Resume Exit Route**. The selected route and exit gate appear on the scope.
 
-Click **Hand Off** within 3 NM of the assigned exit gate, at or above 4,000 ft and on course through the gate. A successful handoff earns 100 points. Leaving the sector before handoff costs 50 points.
+Click **Offer to Departure** within 3 NM of the assigned exit gate, at or above 4,000 ft and on course through the gate. A successful handoff earns 100 points. Leaving the sector before handoff costs 50 points. The guided Operations Training uses **Hand Off** at the same gate.
 
 ### Missed approaches
 

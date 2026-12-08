@@ -2,6 +2,295 @@ using ATC.Core;
 
 var checks = new (string Name, Action Run)[]
 {
+    ("Approach controls its tracks and can acquire unowned traffic", () =>
+    {
+        var unowned = new Aircraft("FREE", new Position(0, 15), 180, 3000, 180, owner: TrackOwner.Unowned);
+        var adjacent = new Aircraft("ADJ", new Position(10, 15), 180, 4000, 180, owner: TrackOwner.Adjacent);
+        var simulation = new Simulation(new[] { unowned, adjacent }) { Paused = true };
+        True(!simulation.IssueVector("FREE", 180, 3000, 170).Accepted);
+        True(!simulation.AcquireTrack("ADJ").Accepted && !simulation.ClearDirect("ADJ", "HARBX").Accepted);
+        True(!simulation.AssignBeaconCode("ADJ", "0456").Accepted && !simulation.RequestIdent("ADJ").Accepted);
+        True(simulation.AcquireTrack("FREE").Accepted && unowned.OwnedByApproach);
+        True(simulation.IssueVector("FREE", 180, 3000, 170).Accepted);
+        True(adjacent.Owner == TrackOwner.Adjacent);
+    }),
+    ("Terminating ownership keeps the track, guidance and beacon, and replays reacquisition", () =>
+    {
+        var scenario = new ScenarioDefinition("terminate-track", "Terminate Track", 30, new[]
+        {
+            new ScenarioArrival("APP", 0, "WEST", new Position(-10, 15), 90, 5500, 180),
+            new ScenarioArrival("ADJ", 0, "EAST", new Position(20, 15), 270, 7500, 180, inboundHandoff: true)
+        }, new[] { new ScenarioDeparture("GROUND", 0, "WEST OUT") });
+        var sim = scenario.CreateSimulation(42, ShiftDifficulty.Standard);
+        var flight = sim.Find("APP");
+        string beacon = flight.ObservedBeaconCode;
+        True(!sim.TerminateTrack("GROUND").Accepted && !sim.TerminateTrack("ADJ").Accepted);
+        True(sim.OfferTrackHandoff("APP").Accepted && sim.PointOutTrack("APP").Accepted);
+        True(sim.ClearDirect("APP", "HARBX").Accepted && sim.TerminateTrack("APP").Accepted);
+        True(flight.IsActive && flight.TrackTerminated && flight.Owner == TrackOwner.Unowned);
+        True(flight.DirectFix.Name == "HARBX" && flight.FlightPlanMatched && flight.ObservedBeaconCode == beacon);
+        True(flight.Handoff == TrackHandoff.None && flight.PointOut == TrackPointOut.None);
+        True(!sim.TerminateTrack("APP").Accepted && !sim.IssueVector("APP", 90, 5000, 180).Accepted);
+        True(!sim.ClearApproach("APP").Accepted && !sim.OfferTrackHandoff("APP").Accepted);
+
+        sim.Advance(20);
+        True(flight.Position.East > -10 && flight.DirectFix.Name == "HARBX");
+        True(flight.Owner == TrackOwner.Unowned && sim.HandedOff == 0 && sim.Exited == 0 && sim.Score == 0);
+        var restored = sim.CreateCheckpoint(42).Restore(scenario, ShiftDifficulty.Standard).Find("APP");
+        True(restored.TrackTerminated && restored.Owner == TrackOwner.Unowned && restored.DirectFix.Name == "HARBX");
+        Near(flight.Position.East, restored.Position.East);
+        True(sim.AcquireTrack("APP").Accepted && !flight.TrackTerminated);
+        True(sim.IssueVector("APP", 90, 5000, 180).Accepted);
+        restored = sim.CreateCheckpoint(42).Restore(scenario, ShiftDifficulty.Standard).Find("APP");
+        True(restored.OwnedByApproach && !restored.TrackTerminated && restored.TargetAltitude == 5000);
+    }),
+    ("Flight-plan filing and amendment preserve clearances and replay beacon correlation", () =>
+    {
+        var definition = new ScenarioDefinition("flight-plans", "Flight Plans", 30, new[]
+        {
+            new ScenarioArrival("NEW", 0, "WEST", new Position(-10, 15), 90, 5500, 180, hasFlightPlan: false),
+            new ScenarioArrival("FILED", 0, "EAST", new Position(20, 15), 270, 7500, 180),
+            new ScenarioArrival("OTHER", 0, "SOUTH", new Position(0, -10), 0, 6500, 180, inboundHandoff: true)
+        });
+        var sim = definition.CreateSimulation(42);
+        var track = sim.Find("NEW");
+        var filed = sim.Find("FILED");
+        string existingCode = filed.AssignedBeaconCode;
+        True(!track.HasFlightPlan && track.ObservedBeaconCode == "1200");
+        True(!sim.SaveFlightPlan("NEW", "XX", "KBAY", "DCT", 5000).Accepted);
+        True(!sim.SaveFlightPlan("NEW", "KDAL", "KBAY", "DCT @", 5000).Accepted);
+        True(!sim.SaveFlightPlan("NEW", "KDAL", "KBAY", "DCT", 5050).Accepted);
+        True(!sim.SaveFlightPlan("OTHER", "KDAL", "KBAY", "DCT", 5000).Accepted);
+        True(track.AssignedBeaconCode == null && !track.HasFlightPlan);
+        True(sim.ClearDirect("NEW", "HARBX").Accepted);
+        True(sim.SaveFlightPlan("NEW", " kdal ", "kbay", "dct\n harbx", 5000).Accepted);
+        string? assigned = track.AssignedBeaconCode;
+        True(track.HasFlightPlan && Simulation.IsDiscreteBeaconCode(assigned) && assigned != existingCode);
+        True(track.BeaconChangePending && !track.FlightPlanMatched && track.ObservedBeaconCode == "1200");
+        True(track.Plan.Origin == "KDAL" && track.Plan.Route == "DCT HARBX" &&
+            track.TargetAltitude == 5500 && track.DirectFix.Name == "HARBX");
+        True(sim.SaveFlightPlan("FILED", "KAUS", "KBAY", "DCT", 6600).Accepted &&
+            filed.AssignedBeaconCode == existingCode && filed.FlightPlanMatched);
+        sim.Advance(Simulation.BeaconReplySeconds);
+        True(track.FlightPlanMatched && track.ObservedBeaconCode == assigned);
+        True(sim.SaveFlightPlan("NEW", "KDAL", "KSEA", "DCT INLET", 7200).Accepted);
+        True(track.FlightPlanMatched && track.AssignedBeaconCode == assigned && !track.BeaconChangePending &&
+            track.TargetAltitude == 5500 && track.DirectFix.Name == "HARBX");
+
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var restored = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(definition, ShiftDifficulty.Standard).Find("NEW");
+        True(restored.Plan.Destination == "KSEA" && restored.Plan.RequestedAltitude == 7200 &&
+            restored.FlightPlanMatched && restored.AssignedBeaconCode == assigned && restored.DirectFix.Name == "HARBX");
+    }),
+    ("Surveillance reports sample independently and fusion uses the freshest report across 40 tracks", () =>
+    {
+        var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", 0, "SECTOR",
+            new Position(-24.47 + i % 8 * 7, -20 + i / 8 * 10), 90, 5500, 180, hasAdsb: i % 8 != 0));
+        var sim = new ScenarioDefinition("surveillance", "Surveillance", 30, arrivals).CreateSimulation(42);
+        var equipped = sim.Find("ATC02");
+        var radarOnly = sim.Find("ATC01");
+        var firstRadar = sim.GetSurveillanceReport(equipped, SurveillanceMode.Radar)!.Value;
+        Near(-17.45, firstRadar.Position.East);
+        Near(equipped.Position.East, sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused)!.Value.Position.East);
+        True(sim.Aircraft.Count(item => sim.GetSurveillanceReport(item, SurveillanceMode.Radar).HasValue) == 40);
+        True(sim.Aircraft.Count(item => sim.GetSurveillanceReport(item, SurveillanceMode.Adsb).HasValue) == 35);
+        True(sim.GetSurveillanceReport(radarOnly, SurveillanceMode.Fused)!.Value.Source == SurveillanceSource.Radar);
+
+        sim.Advance(Simulation.AdsbUpdateSeconds);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Radar)!.Value.Tick == 0);
+        var adsb = sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused)!.Value;
+        True(adsb.Source == SurveillanceSource.Adsb && adsb.Tick == sim.ElapsedTicks && adsb.Position.East > firstRadar.Position.East);
+        sim.Advance(Simulation.RadarSweepSeconds - Simulation.AdsbUpdateSeconds);
+        var sweep = sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused)!.Value;
+        True(sweep.Source == SurveillanceSource.Radar && sweep.Tick == sim.ElapsedTicks);
+        sim.Advance(0.2);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused)!.Value.Source == SurveillanceSource.Adsb);
+        True(sim.GetSurveillanceReport(radarOnly, SurveillanceMode.Adsb) == null);
+        sim.Paused = true;
+        sim.Advance(5);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Radar)!.Value.Tick == sweep.Tick);
+    }),
+    ("Configurable sensor timing, overlapping outages, and recovery replay across a 40-flight shift", () =>
+    {
+        var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", i == 39 ? 2 : 0, "SECTOR",
+            new Position(-24.5 + i % 8 * 7, -20 + i / 8 * 10), 90, 5500, 180, hasAdsb: i != 0));
+        var definition = new ScenarioDefinition("sensor-outages", "Sensor Outages", 30, arrivals);
+        var sim = definition.CreateSimulation(42);
+        var equipped = sim.Find("ATC02");
+        var radarOnly = sim.Find("ATC01");
+        var radar = SurveillanceSource.Radar;
+        var adsb = SurveillanceSource.Adsb;
+        True(!sim.SetSurveillanceIntervals(2, 0.35).Accepted && !sim.SetSurveillanceOutage(radar, 301).Accepted);
+        True(sim.SetSurveillanceIntervals(2, 0.5).Accepted);
+        sim.Advance(1);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Adsb)!.Value.Tick == 10);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Radar)!.Value.Tick == 0);
+
+        True(sim.SetSurveillanceOutage(radar, 4).Accepted);
+        True(sim.GetSurveillanceReport(radarOnly, SurveillanceMode.Fused) == null &&
+            sim.GetLastSurveillanceReport(radarOnly)!.Value.Tick == 0);
+        True(sim.SetSurveillanceOutage(adsb, 3).Accepted);
+        sim.Advance(1);
+        True(sim.Aircraft.Count == 40 && sim.GetLastSurveillanceReport(sim.Find("ATC40")) == null);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused) == null);
+        True(sim.GetLastSurveillanceReport(equipped)!.Value.Tick == 10);
+        Near(3, sim.GetSurveillanceStatus(radar).RemainingOutageSeconds);
+        sim.Paused = true;
+        sim.Advance(2);
+        Near(2, sim.GetSurveillanceStatus(adsb).RemainingOutageSeconds);
+
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var replay = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(definition, ShiftDifficulty.Standard);
+        True(!replay.GetSurveillanceStatus(radar).Online && !replay.GetSurveillanceStatus(adsb).Online);
+        Near(0.5, replay.GetSurveillanceStatus(adsb).IntervalSeconds);
+        replay.Paused = false;
+        replay.Advance(2);
+        True(replay.GetSurveillanceStatus(adsb).Online && !replay.GetSurveillanceStatus(radar).Online);
+        True(replay.GetSurveillanceReport(replay.Find("ATC40"), SurveillanceMode.Adsb)!.Value.Tick == 40);
+        replay.Advance(1);
+        True(replay.GetSurveillanceReport(replay.Find("ATC01"), SurveillanceMode.Radar)!.Value.Tick == 50);
+
+        True(sim.SetSurveillanceOutage(radar, 0).Accepted);
+        True(sim.GetSurveillanceReport(sim.Find("ATC40"), SurveillanceMode.Radar)!.Value.Tick == 20);
+        True(!sim.GetSurveillanceStatus(adsb).Online);
+    }),
+    ("A 40-aircraft shift coasts from measured velocity, expires estimates and reacquires on a live report", () =>
+    {
+        var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", i == 39 ? 2 : 0, "SECTOR",
+            new Position(-24.5 + i % 8 * 7, -20 + i / 8 * 10), 90, 5500, 180, hasAdsb: i != 0));
+        var definition = new ScenarioDefinition("coasting", "Coasting", 30, arrivals);
+        var sim = definition.CreateSimulation(42);
+        var equipped = sim.Find("ATC02");
+        var radarOnly = sim.Find("ATC01");
+        sim.Advance(1);
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Radar, 30).Accepted);
+        True(sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused)!.Value.State == SurveillanceTrackState.Live);
+        True(sim.GetSurveillanceTrack(equipped, SurveillanceMode.Radar, retainTrack: true)!.Value.Report.Source == SurveillanceSource.Adsb);
+        True(sim.GetSurveillanceTrack(equipped, SurveillanceMode.Radar)!.Value.State == SurveillanceTrackState.Coasting);
+        True(sim.GetSurveillanceTrack(radarOnly, SurveillanceMode.Adsb) == null);
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Adsb, 30).Accepted);
+        SurveillanceTrack start = sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused)!.Value;
+        True(start.State == SurveillanceTrackState.Coasting && start.Report.Tick == 10);
+        True(sim.IssueVector("ATC02", 0, 5000, 160).Accepted);
+        sim.Advance(8);
+        True(sim.Aircraft.Count == 40 && sim.GetSurveillanceTrack(sim.Find("ATC40"), SurveillanceMode.Fused, true) == null);
+        SurveillanceTrack coast = sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused)!.Value;
+        Near(start.Report.Position.East + 0.4, coast.Position.East);
+        Near(start.Report.Position.North, coast.Position.North);
+        Near(7, coast.CoastSecondsRemaining);
+        True(equipped.Position.DistanceTo(coast.Position) > 0.05);
+        var replay = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        var replayCoast = replay.GetSurveillanceTrack(replay.Find("ATC02"), SurveillanceMode.Fused)!.Value;
+        Near(coast.Position.East, replayCoast.Position.East);
+        Near(coast.CoastSecondsRemaining, replayCoast.CoastSecondsRemaining);
+
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Radar, 30).Accepted);
+        sim.Advance(7);
+        True(sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused) == null);
+        True(sim.GetSurveillanceTrack(radarOnly, SurveillanceMode.Fused) == null);
+        var last = sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused, true)!.Value;
+        True(last.State == SurveillanceTrackState.LastKnown && last.Position.Equals(start.Report.Position));
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Adsb, 0).Accepted);
+        var acquired = sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused)!.Value;
+        True(acquired.State == SurveillanceTrackState.Live && acquired.Report.Tick == sim.ElapsedTicks);
+        Near(equipped.Position.East, acquired.Position.East);
+        True(sim.GetSurveillanceTrack(radarOnly, SurveillanceMode.Fused) == null);
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Radar, 0).Accepted);
+        True(sim.GetSurveillanceTrack(radarOnly, SurveillanceMode.Fused)!.Value.State == SurveillanceTrackState.Live);
+    }),
+    ("Special conditions coexist, survive checkpoint replay and can be cleared", () =>
+    {
+        var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", 0, "SECTOR",
+            new Position(-24.5 + i % 8 * 7, -20 + i / 8 * 10), 90, 5500, 180));
+        var definition = new ScenarioDefinition("conditions", "Conditions", 30, arrivals);
+        var sim = definition.CreateSimulation(42);
+        var flight = sim.Find("ATC01");
+        string? code = flight.AssignedBeaconCode;
+        var marked = FlightPlanCondition.Medevac | FlightPlanCondition.RadioFailure;
+        True(sim.Aircraft.Count == 40 && flight.Plan.Conditions == FlightPlanCondition.None);
+        True(!sim.SaveFlightPlan("ATC01", "", "", "", 0, (FlightPlanCondition)16).Accepted);
+        True(sim.SaveFlightPlan("ATC01", "", "", "", 0, marked).Accepted);
+        True(flight.Plan.Conditions == marked && flight.FlightPlanMatched && flight.AssignedBeaconCode == code);
+        True(sim.SaveFlightPlan("ATC01", "KDAL", "KBAY", "DCT HARBX", 6200).Accepted);
+        True(flight.Plan.Conditions == marked && flight.TargetAltitude == 5500);
+        True(sim.SaveFlightPlan("ATC02", "", "", "", 0, FlightPlanCondition.Emergency).Accepted);
+        True(sim.SaveFlightPlan("ATC02", "", "", "", 0, FlightPlanCondition.None).Accepted);
+
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var restored = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(definition, ShiftDifficulty.Standard);
+        True(restored.Find("ATC01").Plan.Conditions == marked && restored.Find("ATC01").Plan.Route == "DCT HARBX");
+        True(restored.Find("ATC02").Plan.Conditions == FlightPlanCondition.None);
+    }),
+    ("Filing an unowned track with a correlated squawk preserves its code and ownership", () =>
+    {
+        var track = new Aircraft("FREE", new Position(0, 15), 180, 3000, 180, hasFlightPlan: false, owner: TrackOwner.Unowned);
+        var sim = new Simulation(new[] { track });
+        True(sim.AssignBeaconCode("FREE", "0456").Accepted);
+        sim.Advance(Simulation.BeaconReplySeconds);
+        True(!track.FlightPlanMatched);
+        True(sim.SaveFlightPlan("FREE", "KDAL", "KBAY", "DCT", 3000).Accepted);
+        True(track.FlightPlanMatched && !track.BeaconChangePending && track.Owner == TrackOwner.Unowned);
+    }),
+    ("Discrete beacon codes are unique and correlation follows the simulated reply", () =>
+    {
+        var filed = new Aircraft("FILED", new Position(0, 10), 180, 3000, 180);
+        var other = new Aircraft("OTHER", new Position(10, 10), 180, 4000, 180);
+        var unfiled = new Aircraft("UNFILED", new Position(-10, 10), 180, 5000, 180, hasFlightPlan: false);
+        var s = new Simulation(new[] { filed, other, unfiled });
+        string old = filed.ObservedBeaconCode;
+        True(filed.FlightPlanMatched && other.FlightPlanMatched && old != other.ObservedBeaconCode);
+        True(unfiled.ObservedBeaconCode == "1200" && !unfiled.FlightPlanMatched);
+        True(!s.AssignBeaconCode(filed.Callsign, "4281").Accepted);
+        True(!s.AssignBeaconCode(filed.Callsign, "4200").Accepted);
+        True(!s.AssignBeaconCode(filed.Callsign, other.ObservedBeaconCode).Accepted);
+        True(s.AssignBeaconCode(filed.Callsign, "0456").Accepted);
+        True(filed.BeaconChangePending && !filed.FlightPlanMatched && filed.ObservedBeaconCode == old);
+        True(!s.AssignBeaconCode(other.Callsign, old).Accepted);
+        True(!s.AssignBeaconCode(other.Callsign, "0456").Accepted);
+        s.Advance(Simulation.BeaconReplySeconds);
+        True(!filed.BeaconChangePending && filed.FlightPlanMatched && filed.ObservedBeaconCode == "0456");
+        True(s.AssignBeaconCode(unfiled.Callsign, old).Accepted);
+        s.Advance(Simulation.BeaconReplySeconds);
+        True(unfiled.ObservedBeaconCode == old && !unfiled.FlightPlanMatched);
+    }),
+    ("Beacon changes and IDENT replay through a saved checkpoint and respect simulation time", () =>
+    {
+        var scenario = ScenarioJson.Parse("""
+            {"version":1,"id":"beacon-check","name":"Beacon check","advanceNoticeSeconds":10,"arrivals":[
+            {"callsign":"FILED","atSeconds":0,"gate":"N","eastNm":0,"northNm":18,"heading":180,"altitudeFt":3000,"speedKt":180},
+            {"callsign":"UNFILED","hasFlightPlan":false,"atSeconds":0,"gate":"N","eastNm":10,"northNm":18,"heading":180,"altitudeFt":3000,"speedKt":180}
+            ]}
+            """);
+        var model = scenario.CreateSimulation(42);
+        var flight = model.Find("FILED");
+        True(flight.FlightPlanMatched && !model.Find("UNFILED").HasFlightPlan);
+        True(!model.RequestIdent("MISSING").Accepted);
+        True(model.AssignBeaconCode("FILED", "0456").Accepted && model.RequestIdent("UNFILED").Accepted);
+        model.Advance(1);
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, model.CreateCheckpoint(42));
+        saved.Position = 0;
+        var checkpoint = (ShiftCheckpoint)serializer.ReadObject(saved)!;
+        var replay = checkpoint.Restore(scenario, ShiftDifficulty.Standard);
+        True(replay.Paused && replay.Find("FILED").BeaconChangePending);
+        True(replay.IsIdentActive(replay.Find("UNFILED")) && !replay.Find("UNFILED").FlightPlanMatched);
+        replay.Advance(Simulation.IdentSeconds);
+        True(replay.IsIdentActive(replay.Find("UNFILED")));
+        replay.Paused = false;
+        replay.Advance(Simulation.IdentSeconds - 1);
+        True(!replay.IsIdentActive(replay.Find("UNFILED")));
+        True(replay.Find("FILED").FlightPlanMatched && replay.Find("FILED").ObservedBeaconCode == "0456");
+    }),
     ("Cardinal headings and knots-to-NM conversion", () =>
     {
         foreach (var (h, east, north) in new[] { (0, 0, 1), (90, 1, 0), (180, 0, -1), (270, -1, 0) })
@@ -153,6 +442,173 @@ var checks = new (string Name, Action Run)[]
         True(s.Conflicts.Count == 1 && s.SeparationEvents == 1 && s.Score == -25);
         Fly(s, 60);
         True(s.Warnings.Count == 0 && s.Conflicts.Count == 0 && s.GetSeparationStatus(west) == SeparationStatus.Clear);
+    }),
+    ("A 40-aircraft warning forecast includes assigned turns and speed changes", () =>
+    {
+        var traffic = new List<Aircraft>
+        {
+            new("TURN", new Position(-4, 15), 0, 5000, 180),
+            new("CROSS", new Position(0, 14), 0, 5000, 180),
+            new("FAST", new Position(-10, 0), 90, 7000, 160),
+            new("LEAD", new Position(-6, 0), 90, 7000, 160)
+        };
+        for (int i = 0; i < 36; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic) { Paused = true };
+        True(sim.Aircraft.Count == 40 && sim.Warnings.Count == 0 && sim.Conflicts.Count == 0);
+        True(sim.IssueVector("TURN", 90, 5000, 180).Accepted);
+        double turnWarning = sim.Warnings.Single(w => w.First == "TURN" && w.Second == "CROSS").SecondsToLoss;
+        True(turnWarning > 15 && turnWarning < 90);
+        True(sim.GetSeparationStatus(sim.Find("TURN")) == SeparationStatus.Warning && sim.Score == 0);
+        True(sim.IssueVector("TURN", 0, 5000, 180).Accepted && sim.Warnings.Count == 0);
+        True(sim.IssueVector("TURN", 90, 5000, 180).Accepted && sim.IssueVector("FAST", 90, 7000, 300).Accepted);
+        True(sim.Warnings.Any(w => w.First == "FAST" && w.Second == "LEAD"));
+        True(sim.SeparationEvents == 0 && sim.Conflicts.Count == 0);
+        sim.Paused = false;
+        sim.Advance(Math.Ceiling(turnWarning) + 2);
+        True(sim.Conflicts.Any(w => w.First == "TURN" && w.Second == "CROSS"));
+        True(!sim.Warnings.Any(w => w.First == "TURN" && w.Second == "CROSS"));
+        True(sim.GetSeparationStatus(sim.Find("TURN")) == SeparationStatus.Breach);
+    }),
+    ("Low-altitude alerts are independent of separation and account for cleared final in a 40-aircraft shift", () =>
+    {
+        var traffic = new List<Aircraft>
+        {
+            new("LOW", new Position(15, 10), 180, 1700, 180),
+            new("PEER", new Position(16, 10), 180, 2400, 180),
+            new("FINAL", new Position(0, 5), 180, 1500, 140),
+            new("OFFSET", new Position(1.4, 8.9), 180, 1850, 140)
+        };
+        for (int i = 0; i < 36; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic) { Paused = true, LookAheadSeconds = 0 };
+        var low = sim.Find("LOW");
+        var final = sim.Find("FINAL");
+        var offset = sim.Find("OFFSET");
+        True(sim.Aircraft.Count == 40 && sim.LowAltitudeAlertCount == 3);
+        True(sim.GetLowAltitudeAlertFloor(low) == Simulation.SectorMinimumAltitudeFeet);
+        True(sim.GetSeparationStatus(low) == SeparationStatus.Breach && sim.Warnings.Count == 0);
+        True(sim.GetLowAltitudeAlertFloor(sim.Find("PEER")) == null && sim.Score == -Simulation.SeparationPenalty);
+        True(sim.ClearApproach("FINAL").Accepted && sim.GetLowAltitudeAlertFloor(final) == null);
+
+        // An offset aircraft is eligible for approach capture, but its low-altitude floor still applies.
+        True(sim.ClearApproach("OFFSET").Accepted && sim.GetLowAltitudeAlertFloor(offset) == Simulation.SectorMinimumAltitudeFeet);
+        sim.Paused = false;
+        sim.Advance(18);
+        True(sim.GetLowAltitudeAlertFloor(final) == null && sim.GetLowAltitudeAlertFloor(low).HasValue);
+        True(sim.Messages.Count(entry => entry.Contains("LOW: LOW ALTITUDE")) == 1);
+        True(sim.IssueVector("FINAL", 90, 2200, 140).Accepted && sim.GetLowAltitudeAlertFloor(final).HasValue);
+        True(sim.IssueVector("LOW", 180, 2600, 180).Accepted);
+        sim.Advance(20);
+        True(sim.GetLowAltitudeAlertFloor(low) == null);
+        True(sim.Messages.Count(entry => entry.Contains("LOW: LOW ALTITUDE")) == 1);
+    }),
+    ("Terrain detects current and projected clearance independently in a 40-aircraft shift", () =>
+    {
+        var traffic = new List<Aircraft>
+        {
+            new("RIDGE", new Position(-15, 9), 90, 2600, 180),
+            new("PRED", new Position(-7, 9), 270, 2200, 240),
+            new("LOW", new Position(20, 10), 180, 1600, 180),
+            new("SAFE", new Position(-15, 15), 180, 5000, 180)
+        };
+        for (int i = 0; i < 36; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic) { Paused = true, LookAheadSeconds = 0 };
+        var ridge = sim.Find("RIDGE");
+        var predicted = sim.Find("PRED");
+        True(sim.Aircraft.Count == 40 && sim.TerrainAlertCount == 2);
+        True(sim.GetTerrainAlert(ridge) is { Feature: "West Ridge", SecondsAhead: 0, RequiredAltitudeFeet: 3200 });
+        True(sim.GetTerrainAlert(predicted) is { SecondsAhead: > 0 and <= Simulation.TerrainLookAheadSeconds });
+        True(sim.GetLowAltitudeAlertFloor(ridge) == null && sim.GetLowAltitudeAlertFloor(predicted) == null);
+        True(sim.GetTerrainAlert(sim.Find("LOW")) == null && sim.LowAltitudeAlertCount == 1);
+        True(sim.GetTerrainAlert(sim.Find("SAFE")) == null && sim.Score == 0 && sim.Conflicts.Count == 0);
+
+        True(sim.IssueVector("PRED", 0, 3000, 240).Accepted && sim.GetTerrainAlert(predicted) == null);
+        True(sim.IssueVector("RIDGE", 90, 4500, 180).Accepted && sim.GetTerrainAlert(ridge).HasValue);
+        sim.Paused = false;
+        sim.Advance(30);
+        True(sim.TerrainAlertCount == 0 && sim.LowAltitudeAlertCount == 1);
+        True(sim.Messages.Count(entry => entry.Contains("RIDGE: TERRAIN")) == 1);
+    }),
+    ("Runway verification follows ground track and the active runway in a 40-aircraft shift", () =>
+    {
+        var wind = new Wind(270, 35);
+        double north = wind.HeadingForTrack(0, 160), south = wind.HeadingForTrack(180, 160);
+        var traffic = new List<Aircraft>
+        {
+            new("WRONG", RunwayEnd.Runway36.AtDistance(8), north, 2300, 160),
+            new("TURN", RunwayEnd.Runway36.AtDistance(11.5), north, 3000, 160),
+            new("RIGHT", RunwayEnd.Runway18.AtDistance(8), south, 2400, 160),
+            new("DRIFT", RunwayEnd.Runway36.AtDistance(7, 0.8), 0, 2300, 160),
+            new("CROSS", RunwayEnd.Runway36.AtDistance(6), 90, 2300, 160),
+            new("HIGH", RunwayEnd.Runway36.AtDistance(6), north, 5000, 160)
+        };
+        for (int i = 0; i < 34; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic, wind) { Paused = true };
+        var wrong = sim.Find("WRONG");
+        var turn = sim.Find("TURN");
+        var right = sim.Find("RIGHT");
+        True(sim.Aircraft.Count == 40 && sim.RunwayVerificationAlertCount == 2);
+        True(sim.GetRunwayVerificationAlert(wrong) is
+            { AlignedRunway: RunwayEnd.Runway36, ExpectedRunway: RunwayEnd.Runway18 });
+        var rejected = sim.ClearApproach("WRONG");
+        True(!rejected.Accepted && rejected.Message.Contains("lined up RWY 36"));
+        True(sim.ClearApproach("RIGHT").Accepted && sim.GetRunwayVerificationAlert(right) == null);
+        True(sim.IssueVector("TURN", 90, 3000, 160).Accepted && sim.GetRunwayVerificationAlert(turn).HasValue);
+        sim.Paused = false;
+        sim.Advance(10);
+        True(sim.GetRunwayVerificationAlert(turn) == null && sim.RunwayVerificationAlertCount == 1);
+        True(sim.Messages.Count(entry => entry.Contains("WRONG: ARV")) == 1);
+        True(sim.ChangeRunway(RunwayEnd.Runway36).Accepted);
+        True(right.Status == FlightStatus.GoAround && sim.RunwayVerificationAlertCount == 0);
+        True(sim.ClearApproach("WRONG").Accepted && sim.GetRunwayVerificationAlert(wrong) == null);
+    }),
+    ("Acknowledged radar alerts stay active and rearm on clearance or escalation in a 40-aircraft shift", () =>
+    {
+        var traffic = new List<Aircraft>
+        {
+            new("LEFT", new Position(-4, 20), 90, 1750, 240),
+            new("RIGHT", new Position(4, 20), 270, 2300, 240),
+            new("RIDGE", new Position(-15, 9), 90, 2500, 180),
+            new("RWY", RunwayEnd.Runway36.AtDistance(8), 0, 2300, 160)
+        };
+        for (int i = 0; i < 36; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic) { Paused = true };
+        var left = sim.Find("LEFT");
+        var right = sim.Find("RIGHT");
+        var ridge = sim.Find("RIDGE");
+        var runway = sim.Find("RWY");
+        const RadarAlert leftAlerts = RadarAlert.Traffic | RadarAlert.LowAltitude;
+        True(sim.Aircraft.Count == 40 && sim.GetRadarAlerts(left) == leftAlerts);
+        True(sim.GetSeparationStatus(left) == SeparationStatus.Warning && sim.Warnings.Count == 1);
+        True(!sim.AcknowledgeRadarAlerts("BG00").Accepted && !sim.AcknowledgeRadarAlerts(null).Accepted);
+        long revision = sim.StateRevision;
+        True(sim.AcknowledgeRadarAlerts("LEFT").Accepted && sim.StateRevision == revision + 1);
+        True(!sim.AcknowledgeRadarAlerts("LEFT").Accepted && sim.StateRevision == revision + 1);
+        True(sim.GetRadarAlerts(left) == leftAlerts && sim.GetAcknowledgedRadarAlerts(left) == leftAlerts);
+        True(sim.GetAcknowledgedRadarAlerts(right) == RadarAlert.Traffic && sim.Warnings.Count == 1 && sim.Score == 0);
+        True(sim.IsTrafficAlertAcknowledged(right, left, SeparationStatus.Warning));
+        True(sim.AcknowledgeRadarAlerts("RIDGE").Accepted && sim.GetAcknowledgedRadarAlerts(ridge) == RadarAlert.Terrain);
+        True(sim.AcknowledgeRadarAlerts("RWY").Accepted && sim.GetAcknowledgedRadarAlerts(runway) == RadarAlert.RunwayVerification);
+        True(sim.ChangeRunway(RunwayEnd.Runway36).Accepted && sim.GetRadarAlerts(runway) == RadarAlert.None);
+        True(sim.ChangeRunway(RunwayEnd.Runway18).Accepted && sim.GetRadarAlerts(runway) == RadarAlert.RunwayVerification &&
+            sim.GetAcknowledgedRadarAlerts(runway) == RadarAlert.None);
+        True(sim.GetAcknowledgedRadarAlerts(left) == leftAlerts && sim.GetAcknowledgedRadarAlerts(ridge) == RadarAlert.Terrain);
+        True(sim.IssueVector("LEFT", 90, 2000, 240).Accepted && sim.IssueVector("RIDGE", 90, 4500, 180).Accepted);
+        sim.Paused = false;
+        sim.Advance(42);
+        True(sim.GetRadarAlerts(left) == RadarAlert.Traffic && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);
+        True(sim.GetRadarAlerts(ridge) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(ridge) == RadarAlert.None);
+        True(sim.GetSeparationStatus(left) == SeparationStatus.Breach && sim.Conflicts.Count == 1);
+        True(!sim.IsTrafficAlertAcknowledged(left, right, SeparationStatus.Breach));
+        True(sim.AcknowledgeRadarAlerts("RIGHT").Accepted && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.Traffic);
+        True(sim.IsTrafficAlertAcknowledged(left, right, SeparationStatus.Breach));
+        True(sim.Conflicts.Count == 1 && sim.Score == -Simulation.SeparationPenalty);
+        sim.Advance(50);
+        True(sim.GetRadarAlerts(left) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);
     }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
@@ -692,9 +1148,126 @@ var checks = new (string Name, Action Run)[]
             True(shift.Find("GULF21").Status == FlightStatus.Landed);
         }
     }),
+    ("Track handoffs preserve clearance authority until accepted and replay pending and accepted states", () =>
+    {
+        var definition = new ScenarioDefinition("track-transfer", "Track Transfer", 30, new[]
+        {
+            new ScenarioArrival("IN", 0, "EAST", new Position(20, 15), 270, 5500, 180, inboundHandoff: true),
+            new ScenarioArrival("OUT", 0, "WEST", new Position(-20, 15), 270, 5500, 180)
+        });
+        var sim = definition.CreateSimulation(42, ShiftDifficulty.Standard);
+        var inbound = sim.Find("IN");
+        var outbound = sim.Find("OUT");
+        True(inbound.Handoff == TrackHandoff.InboundPending && !inbound.OwnedByApproach);
+        True(!sim.IssueVector("IN", 270, 5000, 180).Accepted && !sim.AcquireTrack("IN").Accepted);
+        True(sim.AcceptTrackHandoff("IN").Accepted && inbound.OwnedByApproach);
+        True(inbound.Handoff == TrackHandoff.InboundAccepted && !sim.AcceptTrackHandoff("IN").Accepted);
+        True(sim.IssueVector("IN", 270, 5000, 180).Accepted);
+        True(sim.OfferTrackHandoff("OUT").Accepted && outbound.OwnedByApproach);
+        True(!sim.OfferTrackHandoff("OUT").Accepted && !sim.AcceptTrackHandoff("OUT").Accepted);
+        True(sim.CancelTrackHandoff("OUT").Accepted && outbound.Handoff == TrackHandoff.None);
+        True(sim.OfferTrackHandoff("OUT").Accepted);
+        sim.Advance(Simulation.AdjacentHandoffResponseSeconds - Simulation.StepSeconds);
+        True(outbound.Handoff == TrackHandoff.OutboundPending && outbound.OwnedByApproach);
+        var pending = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(pending.Find("OUT").Handoff == TrackHandoff.OutboundPending && pending.Find("IN").OwnedByApproach);
+        True(sim.IssueVector("OUT", 270, 5500, 180).Accepted);
+        sim.Advance(Simulation.StepSeconds);
+        True(outbound.Handoff == TrackHandoff.OutboundAccepted && outbound.Owner == TrackOwner.Adjacent);
+        True(!sim.IssueVector("OUT", 0, 5500, 180).Accepted && !sim.CancelTrackHandoff("OUT").Accepted);
+        var accepted = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(accepted.Find("OUT").Handoff == TrackHandoff.OutboundAccepted && !accepted.Find("OUT").OwnedByApproach);
+        sim.Advance(Simulation.AcceptedHandoffDisplaySeconds);
+        True(inbound.Handoff == TrackHandoff.None && outbound.Handoff == TrackHandoff.None);
+        True(outbound.Owner == TrackOwner.Adjacent);
+        Fly(sim, 205);
+        True(outbound.Status == FlightStatus.HandedOff && sim.Exited == 0 && sim.Score == 0);
+    }),
+    ("Point-outs acknowledge and expire on simulation time without changing control or replay", () =>
+    {
+        var definition = new ScenarioDefinition("point-out", "Point-out", 30, new[]
+        {
+            new ScenarioArrival("APP", 0, "WEST", new Position(-10, 15), 90, 5500, 180),
+            new ScenarioArrival("ADJ", 0, "EAST", new Position(20, 15), 270, 7500, 180, inboundHandoff: true)
+        });
+        var sim = definition.CreateSimulation(42, ShiftDifficulty.Standard);
+        var flight = sim.Find("APP");
+        True(!sim.PointOutTrack("ADJ").Accepted && !sim.PointOutTrack("MISSING").Accepted);
+        True(sim.PointOutTrack("APP").Accepted && !sim.PointOutTrack("APP").Accepted);
+        True(flight.PointOut == TrackPointOut.Pending && flight.OwnedByApproach && flight.Handoff == TrackHandoff.None);
+        True(sim.IssueVector("APP", 90, 5000, 175).Accepted);
+        sim.Paused = true;
+        sim.Advance(Simulation.PointOutResponseSeconds);
+        True(flight.PointOut == TrackPointOut.Pending);
+        sim.Paused = false;
+        sim.Advance(Simulation.PointOutResponseSeconds - Simulation.StepSeconds);
+        var pending = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(pending.Find("APP").PointOut == TrackPointOut.Pending && pending.Find("APP").OwnedByApproach);
+        sim.Advance(Simulation.StepSeconds);
+        True(flight.PointOut == TrackPointOut.Acknowledged && flight.OwnedByApproach && flight.Handoff == TrackHandoff.None);
+        True(sim.IssueVector("APP", 90, 4500, 180).Accepted && !sim.PointOutTrack("APP").Accepted);
+        True(sim.Messages.Count(entry => entry.Contains("point-out acknowledged")) == 1);
+        var acknowledged = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(acknowledged.Find("APP").PointOut == TrackPointOut.Acknowledged && acknowledged.Find("APP").OwnedByApproach);
+        sim.Advance(Simulation.PointOutDisplaySeconds);
+        True(flight.PointOut == TrackPointOut.None && sim.PointOutTrack("APP").Accepted);
+    }),
+    ("An accepted handoff clears the point-out when ownership changes", () =>
+    {
+        var sim = One();
+        var flight = sim.Find("TEST1");
+        True(sim.OfferTrackHandoff("TEST1").Accepted && sim.PointOutTrack("TEST1").Accepted);
+        sim.Advance(Simulation.PointOutResponseSeconds);
+        True(flight.PointOut == TrackPointOut.Acknowledged && flight.Handoff == TrackHandoff.OutboundPending);
+        sim.Advance(Simulation.AdjacentHandoffResponseSeconds - Simulation.PointOutResponseSeconds);
+        True(!flight.OwnedByApproach && flight.PointOut == TrackPointOut.None &&
+            flight.Handoff == TrackHandoff.OutboundAccepted && !sim.PointOutTrack("TEST1").Accepted);
+    }),
+    ("Tower owns the final after acceptance and offers missed approaches back to Approach", () =>
+    {
+        var definition = new ScenarioDefinition("tower", "Tower", 30,
+            new[] { new ScenarioArrival("FINAL", 0, "NORTH", new Position(0, 9), 180, 2700, 160) });
+        var sim = definition.CreateSimulation(42);
+        var flight = sim.Find("FINAL");
+        True(!sim.OfferTrackHandoff("FINAL", TrackOwner.Tower).Accepted);
+        True(sim.ClearApproach("FINAL").Accepted && sim.OfferTrackHandoff("FINAL", TrackOwner.Tower).Accepted);
+        True(flight.OwnedByApproach && flight.HandoffPartner == TrackOwner.Tower);
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var restored = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(definition, ShiftDifficulty.Standard);
+        True(restored.Find("FINAL").HandoffPartner == TrackOwner.Tower);
+        restored.Paused = false;
+        restored.Advance(Simulation.AdjacentHandoffResponseSeconds);
+        True(restored.Find("FINAL").Owner == TrackOwner.Tower);
+
+        sim.Advance(Simulation.AdjacentHandoffResponseSeconds);
+        True(flight.Owner == TrackOwner.Tower && flight.Handoff == TrackHandoff.OutboundAccepted);
+        True(!sim.AcquireTrack("FINAL").Accepted && !sim.RequestIdent("FINAL").Accepted);
+        True(sim.ChangeRunway(RunwayEnd.Runway36).Accepted);
+        True(flight.Owner == TrackOwner.Tower && flight.Status == FlightStatus.GoAround &&
+            flight.Handoff == TrackHandoff.InboundPending);
+        True(!sim.IssueVector("FINAL", 180, 3000, 160).Accepted);
+        True(sim.AcceptTrackHandoff("FINAL").Accepted && flight.OwnedByApproach);
+        True(sim.IssueVector("FINAL", 180, 3000, 160).Accepted);
+
+        Fly(restored, 320);
+        True(restored.Landed == 1 && restored.Find("FINAL").Owner == TrackOwner.Tower);
+    }),
+    ("An outbound offer expires if the track is no longer ready", () =>
+    {
+        var sim = One();
+        True(sim.OfferTrackHandoff("TEST1").Accepted && sim.ClearDirect("TEST1", "HARBX").Accepted);
+        sim.Advance(Simulation.AdjacentHandoffResponseSeconds);
+        True(sim.Find("TEST1").Handoff == TrackHandoff.None && sim.Find("TEST1").OwnedByApproach);
+    }),
     ("Coastal shift can land all four arrivals without a separation breach", () =>
     {
         var shift = Simulation.CoastalArrival(49484);
+        True(shift.AcquireTrack("BAY315").Accepted);
+        True(shift.AcceptTrackHandoff("LONE42").Accepted);
+        True(shift.AcceptTrackHandoff("COAST7").Accepted);
         var actions = new (int Time, string Flight, (int Heading, int Altitude, int Speed)? Vector)[]
         {
             (0, "GULF21", (180, 3000, 180)),
@@ -864,9 +1437,11 @@ var checks = new (string Name, Action Run)[]
                     break;
                 case OperationsLesson.Step.WestVector:
                 case OperationsLesson.Step.SouthVector:
-                    double heading = Math.Round(lesson.VectorHeading, 1);
+                    int heading = lesson.VectorHeading;
+                    True(heading == (step == OperationsLesson.Step.WestVector ? 268 : 187));
                     True(lesson.AllowsVector(guided.Find(arrival)));
                     True(lesson.MatchesVector(heading, OperationsLesson.VectorAltitude, OperationsLesson.VectorSpeed));
+                    True(!lesson.MatchesVector(heading + 1, OperationsLesson.VectorAltitude, OperationsLesson.VectorSpeed));
                     Command(s => s.IssueVector(arrival, heading, OperationsLesson.VectorAltitude, OperationsLesson.VectorSpeed));
                     lesson.VectorIssued();
                     break;
@@ -976,10 +1551,12 @@ var checks = new (string Name, Action Run)[]
         Near(remaining, s.ActiveRunwayStatusSecondsRemaining);
         var dep = s.Find("DEP");
         True(dep.AssignedRunway == runway && s.ClearTakeoff("DEP").Accepted);
+        True(s.GetLowAltitudeAlertFloor(dep) == null);
         Near(runway.Threshold().North, dep.Position.North);
         True(!s.ChangeRunway(RunwayEnd.Runway18).Accepted);
         Fly(s, (int)dep.Performance.TakeoffRollSeconds + 1);
         True(dep.Status == FlightStatus.Departure && dep.Position.North > runway.Threshold().North);
+        True(dep.Altitude < Simulation.SectorMinimumAltitudeFeet && s.GetLowAltitudeAlertFloor(dep) == null);
         True(!s.ChangeRunway(RunwayEnd.Runway18).Accepted);
         var missed = s.Find("NORTH");
         for (int i = 0; i < 660 && missed.Status == FlightStatus.GoAround; i++) s.Advance(1);
@@ -1021,6 +1598,19 @@ var checks = new (string Name, Action Run)[]
         True(s.CanHandOff(flight) && s.HandOff("DEP").Accepted);
         True(s.Finished && s.CleanShift && s.HandedOff == 1 && s.Landed == 0 && s.Score == Simulation.HandoffPoints);
         True(flight.Status == FlightStatus.HandedOff && !s.HandOff("DEP").Accepted && s.Score == Simulation.HandoffPoints);
+
+        var coordinated = scenario.CreateSimulation(12);
+        True(coordinated.ClearTakeoff("DEP").Accepted && !coordinated.OfferTrackHandoff("DEP").Accepted);
+        var transferring = coordinated.Find("DEP");
+        for (int i = 0; i < 700 && !coordinated.CanHandOff(transferring) && !coordinated.Finished; i++)
+            coordinated.Advance(1);
+        True(coordinated.OfferTrackHandoff("DEP", TrackOwner.Departure).Accepted && !coordinated.HandOff("DEP").Accepted);
+        coordinated.Advance(Simulation.AdjacentHandoffResponseSeconds);
+        True(transferring.Handoff == TrackHandoff.OutboundAccepted && transferring.IsActive &&
+            transferring.Owner == TrackOwner.Departure && !coordinated.RequestIdent("DEP").Accepted);
+        coordinated.Advance(Simulation.AcceptedHandoffDisplaySeconds);
+        True(coordinated.CleanShift && coordinated.HandedOff == 1 && coordinated.Score == Simulation.HandoffPoints &&
+            transferring.Owner == TrackOwner.Departure);
 
         var missed = scenario.CreateSimulation(12);
         True(missed.ClearTakeoff("DEP").Accepted);
