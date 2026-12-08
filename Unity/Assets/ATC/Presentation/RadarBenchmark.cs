@@ -35,7 +35,8 @@ namespace ATC.Presentation
             bool coordinationPlaytest = Array.IndexOf(args, "-coordinationPlaytest") >= 0;
             bool lowAltitudePlaytest = !profile && Array.IndexOf(args, "-lowAltitudePlaytest") >= 0;
             bool terrainPlaytest = !profile && Array.IndexOf(args, "-terrainPlaytest") >= 0;
-            if (!profile && !coordinationPlaytest && !lowAltitudePlaytest && !terrainPlaytest &&
+            bool runwayVerificationPlaytest = !profile && Array.IndexOf(args, "-runwayVerificationPlaytest") >= 0;
+            if (!profile && !coordinationPlaytest && !lowAltitudePlaytest && !terrainPlaytest && !runwayVerificationPlaytest &&
                 Array.IndexOf(args, "-radarPlaytest") < 0) return null;
 
             var flights = new Aircraft[40];
@@ -44,15 +45,20 @@ namespace ATC.Presentation
             {
                 int row = i / 8, column = i % 8;
                 int altitude = row * 700 + i % 3 * 200 + 3000;
-                if (lowAltitudePlaytest || terrainPlaytest)
+                if (lowAltitudePlaytest || terrainPlaytest || runwayVerificationPlaytest)
                     altitude = i switch { 0 => 1750, 1 => 2400, 8 => 1600, _ => altitude };
-                if (terrainPlaytest)
+                if (terrainPlaytest || runwayVerificationPlaytest)
                     altitude = i switch { 9 => 1400, 26 => 2500, _ => altitude };
                 flights[i] = new Aircraft($"ATC{i + 1:00}", new Position(column * 7 - 24.5, row * 10 - 20),
                     (row + column) % 2 == 0 ? 90 : 270, altitude, 185 + i % 5 * 10,
                     profiles[i % profiles.Length], hasFlightPlan: i % 10 != 9,
                     owner: (i % 4) switch { 1 => TrackOwner.Adjacent, 3 => TrackOwner.Unowned, _ => TrackOwner.Approach },
                     hasAdsb: i % 8 != 0);
+            }
+            if (runwayVerificationPlaytest)
+            {
+                flights[28] = new Aircraft("ATC29", RunwayEnd.Runway36.AtDistance(10), 0, 2400, 160);
+                flights[12] = new Aircraft("ATC13", RunwayEnd.Runway18.AtDistance(10), 180, 2400, 160);
             }
             model = new Simulation(flights);
             if (!profile)

@@ -23,6 +23,7 @@ namespace ATC.Presentation
 
         private static readonly Color ScopeBackground = new Color(0.027f, 0.066f, 0.077f);
         internal static readonly Color LowAltitudeColor = new Color(0.86f, 0.67f, 1f);
+        internal static readonly Color RunwayVerificationColor = new Color(0.96f, 0.97f, 1f);
         private readonly Color cyan = new Color(0.35f, 0.91f, 0.85f);
         private readonly Color muted = new Color(0.48f, 0.64f, 0.69f);
         private readonly Color amber = new Color(1f, 0.73f, 0.34f);
@@ -42,6 +43,7 @@ namespace ATC.Presentation
             = new List<(Aircraft, Vector2, Rect, Vector2)>();
         private readonly List<int> newTags = new List<int>();
         private readonly List<Rect> tagObstacles = new List<Rect>(80);
+        private readonly List<Rect> runwayVerificationMarkers = new List<Rect>();
         private readonly Dictionary<Aircraft, (Vector2 Offset, Vector2 Size)> tagOffsets = new();
         private readonly List<Aircraft> visibleFlights = new List<Aircraft>();
         private SurveillanceMode surveillanceMode;
@@ -189,6 +191,7 @@ namespace ATC.Presentation
         }
 
         private bool RetainTrack(Aircraft flight) => simulation.GetSeparationStatus(flight) != SeparationStatus.Clear ||
+            simulation.GetRunwayVerificationAlert(flight).HasValue ||
             simulation.GetTerrainAlert(flight).HasValue || simulation.GetLowAltitudeAlertFloor(flight).HasValue || flight.TrackTerminated ||
             flight.Handoff != TrackHandoff.None || flight.PointOut != TrackPointOut.None;
 
@@ -246,7 +249,8 @@ namespace ATC.Presentation
                 bool isSelected = target.Flight.Callsign == selected;
                 Rect bounds = isSelected ? selectedTagBounds : target.Tag;
                 if (!bounds.Contains(point)) continue;
-                int candidate = 8 * (int)simulation.GetSeparationStatus(target.Flight) +
+                int candidate = 16 * (int)simulation.GetSeparationStatus(target.Flight) +
+                    (simulation.GetRunwayVerificationAlert(target.Flight).HasValue ? 8 : 0) +
                     (simulation.GetTerrainAlert(target.Flight).HasValue ? 4 : 0) +
                     (simulation.GetLowAltitudeAlertFloor(target.Flight).HasValue ? 2 : 0) + (isSelected ? 1 : 0);
                 if (candidate <= priority) continue;
@@ -669,6 +673,8 @@ namespace ATC.Presentation
             }
             DrawSensorStatus(SurveillanceSource.Radar, "RADAR", 267);
             DrawSensorStatus(SurveillanceSource.Adsb, "ADS-B", 476);
+            if (simulation.RunwayVerificationAlertCount > 0)
+                Text(267, 17, 145, 18, $"WRONG RWY  {simulation.RunwayVerificationAlertCount:00}", tagData, RunwayVerificationColor);
             if (simulation.LowAltitudeAlertCount > 0)
                 Text(628, 0, 208, 18, $"LOW ALTITUDE  {simulation.LowAltitudeAlertCount:00}", tagData, LowAltitudeColor);
             string traffic = TrafficFilterActive || surveillanceMode == SurveillanceMode.Adsb || scopeTargets.Count != radarTargetCount
@@ -779,6 +785,7 @@ namespace ATC.Presentation
             scopeTargets.Clear();
             newTags.Clear();
             tagObstacles.Clear();
+            runwayVerificationMarkers.Clear();
             visibleFlights.Clear();
             if (LayerOn(ScopeLayer.RangeRings))
                 for (int bearing = 0; bearing < 360; bearing += 30)
@@ -815,6 +822,12 @@ namespace ATC.Presentation
                 tagObstacles.Add(new Rect(point.x - 13, point.y - 13, 26, 26));
                 if (simulation.GetLowAltitudeAlertFloor(flight).HasValue) tagObstacles.Add(LowAltitudeMarkerBounds(point));
                 if (simulation.GetTerrainAlert(flight).HasValue) tagObstacles.Add(TerrainMarkerBounds(point));
+                if (simulation.GetRunwayVerificationAlert(flight).HasValue)
+                {
+                    Rect marker = RunwayVerificationMarkerBounds(point);
+                    tagObstacles.Add(marker);
+                    runwayVerificationMarkers.Add(marker);
+                }
             }
             foreach (Aircraft flight in visibleFlights) PlaceTag(flight);
             if (pinned != null) PlaceTag(pinned);
@@ -1305,6 +1318,7 @@ namespace ATC.Presentation
                 DrawFixSymbol(point, color, 8, dashed: separation == SeparationStatus.Warning);
             DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
             if (simulation.GetTerrainAlert(flight).HasValue) DrawTerrainMarker(point);
+            if (simulation.GetRunwayVerificationAlert(flight).HasValue) DrawRunwayVerificationMarker(point);
             if (simulation.GetLowAltitudeAlertFloor(flight).HasValue)
             {
                 Rect marker = LowAltitudeMarkerBounds(point);
@@ -1333,6 +1347,18 @@ namespace ATC.Presentation
 
         private Rect LowAltitudeMarkerBounds(Vector2 point) =>
             new Rect(point.x + 4, point.y + 4, 9 + 22 * textScale, Mathf.Max(12, 17 * textScale));
+
+        private Rect RunwayVerificationMarkerBounds(Vector2 point) =>
+            new Rect(point.x - 15 - 30 * textScale, point.y + 15, 12 + 30 * textScale, Mathf.Max(12, 17 * textScale));
+
+        private void DrawRunwayVerificationMarker(Vector2 point)
+        {
+            Rect bounds = RunwayVerificationMarkerBounds(point);
+            Vector2 marker = point + new Vector2(-8, 22);
+            Line(marker + new Vector2(-3, -3), marker + new Vector2(3, 3), RunwayVerificationColor, 1.5f);
+            Line(marker + new Vector2(-3, 3), marker + new Vector2(3, -3), RunwayVerificationColor, 1.5f);
+            Text(bounds.x, bounds.y, bounds.width - 12, bounds.height, "ARV", TextKind.TagMarker, RunwayVerificationColor);
+        }
 
         private static bool HasSpecialCondition(Aircraft flight) =>
             flight.Plan != null && flight.Plan.Conditions != FlightPlanCondition.None;
@@ -1390,6 +1416,8 @@ namespace ATC.Presentation
                 var bounds = new Rect(x, y, width, height);
                 if (LeftHud.Contains(bounds.center) || RightHud.Contains(bounds.center) || bounds.yMax > 701) return;
                 if (bounds.Overlaps(selectedTagBounds)) return;
+                foreach (Rect marker in runwayVerificationMarkers)
+                    if (bounds.Overlaps(marker)) return;
                 foreach (var target in scopeTargets)
                     if (bounds.Overlaps(target.Tag)) return;
             }

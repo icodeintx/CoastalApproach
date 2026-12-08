@@ -324,6 +324,8 @@ namespace ATC.Core
             if (flight.Hold != null) return Result(false, "Release the hold or issue a vector before clearing approach.");
             if (flight.Status == FlightStatus.GoAround)
                 return Result(false, "Aircraft is on the missed approach route. Vector it back to final before clearing approach.");
+            if (GetRunwayVerificationAlert(flight) is RunwayVerificationAlert alert)
+                return Result(false, $"{callsign} lined up RWY {alert.AlignedRunway.Designator()}. Vector for RWY {alert.ExpectedRunway.Designator()}.");
             string runway = ActiveRunway.Designator();
             double distance = ActiveRunway.DistanceToThreshold(flight.Position.North);
             if (distance < ApproachFix.InnerGateNm || distance > ApproachFix.OuterGateNm ||
@@ -715,6 +717,7 @@ namespace ATC.Core
             foreach (Aircraft flight in aircraft)
                 if (flight.IsAirborne) projections.Add(new SeparationProjection(flight));
             UpdateTerrainAlerts();
+            UpdateRunwayVerificationAlerts();
             double maximumClosingDistance = 2 * (300 + Wind.Knots) * lookAheadSeconds / 3600;
             for (int i = 0; i < projections.Count; i++)
             for (int j = i + 1; j < projections.Count; j++)

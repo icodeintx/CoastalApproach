@@ -531,6 +531,40 @@ var checks = new (string Name, Action Run)[]
         True(sim.TerrainAlertCount == 0 && sim.LowAltitudeAlertCount == 1);
         True(sim.Messages.Count(entry => entry.Contains("RIDGE: TERRAIN")) == 1);
     }),
+    ("Runway verification follows ground track and the active runway in a 40-aircraft shift", () =>
+    {
+        var wind = new Wind(270, 35);
+        double north = wind.HeadingForTrack(0, 160), south = wind.HeadingForTrack(180, 160);
+        var traffic = new List<Aircraft>
+        {
+            new("WRONG", RunwayEnd.Runway36.AtDistance(8), north, 2300, 160),
+            new("TURN", RunwayEnd.Runway36.AtDistance(11.5), north, 3000, 160),
+            new("RIGHT", RunwayEnd.Runway18.AtDistance(8), south, 2400, 160),
+            new("DRIFT", RunwayEnd.Runway36.AtDistance(7, 0.8), 0, 2300, 160),
+            new("CROSS", RunwayEnd.Runway36.AtDistance(6), 90, 2300, 160),
+            new("HIGH", RunwayEnd.Runway36.AtDistance(6), north, 5000, 160)
+        };
+        for (int i = 0; i < 34; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic, wind) { Paused = true };
+        var wrong = sim.Find("WRONG");
+        var turn = sim.Find("TURN");
+        var right = sim.Find("RIGHT");
+        True(sim.Aircraft.Count == 40 && sim.RunwayVerificationAlertCount == 2);
+        True(sim.GetRunwayVerificationAlert(wrong) is
+            { AlignedRunway: RunwayEnd.Runway36, ExpectedRunway: RunwayEnd.Runway18 });
+        var rejected = sim.ClearApproach("WRONG");
+        True(!rejected.Accepted && rejected.Message.Contains("lined up RWY 36"));
+        True(sim.ClearApproach("RIGHT").Accepted && sim.GetRunwayVerificationAlert(right) == null);
+        True(sim.IssueVector("TURN", 90, 3000, 160).Accepted && sim.GetRunwayVerificationAlert(turn).HasValue);
+        sim.Paused = false;
+        sim.Advance(10);
+        True(sim.GetRunwayVerificationAlert(turn) == null && sim.RunwayVerificationAlertCount == 1);
+        True(sim.Messages.Count(entry => entry.Contains("WRONG: ARV")) == 1);
+        True(sim.ChangeRunway(RunwayEnd.Runway36).Accepted);
+        True(right.Status == FlightStatus.GoAround && sim.RunwayVerificationAlertCount == 0);
+        True(sim.ClearApproach("WRONG").Accepted && sim.GetRunwayVerificationAlert(wrong) == null);
+    }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
         var diverging = new Simulation(new[]

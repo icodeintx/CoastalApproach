@@ -212,6 +212,8 @@ namespace ATC.Presentation
                 traffic = traffic.Length == 0 ? "LA" : $"LA · {traffic}";
             if (simulation.GetTerrainAlert(flight).HasValue)
                 traffic = traffic.Length == 0 ? "TER" : $"TER · {traffic}";
+            if (simulation.GetRunwayVerificationAlert(flight).HasValue)
+                traffic = traffic.Length == 0 ? "ARV" : $"ARV · {traffic}";
             return traffic;
         }
 
@@ -219,6 +221,7 @@ namespace ATC.Presentation
         {
             SeparationStatus.Warning => Amber,
             SeparationStatus.Breach => Alert,
+            _ when simulation.GetRunwayVerificationAlert(flight).HasValue => RadarScope.RunwayVerificationColor,
             _ when simulation.GetTerrainAlert(flight).HasValue => RadarScope.TerrainAlertColor,
             _ when simulation.GetLowAltitudeAlertFloor(flight).HasValue => RadarScope.LowAltitudeColor,
             _ => Cyan

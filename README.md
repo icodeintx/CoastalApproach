@@ -38,6 +38,8 @@ A violet **LA** and downward chevron flag an airborne track below the simulated 
 
 A copper **TER** and upward triangle flag a track with less than 500 ft of clearance over the fictional West Ridge or South Hills, either now or within 30 seconds on its projected path. Faint terrain contours give the alerts map context. Select the track to see the terrain name, clearance floor, and timing. **TER**, **LA**, **WARN**, and **SEP** can appear together.
 
+A white **ARV** and cross mark an arrival whose ground track lines up with the opposite runway end. The clearance panel shows both runway numbers. The check uses the cleared runway when an approach has been issued and the active runway for arrivals still being vectored. The alert clears when the arrival turns away or the runway expectation changes to match its lineup.
+
 Approach-owned tracks use full data blocks with callsign, altitude in hundreds of feet, altitude trend, ground track, ground speed, and clearance status. Limited blocks show callsign, altitude, and trend. All blocks show their owner as **APP** (Approach), **TWR** (Tower), **DEP** (Departure), **ADJ** (Adjacent), or **UN** (unowned), alongside any separation alerts.
 
 Select an active track and use **File Plan** or **Edit Plan** to enter the origin, destination, route, and requested altitude. Plans on tracks owned by other controllers are available under **View Plan**. If the flight has no assigned discrete beacon code, filing assigns one and the track matches after its simulated reply. Use the clearance panel for tactical routing and altitude changes. Filed details are included in saved scheduled shifts.
