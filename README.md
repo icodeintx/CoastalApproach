@@ -38,7 +38,9 @@ Select an active track and use **File Plan** or **Edit Plan** to enter the origi
 
 Flight plans can carry any combination of **Emergency**, **Radio failure**, **MEDEVAC**, and **Search and rescue**. Select or clear the conditions and save the amendment. Scenario flights with basic plans can record conditions directly. A short blue tick beside the radar target marks a flight with conditions. Select the flight or inspect it in Quick Look to read the conditions by name.
 
-Click **Source** to cycle **Fused**, **Radar**, and **ADS-B**. The simulated radar sweeps every 4.8 seconds. Equipped aircraft report over ADS-B every second. Fused uses the newest available report, with ADS-B taking precedence when both arrive together. The selected-track readout shows the source and age of the report. In ADS-B mode, an **R** marks radar fallback for selected or terminated tracks, separation alerts, and active coordination. COAST7 in Coastal Shift is radar-only. Custom scenario arrivals can set `"hasAdsb": false`.
+Click **Source** to cycle **Fused**, **Radar**, and **ADS-B**. The default intervals are 4.8 seconds for radar and one second for ADS-B. Fused uses the newest report from an online source, with ADS-B taking precedence when both arrive together. The selected-track readout shows the source and age of the report. COAST7 in Coastal Shift is radar-only. Custom scenario arrivals can set `"hasAdsb": false`.
+
+Open **Sensors** to set each interval from 0.1 to 30 seconds or start a 1–300 second outage for either source. The scope shows each sensor’s status and remaining outage time. An outage ends on its own or when you choose **Restore Now**. **R** and **A** mark live fallback reports for selected tracks, separation alerts, or ongoing coordination. **L** marks a frozen last known position when those tracks have no live report. Timing changes and outages are included in saved scheduled shifts.
 
 Select an unowned track and choose **Acquire Track** before issuing clearances. BAY315 starts unowned in Coastal Shift. Select an adjacent track to inspect it while its controller retains clearance authority.
 

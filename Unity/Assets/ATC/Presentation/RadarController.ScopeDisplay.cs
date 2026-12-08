@@ -215,6 +215,7 @@ namespace ATC.Presentation
             SetVisible(scopeDisplayPanel, show);
             if (show)
             {
+                ShowSensorPanel(false);
                 CloseFlightPlan();
                 SetQuickLook(false);
                 ShowScopeFilters(false);

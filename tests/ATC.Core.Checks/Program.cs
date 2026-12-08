@@ -113,6 +113,53 @@ var checks = new (string Name, Action Run)[]
         sim.Advance(5);
         True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Radar)!.Value.Tick == sweep.Tick);
     }),
+    ("Configurable sensor timing, overlapping outages, and recovery replay across a 40-flight shift", () =>
+    {
+        var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", i == 39 ? 2 : 0, "SECTOR",
+            new Position(-24.5 + i % 8 * 7, -20 + i / 8 * 10), 90, 5500, 180, hasAdsb: i != 0));
+        var definition = new ScenarioDefinition("sensor-outages", "Sensor Outages", 30, arrivals);
+        var sim = definition.CreateSimulation(42);
+        var equipped = sim.Find("ATC02");
+        var radarOnly = sim.Find("ATC01");
+        var radar = SurveillanceSource.Radar;
+        var adsb = SurveillanceSource.Adsb;
+        True(!sim.SetSurveillanceIntervals(2, 0.35).Accepted && !sim.SetSurveillanceOutage(radar, 301).Accepted);
+        True(sim.SetSurveillanceIntervals(2, 0.5).Accepted);
+        sim.Advance(1);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Adsb)!.Value.Tick == 10);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Radar)!.Value.Tick == 0);
+
+        True(sim.SetSurveillanceOutage(radar, 4).Accepted);
+        True(sim.GetSurveillanceReport(radarOnly, SurveillanceMode.Fused) == null &&
+            sim.GetLastSurveillanceReport(radarOnly)!.Value.Tick == 0);
+        True(sim.SetSurveillanceOutage(adsb, 3).Accepted);
+        sim.Advance(1);
+        True(sim.Aircraft.Count == 40 && sim.GetLastSurveillanceReport(sim.Find("ATC40")) == null);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused) == null);
+        True(sim.GetLastSurveillanceReport(equipped)!.Value.Tick == 10);
+        Near(3, sim.GetSurveillanceStatus(radar).RemainingOutageSeconds);
+        sim.Paused = true;
+        sim.Advance(2);
+        Near(2, sim.GetSurveillanceStatus(adsb).RemainingOutageSeconds);
+
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var replay = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(definition, ShiftDifficulty.Standard);
+        True(!replay.GetSurveillanceStatus(radar).Online && !replay.GetSurveillanceStatus(adsb).Online);
+        Near(0.5, replay.GetSurveillanceStatus(adsb).IntervalSeconds);
+        replay.Paused = false;
+        replay.Advance(2);
+        True(replay.GetSurveillanceStatus(adsb).Online && !replay.GetSurveillanceStatus(radar).Online);
+        True(replay.GetSurveillanceReport(replay.Find("ATC40"), SurveillanceMode.Adsb)!.Value.Tick == 40);
+        replay.Advance(1);
+        True(replay.GetSurveillanceReport(replay.Find("ATC01"), SurveillanceMode.Radar)!.Value.Tick == 50);
+
+        True(sim.SetSurveillanceOutage(radar, 0).Accepted);
+        True(sim.GetSurveillanceReport(sim.Find("ATC40"), SurveillanceMode.Radar)!.Value.Tick == 20);
+        True(!sim.GetSurveillanceStatus(adsb).Online);
+    }),
     ("Special conditions coexist, survive checkpoint replay and can be cleared", () =>
     {
         var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", 0, "SECTOR",

@@ -16,6 +16,7 @@ namespace ATC.Core
         private const double FinalTimeLimitSeconds = 600;
         internal const double StabilityGateNm = 2;
         private readonly List<Position> trail = new List<Position>();
+        private readonly List<long> trailTicks = new List<long>();
         private int directTurn;
         private double finalElapsed;
         private double takeoffElapsed;
@@ -58,7 +59,7 @@ namespace ATC.Core
         public IReadOnlyList<Position> Trail { get; }
         public long LastTrailTick { get; private set; }
         public bool HasAdsb { get; }
-        internal SurveillanceReport RadarReport { get; set; }
+        internal SurveillanceReport? RadarReport { get; set; }
         internal SurveillanceReport? AdsbReport { get; set; }
         public FlightPlan Plan { get; internal set; }
         public bool HasFlightPlan => Plan != null;
@@ -153,6 +154,7 @@ namespace ATC.Core
             Heading = TargetHeading = runway.Course();
             trail.Clear();
             trail.Add(Position);
+            trailTicks.Add(0);
         }
 
         internal void ResumeExitRoute()
@@ -298,8 +300,13 @@ namespace ATC.Core
             if (trailElapsed >= 5)
             {
                 trailElapsed -= 5; trail.Add(Position);
+                trailTicks.Add(tick);
                 LastTrailTick = tick;
-                if (trail.Count > 12) trail.RemoveAt(0);
+                if (trail.Count > 12)
+                {
+                    trail.RemoveAt(0);
+                    trailTicks.RemoveAt(0);
+                }
             }
             if (!Simulation.IsInSector(Position))
             {
@@ -313,6 +320,13 @@ namespace ATC.Core
             ApproachOutcome outcome = AssessFinal(previousNorth, motion, AssignedRunway);
             return outcome == ApproachOutcome.Continuing && finalElapsed + 1e-8 >= FinalTimeLimitSeconds
                 ? ApproachOutcome.Missed : outcome;
+        }
+
+        public int LatestTrailIndexAt(long tick)
+        {
+            for (int i = trailTicks.Count - 1; i >= 0; i--)
+                if (trailTicks[i] <= tick) return i;
+            return -1;
         }
 
         private (double Heading, double Altitude) AdvanceOnFinal(ref Motion motion, RunwayEnd runway, double seconds)

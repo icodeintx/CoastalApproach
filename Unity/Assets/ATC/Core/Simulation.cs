@@ -170,7 +170,7 @@ namespace ATC.Core
             {
                 flight.SetWind(Wind);
                 InitializeBeacon(flight);
-                UpdateSurveillance(flight, true, true);
+                InitializeSurveillance(flight);
             }
             Log("Sector open. Select an aircraft and issue a clearance.");
             UpdateRunwayClosure();
@@ -550,8 +550,8 @@ namespace ATC.Core
                 accumulator = Math.Max(0, accumulator - StepSeconds);
                 ticks++;
                 UpdateRunwayClosure();
-                bool radarSweep = ticks % RadarSweepTicks == 0;
-                bool adsbUpdate = ticks % AdsbUpdateTicks == 0;
+                bool radarSweep = AdvanceSensor(radarSensor, SurveillanceSource.Radar);
+                bool adsbUpdate = AdvanceSensor(adsbSensor, SurveillanceSource.Adsb);
                 foreach (Aircraft flight in aircraft)
                 {
                     bool active = flight.IsActive;
@@ -678,7 +678,7 @@ namespace ATC.Core
 
                 entry.Flight.CheckInSeconds = ElapsedSeconds;
                 InitializeBeacon(entry.Flight);
-                UpdateSurveillance(entry.Flight, true, true);
+                InitializeSurveillance(entry.Flight);
                 aircraft.Add(entry.Flight);
                 pending.RemoveAt(i);
                 Log($"{entry.Flight.Callsign} checked in via {entry.Gate} at {entry.Flight.Altitude:0} ft.");
@@ -695,7 +695,7 @@ namespace ATC.Core
                 entry.Flight.CheckInSeconds = ElapsedSeconds;
                 entry.Flight.SetHoldingRunway(ActiveRunway);
                 InitializeBeacon(entry.Flight);
-                UpdateSurveillance(entry.Flight, true, true);
+                InitializeSurveillance(entry.Flight);
                 aircraft.Add(entry.Flight);
                 Log($"{entry.Flight.Callsign} holding short RWY{ActiveRunway.Designator()} for {entry.Gate}.");
             }

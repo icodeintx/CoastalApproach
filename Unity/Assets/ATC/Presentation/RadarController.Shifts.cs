@@ -295,6 +295,7 @@ namespace ATC.Presentation
 
         private void ShowDebrief()
         {
+            ShowSensorPanel(false);
             CloseFlightPlan();
             bool success = simulation.CleanShift;
             string id = operationsMode switch

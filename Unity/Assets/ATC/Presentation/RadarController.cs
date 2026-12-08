@@ -115,6 +115,7 @@ namespace ATC.Presentation
             BuildScopeDisplay();
             BuildScopeInspection();
             BuildFlightPlanEditor();
+            BuildSensorPanel();
             BuildOverlay();
             BuildShiftMenus();
             BuildOptions();
@@ -261,7 +262,7 @@ namespace ATC.Presentation
                 log.Add(entry);
                 logLines[i] = entry;
             }
-            AddLabel(game, "Scroll to zoom  ·  Right-drag to pan  ·  N next aircraft  ·  H help", 24, 861, 445, 31, 13, Muted);
+            AddLabel(game, "Scroll to zoom  ·  Right-drag to pan  ·  H help", 24, 861, 341, 31, 13, Muted);
             surveillanceButton = AddButton(game, "SOURCE · FUSED", 480, 861, 134, 31, CycleSurveillanceMode, 12);
             surveillanceButton.tooltip = "Cycle fused, radar, and ADS-B. Fused plots the newest report from either source.";
         }
@@ -501,6 +502,7 @@ namespace ATC.Presentation
                 $"{RadarScope.OwnerAbbreviation(flight.Owner)}  ·  TRK {Math.Round(flight.GroundTrack) % 360:000}°  ·  GS {flight.GroundSpeed:0} KT";
             RefreshBeaconControls(flight);
             RefreshFlightPlanControls();
+            RefreshSensorPanel();
             RefreshTraffic();
 
             currentValues[0].text = flight == null ? "—" : $"{Math.Round(flight.Heading) % 360:000}°";
@@ -673,6 +675,7 @@ namespace ATC.Presentation
         private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None)
         {
             readbacks.Cancel();
+            ShowSensorPanel(false);
             CloseFlightPlan();
             SetQuickLook(false);
             ClearDwell();
@@ -720,6 +723,7 @@ namespace ATC.Presentation
         {
             SaveActiveCheckpoint();
             readbacks.Cancel();
+            ShowSensorPanel(false);
             CloseFlightPlan();
             SetQuickLook(false);
             ClearDwell();
@@ -862,7 +866,7 @@ namespace ATC.Presentation
 
         private void IssueDirect(string fix)
         {
-            if (flightPlanSubject != null || operationsLesson != null || selection.Flight?.IsActive != true ||
+            if (sensorPanelOpen || flightPlanSubject != null || operationsLesson != null || selection.Flight?.IsActive != true ||
                 (lesson != null && lesson.Current != TrainingLesson.Step.Direct)) return;
             if (lesson != null && fix != "HARBX")
             {
@@ -989,8 +993,8 @@ namespace ATC.Presentation
             };
             surveillanceButton.tooltip = surveillanceMode switch
             {
-                SurveillanceMode.Radar => "Radar sweeps every 4.8 seconds. Click for ADS-B.",
-                SurveillanceMode.Adsb => "ADS-B updates every second. R marks a radar fallback. Click for fused.",
+                SurveillanceMode.Radar => "Radar-only mode. Click for ADS-B.",
+                SurveillanceMode.Adsb => "ADS-B-only mode. Click for fused.",
                 _ => "Fused plots the newest report from either source. Click for radar."
             };
         }
@@ -1012,6 +1016,11 @@ namespace ATC.Presentation
         {
             if (input.keyCode == KeyCode.F11 && !Application.isEditor) ToggleFullscreen();
             else if (input.keyCode == KeyCode.Escape && options.style.display.value == DisplayStyle.Flex) ShowOptions(false);
+            else if (sensorPanelOpen)
+            {
+                if (input.keyCode != KeyCode.Escape) return;
+                ShowSensorPanel(false);
+            }
             else if (flightPlanSubject != null)
             {
                 if (input.keyCode != KeyCode.Escape) return;
