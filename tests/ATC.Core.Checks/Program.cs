@@ -610,6 +610,50 @@ var checks = new (string Name, Action Run)[]
         sim.Advance(50);
         True(sim.GetRadarAlerts(left) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);
     }),
+    ("All four alert exercises can be acknowledged, resolved, and replayed with 40 aircraft", () =>
+    {
+        foreach (var (kind, alert, heading, altitude, speed) in new[]
+        {
+            (AlertPracticeKind.Traffic, RadarAlert.Traffic, 0, 4000, 240),
+            (AlertPracticeKind.LowAltitude, RadarAlert.LowAltitude, 180, 2600, 160),
+            (AlertPracticeKind.Terrain, RadarAlert.Terrain, 90, 4200, 180),
+            (AlertPracticeKind.WrongRunway, RadarAlert.RunwayVerification, 90, 2000, 160)
+        })
+        {
+            var practice = new AlertPractice(kind, addBackgroundTraffic: true);
+            var model = practice.Model;
+            var flight = practice.Primary;
+            var replay = new AlertPractice(kind, addBackgroundTraffic: true);
+            True(model.Aircraft.Count == 40 && model.Paused && practice.Step == AlertPracticeStep.Acknowledge);
+            True(flight.Position.DistanceTo(replay.Primary.Position) == 0 && flight.Altitude == replay.Primary.Altitude);
+            True(model.GetRadarAlerts(flight) == alert && model.GetAcknowledgedRadarAlerts(flight) == RadarAlert.None);
+            True(model.Aircraft.Skip(kind == AlertPracticeKind.Traffic ? 2 : 1)
+                .All(background => model.GetRadarAlerts(background) == RadarAlert.None));
+            string ackCallsign = kind == AlertPracticeKind.Traffic ? "CAPE12" : flight.Callsign;
+            True(model.AcknowledgeRadarAlerts(ackCallsign).Accepted);
+            practice.Observe();
+            True(practice.Step == AlertPracticeStep.Resolve && model.GetRadarAlerts(flight) == alert);
+            True(practice.IssueVector(flight, heading, altitude, speed).Accepted);
+            True(practice.Step != AlertPracticeStep.Completed);
+            model.Paused = false;
+            for (int second = 0; second < 50 && !model.Paused; second++)
+            {
+                model.Advance(1);
+                practice.Observe();
+            }
+            True(practice.Step == AlertPracticeStep.Completed && model.Paused &&
+                model.GetRadarAlerts(flight) == RadarAlert.None && model.SeparationEvents == 0);
+            True(replay.Step == AlertPracticeStep.Acknowledge && replay.Model.GetRadarAlerts(replay.Primary) == alert);
+            True(replay.IssueVector(replay.Primary, heading, altitude, speed).Accepted);
+            replay.Model.Paused = false;
+            for (int second = 0; second < 50 && !replay.Model.Paused; second++)
+            {
+                replay.Model.Advance(1);
+                replay.Observe();
+            }
+            True(replay.Step == AlertPracticeStep.Retry);
+        }
+    }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
         var diverging = new Simulation(new[]

@@ -120,6 +120,7 @@ namespace ATC.Presentation
             BuildSensorPanel();
             BuildOverlay();
             BuildShiftMenus();
+            BuildAlertPracticeMenu();
             BuildOptions();
             ShowStart();
             benchmark = RadarBenchmark.TryStart(out Simulation benchmarkModel);
@@ -290,9 +291,10 @@ namespace ATC.Presentation
             primaryOverlay = AddButton(card, "", 42, 334, 336, 56, () => primaryAction?.Invoke(), 17);
             secondaryOverlay = AddButton(card, "", 402, 334, 336, 56, () => secondaryAction?.Invoke(), 17);
             thirdOverlay = AddButton(card, "", 516, 334, 222, 56, () => thirdAction?.Invoke(), 17);
-            AddButton(card, "OPTIONS", 42, 419, 150, 42, () => ShowOptions(true));
-            operationsMenuButton = AddButton(card, "OPERATIONS TRAINING", 229, 419, 322, 42, ShowOperationsMenu);
-            AddButton(card, "QUIT", 588, 419, 150, 42, Application.Quit);
+            AddButton(card, "OPTIONS", 42, 419, 136, 42, () => ShowOptions(true));
+            operationsMenuButton = AddButton(card, "OPERATIONS TRAINING", 193, 419, 216, 42, ShowOperationsMenu, 14);
+            alertPracticeMenuButton = AddButton(card, "ALERT PRACTICE", 424, 419, 162, 42, ShowAlertPracticeMenu, 14);
+            AddButton(card, "QUIT", 601, 419, 137, 42, Application.Quit);
         }
 
         private void BuildOptions()
@@ -328,7 +330,7 @@ namespace ATC.Presentation
                     lookAheadSeconds = (int)value;
                     PlayerPrefs.SetInt(PreferencePrefix + "LookAheadSeconds", lookAheadSeconds);
                     PlayerPrefs.Save();
-                    if (simulation != null)
+                    if (simulation != null && alertPractice?.Kind != AlertPracticeKind.Traffic)
                     {
                         simulation.LookAheadSeconds = lookAheadSeconds;
                         Refresh();
@@ -388,10 +390,13 @@ namespace ATC.Presentation
                 SetFeedback("GULF21 is ready for approach clearance.", true);
             }
             operationsLesson?.Observe();
+            alertPractice?.Observe();
             Refresh();
             if (benchmark != null)
                 benchmark.FinishFrame(start, afterCore, System.Diagnostics.Stopwatch.GetTimestamp(), simulation);
-            if (simulation.Finished && overlay.style.display.value == DisplayStyle.None) ShowDebrief();
+            if (alertPractice != null && (alertPractice.Step is AlertPracticeStep.Completed or AlertPracticeStep.Retry) &&
+                overlay.style.display.value == DisplayStyle.None) ShowAlertPracticeResult();
+            else if (alertPractice == null && simulation.Finished && overlay.style.display.value == DisplayStyle.None) ShowDebrief();
             else if (Time.unscaledTime >= nextCheckpointTime) SaveActiveCheckpoint();
         }
 
@@ -490,7 +495,8 @@ namespace ATC.Presentation
             activeRunwayLabel.text = runwayClosed ? "BAY FIELD   /   RWY 18/36 CLOSED" : $"BAY FIELD   /   RUNWAY {runway.Designator()} ACTIVE";
             activeRunwayLabel.style.color = runwayClosed ? Alert : Muted;
             runwayChangeButton.text = runwayClosed ? reopening : $"SWITCH TO RWY {OtherRunway.Designator()}";
-            SetVisible(runwayChangeButton, lesson == null && operationsLesson == null);
+            SetVisible(runwayChangeButton, lesson == null && operationsLesson == null &&
+                alertPractice?.Kind != AlertPracticeKind.WrongRunway);
             runwayChangeButton.SetEnabled(!simulation.Finished && !runwayClosed);
             IReadOnlyList<ApproachFix> fixes = runway.ArrivalFixes();
             for (int i = 0; i < directButtons.Length; i++)
@@ -505,7 +511,9 @@ namespace ATC.Presentation
             pauseButton.text = simulation.Paused ? "RESUME" : "PAUSE";
             timeButton.text = $"TIME {timeScale}x";
             fullscreenButton.text = Screen.fullScreen ? "WINDOWED" : "FULLSCREEN";
-            clock.text = $"{TimeSpan.FromSeconds(simulation.ElapsedSeconds):mm\\:ss}    SCORE {simulation.Score}    LANDED {simulation.Landed}/{simulation.ArrivalCount}" +
+            string elapsed = $"{TimeSpan.FromSeconds(simulation.ElapsedSeconds):mm\\:ss}";
+            clock.text = alertPractice != null ? $"{elapsed}    ALERT PRACTICE / {alertPractice.Name.ToUpperInvariant()}" :
+                $"{elapsed}    SCORE {simulation.Score}    LANDED {simulation.Landed}/{simulation.ArrivalCount}" +
                 (simulation.DepartureCount == 0 ? "" : $"    HANDOFFS {simulation.HandedOff}/{simulation.DepartureCount}");
             clearanceTitle.text = flight == null ? "CLEARANCE" :
                 $"CLEARANCE   /   {flight.Callsign} · {flight.Performance.Name.ToUpperInvariant()}";
@@ -518,6 +526,8 @@ namespace ATC.Presentation
             SetVisible(acknowledgeAlertsButton, activeAlerts != RadarAlert.None);
             acknowledgeAlertsButton.SetEnabled(!allAlertsAcknowledged);
             acknowledgeAlertsButton.text = allAlertsAcknowledged ? "ACKNOWLEDGED" : "ACK ALERTS";
+            acknowledgeAlertsButton.EnableInClassList("lesson-action",
+                alertPractice?.Step == AlertPracticeStep.Acknowledge && flight == alertPractice.Primary && !allAlertsAcknowledged);
             SetVisible(terrainLabel, terrainAlert.HasValue);
             if (terrainAlert is TerrainAlert terrain)
             {
@@ -567,6 +577,7 @@ namespace ATC.Presentation
                     TrackHandoff.InboundAccepted => $"Accepted from {partner}. Approach has control.",
                     _ => $"Accepted by {partner}. {partner} has control."
                 };
+            if (alertPractice != null) guidance.text = AlertPracticeGuidance();
             bool quiz = lesson?.Current == TrainingLesson.Step.Separation;
             SetVisible(answerA, quiz);
             SetVisible(answerB, quiz);
@@ -700,7 +711,8 @@ namespace ATC.Presentation
             StartRun(model, guided ? new TrainingLesson() : null, null);
         }
 
-        private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None)
+        private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None,
+            AlertPractice practice = null)
         {
             readbacks.Cancel();
             ShowSensorPanel(false);
@@ -713,9 +725,11 @@ namespace ATC.Presentation
             lesson = tutorial;
             operationsMode = operations;
             operationsLesson = operations == OperationsMode.Guided ? new OperationsLesson(model) : null;
+            alertPractice = practice;
             simulation = model;
             windLabel.text = DescribeWind(model.Wind).ToUpperInvariant();
-            simulation.LookAheadSeconds = lookAheadSeconds;
+            simulation.LookAheadSeconds = practice?.Kind == AlertPracticeKind.Traffic
+                ? Simulation.DefaultLookAheadSeconds : lookAheadSeconds;
             scheduledSeed = seed;
             nextCheckpointTime = Time.unscaledTime + 15;
             lastSavedTick = -1;
@@ -724,13 +738,14 @@ namespace ATC.Presentation
             timeScale = guided || operationsLesson != null ? 4 : 1;
             helpOpen = false;
             lastSeparationCount = simulation.SeparationEvents;
-            ResetSelection(guided ? null : selection.NextActive(simulation.Aircraft));
-            if (!guided && !scheduledSeed.HasValue && operations == OperationsMode.None)
+            ResetSelection(practice?.Primary ?? (guided ? null : selection.NextActive(simulation.Aircraft)));
+            if (practice == null && !guided && !scheduledSeed.HasValue && operations == OperationsMode.None)
             {
                 vectorFields[1].SetValueWithoutNotify("3000");
                 vectorFields[2].SetValueWithoutNotify("180");
             }
-            SetFeedback(operations == OperationsMode.Guided ? "The radar pauses at each clearance decision." :
+            SetFeedback(practice != null ? $"{practice.Name} practice · Paused" :
+                operations == OperationsMode.Guided ? "The radar pauses at each clearance decision." :
                 operations == OperationsMode.Practice ? "Operations practice · Paused" :
                 guided ? "Training starts paused so you can issue your first clearance." :
                 seed.HasValue ? $"{scheduledScenario.Name} · traffic seed {seed.Value}. Watch for entry notices above the strips." :
@@ -758,12 +773,14 @@ namespace ATC.Presentation
             ShowScopeFilters(false);
             ShowScopeDisplay(false);
             simulation = null;
+            alertPractice = null;
             SetVisible(game, false);
             ConfigureOverlay("Choose a shift",
                 "Learn with one aircraft, manage four arrivals already on the radar, or choose a scheduled scenario." +
                 (string.IsNullOrEmpty(progressNotice) ? "" : $"\n\n{progressNotice}"),
                 "TUTORIAL", () => Begin(true), "COASTAL SHIFT", () => Begin(false), "SCHEDULED SHIFT", ShowScheduledSetup);
             SetVisible(operationsMenuButton, true);
+            SetVisible(alertPracticeMenuButton, true);
         }
 
         private void ShowOperationsMenu()
@@ -773,6 +790,7 @@ namespace ATC.Presentation
                 "GUIDED LESSON", () => StartOperations(OperationsMode.Guided),
                 "PRACTICE", () => StartOperations(OperationsMode.Practice), "BACK", ShowStart);
             SetVisible(operationsMenuButton, false);
+            SetVisible(alertPracticeMenuButton, false);
         }
 
         private void StartOperations(OperationsMode mode) =>
@@ -798,7 +816,8 @@ namespace ATC.Presentation
 
         private void RestartShift()
         {
-            if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind, simulation.Closure);
+            if (alertPractice != null) StartAlertPractice(alertPractice.Kind);
+            else if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind, simulation.Closure);
             else if (operationsMode != OperationsMode.None) StartOperations(operationsMode);
             else Begin(lesson != null);
         }
@@ -878,7 +897,8 @@ namespace ATC.Presentation
                 Report(new CommandResult(false, $"Enter heading {operationsLesson.VectorHeading:000}°, altitude 3300 ft, and airspeed 160 kt."));
                 return;
             }
-            CommandResult result = simulation.IssueVector(selection.Flight.Callsign, heading, altitude, speed);
+            CommandResult result = alertPractice != null ? alertPractice.IssueVector(selection.Flight, heading, altitude, speed) :
+                simulation.IssueVector(selection.Flight.Callsign, heading, altitude, speed);
             Report(result);
             if (result.Accepted && lesson != null) lesson.Advance();
             if (result.Accepted) operationsLesson?.VectorIssued();

@@ -153,6 +153,7 @@ namespace ATC.Presentation
             SetVisible(startCard, card == startCard);
             SetVisible(setupCard, card == setupCard);
             SetVisible(debriefCard, card == debriefCard);
+            SetVisible(alertPracticeCard, card == alertPracticeCard);
             SetVisible(overlay, true);
         }
 
