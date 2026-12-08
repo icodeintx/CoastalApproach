@@ -115,13 +115,15 @@ Use the FAA controller procedures and technical handbook as a capability invento
 |---|---|---|
 | 1 | Display controls | Implemented Quick Look for scope traffic and dwell for hover inspection. Saved display profiles capture map visibility and brightness as well as track, trail, and leader settings. Quick Look can be extended to controller-owned traffic as sector coordination is added. |
 | 2 | Track and flight data | Implemented discrete beacon code assignment, IDENT, flight-plan match indicators, beacon code-bank filters, controller ownership, and ownership-based full and limited data blocks. Add flight-plan entry and amendment and special-condition entries. |
-| 3 | Sector coordination | Implemented inbound and outbound handoffs between Approach and a simulated adjacent controller, with pending and accepted indications. Add track termination, point-outs, and coordination with departure and tower positions. |
+| 3 | Sector coordination | Implemented inbound and outbound handoffs with pending and accepted indications, and controller point-outs with simulated acknowledgments and retained ownership. Add track termination and coordination with departure and tower positions. |
 | 4 | Surveillance and weather | Simulate radar and ADS-B sources, fused and single-site modes, sensor update intervals and outages, track coasting and reacquisition, and selectable precipitation levels. |
 | 5 | Safety alerts | Extend traffic conflict coverage and add low-altitude, terrain, and approach runway verification alerts. Include alert acknowledgment, display priority, and replayable alert scenarios. |
 | 6 | Arrival spacing and approach monitoring | Add simulated spacing and wake aids, then provide multi-runway facilities for converging runway and parallel approach monitoring. |
 | 7 | Facility configuration and recording | Add facility map and airspace profiles, position configuration, status and degraded-mode exercises, and replay of surveillance, display settings, and controller actions. |
 
 Build and validate each capability in a playable scenario. Verify that display settings preserve access to selected and alerted traffic, that handoffs preserve ownership, and that failures appear in both the live scope and replay. [FAA STARS overview](https://www.faa.gov/air_traffic/technology/tamr) · [FAA parallel approach monitoring procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_9.html)
+
+The point-out workflow uses a timed acknowledgment from the simulated adjacent controller. [FAA radar coordination and point-out procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_4.html)
 
 ## Verification strategy
 

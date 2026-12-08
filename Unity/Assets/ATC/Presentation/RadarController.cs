@@ -40,7 +40,7 @@ namespace ATC.Presentation
         private VisualElement holdControls;
         private TextField holdAltitudeField;
         private Label directLabel;
-        private Button trackOwnerButton;
+        private Button trackOwnerButton, pointOutButton;
         private Label windLabel, groundReadout, activeRunwayLabel, clearanceClosureLabel;
         private Label clock, clearanceTitle, guidance, feedback, overlayTitle, overlayBody, arrivalStatus;
         private Button primaryOverlay, secondaryOverlay, thirdOverlay;
@@ -185,7 +185,9 @@ namespace ATC.Presentation
             clearanceTitle.style.overflow = Overflow.Hidden;
             clearanceTitle.style.textOverflow = TextOverflow.Ellipsis;
             trackOwnerButton = AddButton(sidebar, "", 371, 186, 129, 29, UseTrackOwnerButton, 12);
-            groundReadout = AddLabel(sidebar, "", 18, 216, 482, 22, 14, Cyan);
+            groundReadout = AddLabel(sidebar, "", 18, 216, 347, 22, 14, Cyan);
+            pointOutButton = AddButton(sidebar, "POINT OUT", 371, 216, 129, 23,
+                () => Report(simulation.PointOutTrack(selection.Flight?.Callsign), showSuccessFeedback: false), 12);
             AddLabel(sidebar, "CURRENT", 18, 260, 100, 22, 13, Muted, true);
             AddLabel(sidebar, "ASSIGNED", 18, 284, 100, 19, 13, Muted, true);
             AddLabel(sidebar, "VECTOR", 18, 306, 100, 30, 13, Muted, true);
@@ -402,6 +404,20 @@ namespace ATC.Presentation
             trackOwnerButton.SetEnabled(active && (flight.Owner == TrackOwner.Unowned || allowsHandoff &&
                 (handoff is TrackHandoff.InboundPending or TrackHandoff.OutboundPending ||
                  handoff == TrackHandoff.None && canOfferHandoff)));
+            SetVisible(pointOutButton, active && allowsHandoff && flight.IsAirborne);
+            pointOutButton.SetEnabled(active && simulation.CanPointOutTrack(flight));
+            pointOutButton.text = flight?.PointOut switch
+            {
+                TrackPointOut.Pending => "PO · PENDING",
+                TrackPointOut.Acknowledged => "PO · ACK",
+                _ => "POINT OUT"
+            };
+            pointOutButton.tooltip = flight?.PointOut switch
+            {
+                TrackPointOut.Pending => "Point-out sent. Waiting for the adjacent controller.",
+                TrackPointOut.Acknowledged => "Adjacent acknowledged the point-out. Approach retains control.",
+                _ => "Flag the selected Approach-owned track to the adjacent controller."
+            };
             bool departure = flight?.DepartureGate != null;
             bool runwayClosed = simulation.ActiveRunwayStatus == RunwayStatus.Closed;
             string reopening = runwayClosed ? $"REOPENS IN {Math.Ceiling(simulation.ActiveRunwayStatusSecondsRemaining):0}s" : "";
@@ -613,6 +629,8 @@ namespace ATC.Presentation
             _ when flight.Handoff == TrackHandoff.OutboundPending => "OUT PEND",
             _ when flight.Handoff == TrackHandoff.InboundAccepted => "IN ACCEPT",
             _ when flight.Handoff == TrackHandoff.OutboundAccepted => "OUT ACCEPT",
+            _ when flight.PointOut == TrackPointOut.Pending => "PO PEND",
+            _ when flight.PointOut == TrackPointOut.Acknowledged => "PO ACK",
             FlightStatus.Holding => (flight.EstablishedInHold ? "Hold " : "To hold ") + flight.Hold.Name,
             FlightStatus.GoAround => "GA " + flight.DirectFix.Name,
             FlightStatus.Approach => $"Final {flight.AssignedRunway.Designator()}",

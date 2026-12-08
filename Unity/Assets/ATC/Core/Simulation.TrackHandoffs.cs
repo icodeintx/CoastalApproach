@@ -79,6 +79,7 @@ namespace ATC.Core
                 }
                 flight.Owner = TrackOwner.Adjacent;
                 flight.TransferredToAdjacent = true;
+                ClearPointOut(flight);
                 SetHandoff(flight, TrackHandoff.OutboundAccepted, AcceptedHandoffDisplaySeconds);
                 Log($"{flight.Callsign}: outbound handoff accepted by Adjacent.");
                 return;

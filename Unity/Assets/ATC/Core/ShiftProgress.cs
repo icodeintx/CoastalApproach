@@ -10,7 +10,8 @@ namespace ATC.Core
     public enum ShiftCommandKind
     {
         Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold,
-        BeaconCode, Ident, AcquireTrack, OfferTrackHandoff, AcceptTrackHandoff, CancelTrackHandoff, ReceiveTrackHandoff
+        BeaconCode, Ident, AcquireTrack, OfferTrackHandoff, AcceptTrackHandoff, CancelTrackHandoff, ReceiveTrackHandoff,
+        PointOutTrack
     }
 
     [DataContract]
@@ -59,6 +60,7 @@ namespace ATC.Core
             ShiftCommandKind.AcceptTrackHandoff => model.AcceptTrackHandoff(Callsign),
             ShiftCommandKind.CancelTrackHandoff => model.CancelTrackHandoff(Callsign),
             ShiftCommandKind.ReceiveTrackHandoff => model.ReceiveTrackHandoff(Callsign),
+            ShiftCommandKind.PointOutTrack => model.PointOutTrack(Callsign),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
     }

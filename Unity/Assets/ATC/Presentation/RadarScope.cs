@@ -705,7 +705,8 @@ namespace ATC.Presentation
                 bool alerted = simulation.GetSeparationStatus(flight) != SeparationStatus.Clear;
                 if (flight.Status == FlightStatus.HoldingShort && !isSelected && !alerted) continue;
                 radarTargetCount++;
-                if (alerted || flight.Handoff != TrackHandoff.None || InTrafficFilter(flight)) visibleFlights.Add(flight);
+                if (alerted || flight.Handoff != TrackHandoff.None || flight.PointOut != TrackPointOut.None ||
+                    InTrafficFilter(flight)) visibleFlights.Add(flight);
                 else if (isSelected) pinned = flight;
                 else continue;
 
@@ -1108,7 +1109,10 @@ namespace ATC.Presentation
             float altitudeY = body.y + 18 * textScale;
             float titleY = body.y + textScale;
             bool hasHandoff = flight.Handoff != TrackHandoff.None;
-            Text(contentX, titleY, flight.OwnedByApproach && !hasHandoff ? contentWidth : contentWidth - 29 * textScale,
+            bool hasPointOut = flight.PointOut != TrackPointOut.None;
+            float markerWidth = !flight.OwnedByApproach || hasHandoff || hasPointOut ? 29 * textScale : 0;
+            if (hasHandoff && hasPointOut) markerWidth += 20 * textScale;
+            Text(contentX, titleY, contentWidth - markerWidth,
                 18 * textScale, flight.Callsign, tagTitle, color);
             Text(contentX, altitudeY, 44 * textScale, 18 * textScale, $"{flight.Altitude / 100:000} {trend}", tagData, color);
 
@@ -1135,11 +1139,18 @@ namespace ATC.Presentation
                 };
                 Color handoffColor = flight.Handoff is TrackHandoff.InboundPending or TrackHandoff.OutboundPending
                     ? missedRoute : runwayClear;
-                Text(tag.xMax - 28 * textScale, titleY, 25 * textScale, 18 * textScale, marker, tagTitle, handoffColor);
+                Text(tag.xMax - markerWidth + textScale, titleY, 23 * textScale, 18 * textScale, marker, tagTitle, handoffColor);
             }
             else if (!flight.OwnedByApproach)
                 Text(tag.xMax - 32 * textScale, titleY, 29 * textScale, 18 * textScale,
                     flight.Owner == TrackOwner.Adjacent ? "ADJ" : "UN", tagData, color);
+
+            if (hasPointOut)
+            {
+                bool acknowledged = flight.PointOut == TrackPointOut.Acknowledged;
+                Text(tag.xMax - 28 * textScale, titleY, 25 * textScale, 18 * textScale,
+                    acknowledged ? "P+" : "P?", tagTitle, acknowledged ? outboundRoute : muted);
+            }
 
             if (separation != SeparationStatus.Clear || (!flight.OwnedByApproach && flight.Status == FlightStatus.GoAround))
             {

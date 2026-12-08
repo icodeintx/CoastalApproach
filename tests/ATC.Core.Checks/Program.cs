@@ -790,6 +790,46 @@ var checks = new (string Name, Action Run)[]
         Fly(sim, 205);
         True(outbound.Status == FlightStatus.HandedOff && sim.Exited == 0 && sim.Score == 0);
     }),
+    ("Point-outs acknowledge and expire on simulation time without changing control or replay", () =>
+    {
+        var definition = new ScenarioDefinition("point-out", "Point-out", 30, new[]
+        {
+            new ScenarioArrival("APP", 0, "WEST", new Position(-10, 15), 90, 5500, 180),
+            new ScenarioArrival("ADJ", 0, "EAST", new Position(20, 15), 270, 7500, 180, inboundHandoff: true)
+        });
+        var sim = definition.CreateSimulation(42, ShiftDifficulty.Standard);
+        var flight = sim.Find("APP");
+        True(!sim.PointOutTrack("ADJ").Accepted && !sim.PointOutTrack("MISSING").Accepted);
+        True(sim.PointOutTrack("APP").Accepted && !sim.PointOutTrack("APP").Accepted);
+        True(flight.PointOut == TrackPointOut.Pending && flight.OwnedByApproach && flight.Handoff == TrackHandoff.None);
+        True(sim.IssueVector("APP", 90, 5000, 175).Accepted);
+        sim.Paused = true;
+        sim.Advance(Simulation.PointOutResponseSeconds);
+        True(flight.PointOut == TrackPointOut.Pending);
+        sim.Paused = false;
+        sim.Advance(Simulation.PointOutResponseSeconds - Simulation.StepSeconds);
+        var pending = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(pending.Find("APP").PointOut == TrackPointOut.Pending && pending.Find("APP").OwnedByApproach);
+        sim.Advance(Simulation.StepSeconds);
+        True(flight.PointOut == TrackPointOut.Acknowledged && flight.OwnedByApproach && flight.Handoff == TrackHandoff.None);
+        True(sim.IssueVector("APP", 90, 4500, 180).Accepted && !sim.PointOutTrack("APP").Accepted);
+        True(sim.Messages.Count(entry => entry.Contains("point-out acknowledged")) == 1);
+        var acknowledged = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        True(acknowledged.Find("APP").PointOut == TrackPointOut.Acknowledged && acknowledged.Find("APP").OwnedByApproach);
+        sim.Advance(Simulation.PointOutDisplaySeconds);
+        True(flight.PointOut == TrackPointOut.None && sim.PointOutTrack("APP").Accepted);
+    }),
+    ("An accepted handoff clears the point-out when ownership changes", () =>
+    {
+        var sim = One();
+        var flight = sim.Find("TEST1");
+        True(sim.OfferTrackHandoff("TEST1").Accepted && sim.PointOutTrack("TEST1").Accepted);
+        sim.Advance(Simulation.PointOutResponseSeconds);
+        True(flight.PointOut == TrackPointOut.Acknowledged && flight.Handoff == TrackHandoff.OutboundPending);
+        sim.Advance(Simulation.AdjacentHandoffResponseSeconds - Simulation.PointOutResponseSeconds);
+        True(!flight.OwnedByApproach && flight.PointOut == TrackPointOut.None &&
+            flight.Handoff == TrackHandoff.OutboundAccepted && !sim.PointOutTrack("TEST1").Accepted);
+    }),
     ("An outbound offer expires if the track is no longer ready", () =>
     {
         var sim = One();

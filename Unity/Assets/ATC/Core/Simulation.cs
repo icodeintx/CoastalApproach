@@ -484,6 +484,7 @@ namespace ATC.Core
         {
             flight.HandOff();
             flight.Owner = TrackOwner.Adjacent;
+            ClearPointOut(flight);
             flight.CompletionSeconds = ElapsedSeconds;
             HandedOff++;
             Score += HandoffPoints;
@@ -554,6 +555,7 @@ namespace ATC.Core
                         if (!RunwayClosed && ticks >= runwayReadyAt)
                         {
                             flight.Land();
+                            ClearPointOut(flight);
                             SetHandoff(flight, TrackHandoff.None);
                             flight.CompletionSeconds = ElapsedSeconds;
                             runwayOccupant = landingBlocker = flight;
@@ -576,10 +578,16 @@ namespace ATC.Core
                             $"Heading {(flight.AssignedRunway == RunwayEnd.Runway18 ? "north" : "south")} and ready for vectors.");
                     else if (fix != null && flight.DirectFix == null && flight.IsActive)
                         Log($"{flight.Callsign} reached {fix.Name}. Holding {flight.Heading:000}°.");
-                    if (!active || flight.IsActive) continue;
+                    if (flight.IsActive)
+                    {
+                        UpdatePointOut(flight);
+                        continue;
+                    }
+                    if (!active) continue;
                     scheduledTouchdowns.Remove(flight);
                     flight.CompletionSeconds = ElapsedSeconds;
                     SetHandoff(flight, TrackHandoff.None);
+                    ClearPointOut(flight);
                     if (flight.TransferredToAdjacent)
                     {
                         if (flight.DepartureGate != null)
