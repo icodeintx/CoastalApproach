@@ -32,6 +32,8 @@ On Windows, turn on **Radio Readbacks** in **Options** to hear accepted approach
 
 ### Predictive separation
 
+Predictive traffic warnings follow assigned turns, speed changes, and published routing through holds, missed approaches, and departure routes. Yellow **WARN** tags, broken outlines, and dashed links mark expected losses within the configured look-ahead. Red **SEP** tags, solid outlines, and solid links mark an actual breach. Only actual breaches affect the score.
+
 Approach-owned tracks use full data blocks with callsign, altitude in hundreds of feet, altitude trend, ground track, ground speed, and clearance status. Limited blocks show callsign, altitude, and trend. All blocks show their owner as **APP** (Approach), **TWR** (Tower), **DEP** (Departure), **ADJ** (Adjacent), or **UN** (unowned), alongside any separation alerts.
 
 Select an active track and use **File Plan** or **Edit Plan** to enter the origin, destination, route, and requested altitude. Plans on tracks owned by other controllers are available under **View Plan**. If the flight has no assigned discrete beacon code, filing assigns one and the track matches after its simulated reply. Use the clearance panel for tactical routing and altitude changes. Filed details are included in saved scheduled shifts.

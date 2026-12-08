@@ -74,6 +74,7 @@ namespace ATC.Core
         private readonly List<Conflict> conflicts = new List<Conflict>();
         private readonly List<SeparationWarning> warnings = new List<SeparationWarning>();
         private readonly List<SeparationProjection> projections = new List<SeparationProjection>();
+        private readonly Dictionary<Aircraft, SeparationForecast> forecasts = new Dictionary<Aircraft, SeparationForecast>();
         private readonly HashSet<Aircraft> warnedAircraft = new HashSet<Aircraft>();
         private readonly HashSet<Aircraft> breachedAircraft = new HashSet<Aircraft>();
         private readonly List<string> messages = new List<string>();
@@ -712,14 +713,16 @@ namespace ATC.Core
             projections.Clear();
             foreach (Aircraft flight in aircraft)
                 if (flight.IsAirborne) projections.Add(new SeparationProjection(flight));
+            double maximumClosingDistance = 2 * (300 + Wind.Knots) * lookAheadSeconds / 3600;
             for (int i = 0; i < projections.Count; i++)
             for (int j = i + 1; j < projections.Count; j++)
             {
                 Aircraft a = projections[i].Flight, b = projections[j].Flight;
-                if (Math.Abs(a.Altitude - b.Altitude) >= VerticalSeparationFeet ||
-                    a.Position.DistanceTo(b.Position) >= HorizontalSeparationNm)
+                double distance = a.Position.DistanceTo(b.Position);
+                if (Math.Abs(a.Altitude - b.Altitude) >= VerticalSeparationFeet || distance >= HorizontalSeparationNm)
                 {
-                    if (lookAheadSeconds > 0 && projections[i].TryPredict(projections[j], lookAheadSeconds, out double time))
+                    if (lookAheadSeconds > 0 && distance < HorizontalSeparationNm + maximumClosingDistance &&
+                        TryPredictSeparation(projections[i], projections[j], out double time))
                     {
                         warnings.Add(new SeparationWarning(a, b, time));
                         warnedAircraft.Add(a);
@@ -739,6 +742,23 @@ namespace ATC.Core
                 Log($"SEPARATION: {a.Callsign} / {b.Callsign}. -{SeparationPenalty}");
             }
             (previousConflicts, currentConflicts) = (currentConflicts, previousConflicts);
+        }
+
+        private bool TryPredictSeparation(SeparationProjection first, SeparationProjection second, out double secondsToLoss)
+        {
+            SeparationForecast firstPath = first.NeedsForecast ? ForecastFor(first.Flight) : null;
+            SeparationForecast secondPath = second.NeedsForecast ? ForecastFor(second.Flight) : null;
+            return firstPath == null && secondPath == null
+                ? first.TryPredict(second, lookAheadSeconds, out secondsToLoss)
+                : first.TryPredictManeuver(second, lookAheadSeconds, firstPath, secondPath, out secondsToLoss);
+        }
+
+        private SeparationForecast ForecastFor(Aircraft flight)
+        {
+            if (!forecasts.TryGetValue(flight, out SeparationForecast forecast))
+                forecasts.Add(flight, forecast = new SeparationForecast());
+            forecast.Refresh(flight, lookAheadSeconds, StateRevision);
+            return forecast;
         }
 
         private CommandResult Result(bool accepted, string message, bool blockedByRunwayClosure = false)

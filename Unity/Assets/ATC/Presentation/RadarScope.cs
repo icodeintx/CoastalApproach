@@ -602,16 +602,22 @@ namespace ATC.Presentation
                 Line(Map(path[i - 1]), Map(path[i]), color);
         }
 
-        private void DrawFixSymbol(Vector2 point, Color color, float radius = 4)
+        private void DrawFixSymbol(Vector2 point, Color color, float radius = 4, bool dashed = false)
         {
             Vector2 north = point + Vector2.up * radius;
             Vector2 east = point + Vector2.right * radius;
             Vector2 south = point + Vector2.down * radius;
             Vector2 west = point + Vector2.left * radius;
-            Line(north, east, color);
-            Line(east, south, color);
-            Line(south, west, color);
-            Line(west, north, color);
+            DrawEdge(north, east);
+            DrawEdge(east, south);
+            DrawEdge(south, west);
+            DrawEdge(west, north);
+
+            void DrawEdge(Vector2 from, Vector2 to)
+            {
+                if (dashed) Line(Vector2.Lerp(from, to, 0.24f), Vector2.Lerp(from, to, 0.76f), color, 1.5f);
+                else Line(from, to, color);
+            }
         }
 
         private static Rect FixHitArea(Vector2 point) => new Rect(point.x - 9, point.y - 10, 114, 20);
@@ -1283,7 +1289,9 @@ namespace ATC.Presentation
                 Line(left + Vector2.up * 6, left + Vector2.down * 6, cyan, 2);
                 Line(right + Vector2.up * 6, right + Vector2.down * 6, cyan, 2);
             }
-            if (simulation.GetSeparationStatus(flight) != SeparationStatus.Clear) DrawFixSymbol(point, color, 8);
+            SeparationStatus separation = simulation.GetSeparationStatus(flight);
+            if (separation != SeparationStatus.Clear)
+                DrawFixSymbol(point, color, 8, dashed: separation == SeparationStatus.Warning);
             DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
             SurveillanceTrack track = DisplayTrack(flight).Value;
             if (track.State != SurveillanceTrackState.Live)

@@ -63,3 +63,5 @@ In the 40-aircraft Windows sensor test, the scope displayed 2.0s radar and 0.5s 
 The 40-aircraft Windows coasting test stopped both sensors. All 40 tracks displayed C and moved along their last reported velocity, with ATC01's remaining coast time shown in the scope readout. After expiry the scope kept 32 selected, alerted, or coordinated tracks at their last measured positions with L markers. Restoring radar reacquired all 40 live plots while ADS-B was still offline.
 
 The Windows precipitation check used the paused 40-aircraft scope. Light, Moderate, and Heavy changed the return coverage and intensity while the tags and separation alerts remained readable. Off removed the returns and the WX label.
+
+The 40-aircraft Windows conflict-alert check displayed yellow WARN tags with broken target outlines and dashed links alongside red SEP tags with solid outlines and links. Both counts stayed separate as the shift advanced. The core 40-aircraft regression verified that an assigned turn and an acceleration produced warnings before any actual breach, and that changing the turn could clear its warning while paused.

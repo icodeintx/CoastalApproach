@@ -443,6 +443,33 @@ var checks = new (string Name, Action Run)[]
         Fly(s, 60);
         True(s.Warnings.Count == 0 && s.Conflicts.Count == 0 && s.GetSeparationStatus(west) == SeparationStatus.Clear);
     }),
+    ("A 40-aircraft warning forecast includes assigned turns and speed changes", () =>
+    {
+        var traffic = new List<Aircraft>
+        {
+            new("TURN", new Position(-4, 15), 0, 5000, 180),
+            new("CROSS", new Position(0, 14), 0, 5000, 180),
+            new("FAST", new Position(-10, 0), 90, 7000, 160),
+            new("LEAD", new Position(-6, 0), 90, 7000, 160)
+        };
+        for (int i = 0; i < 36; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic) { Paused = true };
+        True(sim.Aircraft.Count == 40 && sim.Warnings.Count == 0 && sim.Conflicts.Count == 0);
+        True(sim.IssueVector("TURN", 90, 5000, 180).Accepted);
+        double turnWarning = sim.Warnings.Single(w => w.First == "TURN" && w.Second == "CROSS").SecondsToLoss;
+        True(turnWarning > 15 && turnWarning < 90);
+        True(sim.GetSeparationStatus(sim.Find("TURN")) == SeparationStatus.Warning && sim.Score == 0);
+        True(sim.IssueVector("TURN", 0, 5000, 180).Accepted && sim.Warnings.Count == 0);
+        True(sim.IssueVector("TURN", 90, 5000, 180).Accepted && sim.IssueVector("FAST", 90, 7000, 300).Accepted);
+        True(sim.Warnings.Any(w => w.First == "FAST" && w.Second == "LEAD"));
+        True(sim.SeparationEvents == 0 && sim.Conflicts.Count == 0);
+        sim.Paused = false;
+        sim.Advance(Math.Ceiling(turnWarning) + 2);
+        True(sim.Conflicts.Any(w => w.First == "TURN" && w.Second == "CROSS"));
+        True(!sim.Warnings.Any(w => w.First == "TURN" && w.Second == "CROSS"));
+        True(sim.GetSeparationStatus(sim.Find("TURN")) == SeparationStatus.Breach);
+    }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
         var diverging = new Simulation(new[]

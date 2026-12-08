@@ -246,7 +246,40 @@ namespace ATC.Core
             return 0;
         }
 
-        internal ApproachOutcome Tick(double seconds, long tick)
+        internal ApproachOutcome Tick(double seconds, long tick) => AdvanceFlight(seconds, tick);
+
+        internal bool NeedsManeuverForecast => Status == FlightStatus.Approach
+            ? Math.Abs(Position.East) > 0.05 || Math.Abs(Navigation.HeadingDelta(GroundTrack, AssignedRunway.Course())) > 0.2 ||
+                Math.Abs(Airspeed - FinalSpeedKnots) > 0.01 || GroundSpeed > 160
+            : DirectFix != null || Hold != null || followsExitRoute ||
+                Math.Abs(Navigation.HeadingDelta(Heading, TargetHeading)) > 0.01 || Math.Abs(Speed - TargetSpeed) > 0.01;
+
+        internal double WriteSeparationForecast(SeparationSample[] samples, int horizon)
+        {
+            // Only motion and clearance state advance on the preview. The real track history is shared and read-only here.
+            var preview = (Aircraft)MemberwiseClone();
+            samples[0] = new SeparationSample(preview.Position, preview.Altitude);
+            for (int second = 1; second <= horizon; second++)
+            {
+                Position previous = preview.Position;
+                ApproachOutcome outcome = preview.AdvanceFlight(1, null);
+                samples[second] = new SeparationSample(preview.Position, preview.Altitude);
+                if (preview.Status == FlightStatus.Exited)
+                    return second - 1 + SeparationProjection.TimeToSectorEdge(previous, preview.Position.East - previous.East,
+                        preview.Position.North - previous.North);
+                if (outcome == ApproachOutcome.Touchdown)
+                {
+                    double before = preview.AssignedRunway.DistanceToThreshold(previous.North);
+                    double after = preview.AssignedRunway.DistanceToThreshold(preview.Position.North);
+                    return second - 1 + before / (before - after);
+                }
+                if (outcome == ApproachOutcome.Unstable || outcome == ApproachOutcome.Missed)
+                    preview.BeginGoAround();
+            }
+            return horizon;
+        }
+
+        private ApproachOutcome AdvanceFlight(double seconds, long? historyTick)
         {
             if (!IsActive || Status == FlightStatus.HoldingShort) return ApproachOutcome.Continuing;
             if (Status == FlightStatus.TakingOff)
@@ -296,16 +329,19 @@ namespace ATC.Core
             Speed = motion.Speed;
             GroundVelocity = motion.GroundVelocity;
             CaptureRouteWaypoint();
-            trailElapsed += seconds;
-            if (trailElapsed >= 5)
+            if (historyTick.HasValue)
             {
-                trailElapsed -= 5; trail.Add(Position);
-                trailTicks.Add(tick);
-                LastTrailTick = tick;
-                if (trail.Count > 12)
+                trailElapsed += seconds;
+                if (trailElapsed >= 5)
                 {
-                    trail.RemoveAt(0);
-                    trailTicks.RemoveAt(0);
+                    trailElapsed -= 5; trail.Add(Position);
+                    trailTicks.Add(historyTick.Value);
+                    LastTrailTick = historyTick.Value;
+                    if (trail.Count > 12)
+                    {
+                        trail.RemoveAt(0);
+                        trailTicks.RemoveAt(0);
+                    }
                 }
             }
             if (!Simulation.IsInSector(Position))
