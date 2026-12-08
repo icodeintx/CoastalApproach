@@ -40,7 +40,7 @@ namespace ATC.Presentation
         private VisualElement holdControls;
         private TextField holdAltitudeField;
         private Label directLabel;
-        private Button trackOwnerButton, pointOutButton;
+        private Button trackOwnerButton, pointOutButton, terminateTrackButton;
         private Label windLabel, groundReadout, activeRunwayLabel, clearanceClosureLabel;
         private Label clock, clearanceTitle, guidance, feedback, overlayTitle, overlayBody, arrivalStatus;
         private Button primaryOverlay, secondaryOverlay, thirdOverlay;
@@ -185,7 +185,10 @@ namespace ATC.Presentation
             clearanceTitle.style.overflow = Overflow.Hidden;
             clearanceTitle.style.textOverflow = TextOverflow.Ellipsis;
             trackOwnerButton = AddButton(sidebar, "", 371, 186, 129, 29, UseTrackOwnerButton, 12);
-            groundReadout = AddLabel(sidebar, "", 18, 216, 347, 22, 14, Cyan);
+            groundReadout = AddLabel(sidebar, "", 18, 216, 211, 22, 14, Cyan);
+            terminateTrackButton = AddButton(sidebar, "TERMINATE TRACK", 236, 216, 129, 23,
+                () => Report(simulation.TerminateTrack(selection.Flight?.Callsign)), 12);
+            terminateTrackButton.tooltip = "Drop Approach ownership and keep the radar target visible.";
             pointOutButton = AddButton(sidebar, "POINT OUT", 371, 216, 129, 23,
                 () => Report(simulation.PointOutTrack(selection.Flight?.Callsign), showSuccessFeedback: false), 12);
             AddLabel(sidebar, "CURRENT", 18, 260, 100, 22, 13, Muted, true);
@@ -386,6 +389,7 @@ namespace ATC.Presentation
             bool canControl = active && flight.OwnedByApproach;
             SetVisible(trackOwnerButton, active);
             bool allowsHandoff = lesson == null && operationsLesson == null;
+            SetVisible(terminateTrackButton, active && allowsHandoff && simulation.CanTerminateTrack(flight));
             bool canOfferHandoff = allowsHandoff && flight?.DepartureGate == null && simulation.CanOfferTrackHandoff(flight);
             TrackHandoff handoff = flight?.Handoff ?? TrackHandoff.None;
             trackOwnerButton.text = handoff switch
@@ -485,7 +489,7 @@ namespace ATC.Presentation
             clearanceTitle.text = flight == null ? "CLEARANCE" :
                 $"CLEARANCE   /   {flight.Callsign} · {flight.Performance.Name.ToUpperInvariant()}";
             groundReadout.text = flight == null ? "" :
-                $"GROUND TRACK {Math.Round(flight.GroundTrack) % 360:000}°    ·    GROUND SPEED {flight.GroundSpeed:0} KT";
+                $"TRACK {Math.Round(flight.GroundTrack) % 360:000}°    ·    GS {flight.GroundSpeed:0} KT";
             RefreshBeaconControls(flight);
             RefreshTraffic();
 

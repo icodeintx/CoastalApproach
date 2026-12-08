@@ -40,6 +40,8 @@ In Coastal Shift, LONE42 starts with an inbound handoff. Select it and choose **
 
 Select an airborne Approach-owned track and choose **Point Out** to flag it to Adjacent. Approach keeps the full data block and clearance controls. **P?** marks a pending point-out. Adjacent acknowledges it after five simulation seconds, and **P+** remains on the scope for 15 simulation seconds. Traffic filters keep point-outs visible, and the event log records the acknowledgment.
 
+Choose **Terminate Track** on an airborne Approach-owned track to drop ownership. The aircraft continues flying its existing clearance, and its limited **UN** data block stays visible through traffic filters and selection changes. Termination clears handoff and point-out markers for the track. Use **Acquire Track** to restore the full data block and issue clearances again.
+
 **Scope Filters** sets an inclusive altitude band in feet and shows all traffic, arrivals, or departures. Leave either altitude field blank for an open limit. The selected aircraft and both aircraft in each separation alert stay visible. The scope shows the visible and total target counts, and flight strips remain available for selecting any flight.
 
 Under **Beacon Code Banks**, enter comma-separated two-digit prefixes such as `12, 42` and choose **Apply**. The scope uses the observed beacon code and combines the bank selection with the altitude and traffic filters. Clear the field and apply to show all banks.

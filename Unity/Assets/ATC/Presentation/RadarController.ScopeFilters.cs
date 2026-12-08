@@ -47,7 +47,8 @@ namespace ATC.Presentation
             scopeFilterPanel.style.backgroundColor = Panel;
             AddLabel(scopeFilterPanel, "SCOPE FILTERS", 22, 17, 346, 35, 23, Cyan, true);
             AddButton(scopeFilterPanel, "DONE", 395, 18, 99, 34, () => ShowScopeFilters(false), 13);
-            AddLabel(scopeFilterPanel, "Selected tracks, alerts, handoffs, and point-outs stay visible.", 22, 63, 472, 26, 14, Muted);
+            AddLabel(scopeFilterPanel, "Selected tracks, alerts, handoffs, point-outs, and terminated tracks stay visible.",
+                22, 63, 472, 43, 14, Muted, wrap: true);
 
             AddLabel(scopeFilterPanel, "ALTITUDE", 22, 112, 472, 24, 16, Color.white, true);
             AddLabel(scopeFilterPanel, "Minimum ft", 22, 145, 164, 22, 14, Muted);

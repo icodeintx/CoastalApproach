@@ -237,9 +237,25 @@ namespace ATC.Core
             if (flight.OwnedByApproach) return Result(true, $"{flight.Callsign} is already owned by Approach.");
             if (flight.Owner == TrackOwner.Adjacent) return Result(false, $"{flight.Callsign} is owned by the adjacent controller.");
             flight.Owner = TrackOwner.Approach;
+            flight.TrackTerminated = false;
             Record(ShiftCommandKind.AcquireTrack, flight);
             StateRevision++;
             return Result(true, $"{flight.Callsign}: track acquired by Approach.");
+        }
+
+        public bool CanTerminateTrack(Aircraft flight) => flight?.IsAirborne == true && flight.OwnedByApproach;
+
+        public CommandResult TerminateTrack(string callsign)
+        {
+            Aircraft flight = Find(callsign);
+            if (!CanTerminateTrack(flight))
+                return Result(false, "Select an airborne track owned by Approach to terminate.");
+            flight.Owner = TrackOwner.Unowned;
+            flight.TrackTerminated = true;
+            ClearPointOut(flight);
+            SetHandoff(flight, TrackHandoff.None);
+            Record(ShiftCommandKind.TerminateTrack, flight);
+            return Result(true, $"{flight.Callsign}: ownership dropped. Radar tracking continues.");
         }
 
         private static bool HasOtherOwner(Aircraft flight) => flight?.IsActive == true && !flight.OwnedByApproach;

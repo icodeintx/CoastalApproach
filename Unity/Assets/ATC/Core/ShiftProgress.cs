@@ -11,7 +11,7 @@ namespace ATC.Core
     {
         Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold,
         BeaconCode, Ident, AcquireTrack, OfferTrackHandoff, AcceptTrackHandoff, CancelTrackHandoff, ReceiveTrackHandoff,
-        PointOutTrack
+        PointOutTrack, TerminateTrack
     }
 
     [DataContract]
@@ -61,6 +61,7 @@ namespace ATC.Core
             ShiftCommandKind.CancelTrackHandoff => model.CancelTrackHandoff(Callsign),
             ShiftCommandKind.ReceiveTrackHandoff => model.ReceiveTrackHandoff(Callsign),
             ShiftCommandKind.PointOutTrack => model.PointOutTrack(Callsign),
+            ShiftCommandKind.TerminateTrack => model.TerminateTrack(Callsign),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
     }

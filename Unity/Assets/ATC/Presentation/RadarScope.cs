@@ -705,7 +705,7 @@ namespace ATC.Presentation
                 bool alerted = simulation.GetSeparationStatus(flight) != SeparationStatus.Clear;
                 if (flight.Status == FlightStatus.HoldingShort && !isSelected && !alerted) continue;
                 radarTargetCount++;
-                if (alerted || flight.Handoff != TrackHandoff.None || flight.PointOut != TrackPointOut.None ||
+                if (alerted || flight.TrackTerminated || flight.Handoff != TrackHandoff.None || flight.PointOut != TrackPointOut.None ||
                     InTrafficFilter(flight)) visibleFlights.Add(flight);
                 else if (isSelected) pinned = flight;
                 else continue;

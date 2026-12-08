@@ -59,6 +59,7 @@ namespace ATC.Core
         public bool HasFlightPlan { get; }
         public TrackOwner Owner { get; internal set; }
         public bool OwnedByApproach => Owner == TrackOwner.Approach;
+        public bool TrackTerminated { get; internal set; }
         public TrackHandoff Handoff { get; internal set; }
         internal long HandoffUpdateTick { get; set; }
         internal bool TransferredToAdjacent { get; set; }

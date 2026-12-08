@@ -14,6 +14,36 @@ var checks = new (string Name, Action Run)[]
         True(simulation.IssueVector("FREE", 180, 3000, 170).Accepted);
         True(adjacent.Owner == TrackOwner.Adjacent);
     }),
+    ("Terminating ownership keeps the track, guidance and beacon, and replays reacquisition", () =>
+    {
+        var scenario = new ScenarioDefinition("terminate-track", "Terminate Track", 30, new[]
+        {
+            new ScenarioArrival("APP", 0, "WEST", new Position(-10, 15), 90, 5500, 180),
+            new ScenarioArrival("ADJ", 0, "EAST", new Position(20, 15), 270, 7500, 180, inboundHandoff: true)
+        }, new[] { new ScenarioDeparture("GROUND", 0, "WEST OUT") });
+        var sim = scenario.CreateSimulation(42, ShiftDifficulty.Standard);
+        var flight = sim.Find("APP");
+        string beacon = flight.ObservedBeaconCode;
+        True(!sim.TerminateTrack("GROUND").Accepted && !sim.TerminateTrack("ADJ").Accepted);
+        True(sim.OfferTrackHandoff("APP").Accepted && sim.PointOutTrack("APP").Accepted);
+        True(sim.ClearDirect("APP", "HARBX").Accepted && sim.TerminateTrack("APP").Accepted);
+        True(flight.IsActive && flight.TrackTerminated && flight.Owner == TrackOwner.Unowned);
+        True(flight.DirectFix.Name == "HARBX" && flight.FlightPlanMatched && flight.ObservedBeaconCode == beacon);
+        True(flight.Handoff == TrackHandoff.None && flight.PointOut == TrackPointOut.None);
+        True(!sim.TerminateTrack("APP").Accepted && !sim.IssueVector("APP", 90, 5000, 180).Accepted);
+        True(!sim.ClearApproach("APP").Accepted && !sim.OfferTrackHandoff("APP").Accepted);
+
+        sim.Advance(20);
+        True(flight.Position.East > -10 && flight.DirectFix.Name == "HARBX");
+        True(flight.Owner == TrackOwner.Unowned && sim.HandedOff == 0 && sim.Exited == 0 && sim.Score == 0);
+        var restored = sim.CreateCheckpoint(42).Restore(scenario, ShiftDifficulty.Standard).Find("APP");
+        True(restored.TrackTerminated && restored.Owner == TrackOwner.Unowned && restored.DirectFix.Name == "HARBX");
+        Near(flight.Position.East, restored.Position.East);
+        True(sim.AcquireTrack("APP").Accepted && !flight.TrackTerminated);
+        True(sim.IssueVector("APP", 90, 5000, 180).Accepted);
+        restored = sim.CreateCheckpoint(42).Restore(scenario, ShiftDifficulty.Standard).Find("APP");
+        True(restored.OwnedByApproach && !restored.TrackTerminated && restored.TargetAltitude == 5000);
+    }),
     ("Discrete beacon codes are unique and correlation follows the simulated reply", () =>
     {
         var filed = new Aircraft("FILED", new Position(0, 10), 180, 3000, 180);
