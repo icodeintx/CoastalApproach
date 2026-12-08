@@ -4,6 +4,7 @@ using UnityEngine;
 namespace ATC.Presentation
 {
     internal enum LeaderDirection { Auto, North, NorthEast, East, SouthEast, South, SouthWest, West, NorthWest }
+    internal enum ScopePrecipitation { Off, Light, Moderate, Heavy }
 
     [Serializable]
     internal struct ScopeDisplaySettings
@@ -18,6 +19,7 @@ namespace ATC.Presentation
         public int AirportBrightness;
         public int FixesBrightness;
         public int GatesBrightness;
+        public ScopePrecipitation Precipitation;
 
         public static ScopeDisplaySettings Default => new ScopeDisplaySettings
         {
@@ -66,6 +68,7 @@ namespace ATC.Presentation
             AirportBrightness = Mathf.Clamp(AirportBrightness, 0, 100);
             FixesBrightness = Mathf.Clamp(FixesBrightness, 0, 100);
             GatesBrightness = Mathf.Clamp(GatesBrightness, 0, 100);
+            Precipitation = (ScopePrecipitation)Mathf.Clamp((int)Precipitation, 0, (int)ScopePrecipitation.Heavy);
         }
     }
 }

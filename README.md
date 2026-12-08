@@ -62,6 +62,8 @@ Toggle range rings and bearings, coastline, airport detail, approach and hold fi
 
 Use **Display** beneath the radar to set preferred leader direction and length, show up to 12 history dots at 5-, 10-, or 15-second spacing, set the selected aircraft's ground-track projection up to 180 seconds, and dim individual map layers. History uses the scope's most recent minute of samples. A brightness of 0% hides that layer. The projection follows current ground track, and planned routes and separation alerts remain visible independently.
 
+In **Display**, set **Precipitation** to **Off**, **Light**, **Moderate**, or **Heavy**. The radar paints the simulated returns behind map features, routes, alerts, and tags. The scope shows the active level, and saved display profiles include the precipitation setting.
+
 Enter a name and select **Save** to store the display controls and map-layer visibility. Select a profile and choose **Load** to restore it. The game starts with the last loaded or saved profile. Choose **Default** to restore the original display. Saving with an existing name updates that profile.
 
 Press **Q** or choose **Quick Look** to see a read-only list of traffic shown by the scope filters. Click a row, target, or tag to inspect current and assigned flight data. **Dwell** shows a temporary readout below the scope after you hover over a target or tag for half a second, even while paused. Both keep the current clearance selection, tag positions, and leader lines in place. Press **Q** or **Esc** to close Quick Look.

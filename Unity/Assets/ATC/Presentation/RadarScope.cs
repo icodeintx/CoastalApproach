@@ -8,7 +8,7 @@ using UnityEngine.UIElements;
 
 namespace ATC.Presentation
 {
-    internal sealed class RadarScope : VisualElement
+    internal sealed partial class RadarScope : VisualElement
     {
         internal static readonly (FlightPlanCondition Flag, string Label, string Caption)[] SpecialConditions =
         {
@@ -293,6 +293,8 @@ namespace ATC.Presentation
                     target.Tag;
                 break;
             }
+            mapOpacity = 1;
+            DrawPrecipitation();
             if (LayerOn(ScopeLayer.Coastline))
             {
                 mapOpacity = display.CoastlineBrightness / 100f;
@@ -639,6 +641,8 @@ namespace ATC.Presentation
             }
             Fill(LeftHud, ScopeBackground);
             Fill(RightHud, ScopeBackground);
+            if (display.Precipitation != ScopePrecipitation.Off)
+                Text(17, 0, 225, 18, $"WX · {display.Precipitation.ToString().ToUpperInvariant()}", tagData, muted);
             Text(17, 14, 235, 24, "SECTOR 01 / APPROACH", headingStyle, cyan);
             Text(17, 39, 236, 20, LayerOn(ScopeLayer.RangeRings) ? "NORTH UP · 10 NM RINGS" : "NORTH UP", tagData, muted);
             DrawBeaconSymbol(new Vector2(275, 44), muted, true);

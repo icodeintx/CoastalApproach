@@ -61,3 +61,5 @@ The 40-aircraft Windows surveillance test displayed all 40 targets in Fused and 
 In the 40-aircraft Windows sensor test, the scope displayed 2.0s radar and 0.5s ADS-B intervals after applying the settings. A five-second radar outage left 38 targets displayed in Fused. With both sensors offline the scope displayed 36 retained last positions with L markers and both countdowns. Restore Now brought ADS-B back immediately. Radar returned when its timer expired and all 40 targets were visible again.
 
 The 40-aircraft Windows coasting test stopped both sensors. All 40 tracks displayed C and moved along their last reported velocity, with ATC01's remaining coast time shown in the scope readout. After expiry the scope kept 32 selected, alerted, or coordinated tracks at their last measured positions with L markers. Restoring radar reacquired all 40 live plots while ADS-B was still offline.
+
+The Windows precipitation check used the paused 40-aircraft scope. Light, Moderate, and Heavy changed the return coverage and intensity while the tags and separation alerts remained readable. Off removed the returns and the WX label.

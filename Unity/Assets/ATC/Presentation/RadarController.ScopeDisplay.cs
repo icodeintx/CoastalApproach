@@ -28,7 +28,7 @@ namespace ATC.Presentation
         private ScopeDisplaySettings scopeDisplay = ScopeDisplaySettings.Default;
         private DisplayProfileStore displayProfiles;
         private VisualElement scopeDisplayPanel;
-        private DropdownField profileChoice, leaderDirectionChoice, leaderLengthChoice, historySpacingChoice;
+        private DropdownField profileChoice, leaderDirectionChoice, leaderLengthChoice, historySpacingChoice, precipitationChoice;
         private TextField profileName;
         private Label displayMessage;
         private readonly List<Action> syncDisplayControls = new List<Action>();
@@ -82,11 +82,19 @@ namespace ATC.Presentation
             AddDisplaySlider("Predicted track", 373, 12, () => scopeDisplay.PredictionSeconds / 15,
                 value => scopeDisplay.PredictionSeconds = value * 15, value => value == 0 ? "Off" : $"{value * 15} s");
 
-            AddLabel(scopeDisplayPanel, "LAYER BRIGHTNESS", 22, 428, 470, 26, 16, Cyan, true);
+            AddLabel(scopeDisplayPanel, "Precipitation", 22, 414, 225, 30, 15, Color.white);
+            precipitationChoice = AddDisplayChoice(250, 414, 244, new List<string> { "Off", "Light", "Moderate", "Heavy" });
+            precipitationChoice.RegisterValueChangedCallback(_ =>
+            {
+                scopeDisplay.Precipitation = (ScopePrecipitation)precipitationChoice.index;
+                UpdateScopeDisplay();
+            });
+
+            AddLabel(scopeDisplayPanel, "LAYER BRIGHTNESS", 22, 470, 470, 26, 16, Cyan, true);
             for (int i = 0; i < ScopeLayers.Length; i++)
             {
                 var (layer, label) = ScopeLayers[i];
-                AddDisplaySlider(label, 464 + 43 * i, 100, () => scopeDisplay.Brightness(layer),
+                AddDisplaySlider(label, 505 + 41 * i, 100, () => scopeDisplay.Brightness(layer),
                     value => scopeDisplay.SetBrightness(layer, value), value => $"{value}%");
             }
             SetVisible(scopeDisplayPanel, false);
@@ -180,6 +188,7 @@ namespace ATC.Presentation
             leaderDirectionChoice.SetValueWithoutNotify(leaderDirectionChoice.choices[(int)scopeDisplay.LeaderDirection]);
             leaderLengthChoice.SetValueWithoutNotify(leaderLengthChoice.choices[scopeDisplay.LeaderLength]);
             historySpacingChoice.SetValueWithoutNotify(historySpacingChoice.choices[scopeDisplay.HistoryStride - 1]);
+            precipitationChoice.SetValueWithoutNotify(precipitationChoice.choices[(int)scopeDisplay.Precipitation]);
             foreach (var sync in syncDisplayControls) sync();
             scope.SetDisplay(scopeDisplay);
             RefreshScopeFilters();
