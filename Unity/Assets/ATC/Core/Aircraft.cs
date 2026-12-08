@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace ATC.Core
 {
     public enum FlightStatus { Controlled, Approach, Landed, Exited, GoAround, HoldingShort, TakingOff, Departure, HandedOff, Holding }
-    public enum TrackOwner { Approach, Adjacent, Unowned }
+    public enum TrackOwner { Approach, Adjacent, Unowned, Tower, Departure }
     public enum TrackHandoff { None, InboundPending, OutboundPending, InboundAccepted, OutboundAccepted }
     public enum TrackPointOut { None, Pending, Acknowledged }
     internal enum ApproachOutcome { Continuing, Touchdown, Unstable, Missed }
@@ -61,8 +61,9 @@ namespace ATC.Core
         public bool OwnedByApproach => Owner == TrackOwner.Approach;
         public bool TrackTerminated { get; internal set; }
         public TrackHandoff Handoff { get; internal set; }
+        public TrackOwner? HandoffPartner { get; internal set; }
         internal long HandoffUpdateTick { get; set; }
-        internal bool TransferredToAdjacent { get; set; }
+        internal bool TransferredOutOfApproach { get; set; }
         public TrackPointOut PointOut { get; internal set; }
         internal long PointOutUpdateTick { get; set; }
         public string ObservedBeaconCode { get; internal set; } = "1200";

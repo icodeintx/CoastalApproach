@@ -32,11 +32,13 @@ On Windows, turn on **Radio Readbacks** in **Options** to hear accepted approach
 
 ### Predictive separation
 
-Approach-owned tracks use full data blocks with callsign, altitude in hundreds of feet, altitude trend, ground track, ground speed, and clearance status. Limited blocks show callsign, altitude, trend, and an ownership marker. **ADJ** marks a track owned by the adjacent controller and **UN** marks an unowned track. Separation warning and breach markers appear on both block types.
+Approach-owned tracks use full data blocks with callsign, altitude in hundreds of feet, altitude trend, ground track, ground speed, and clearance status. Limited blocks show callsign, altitude, and trend. All blocks show their owner as **APP** (Approach), **TWR** (Tower), **DEP** (Departure), **ADJ** (Adjacent), or **UN** (unowned), alongside any separation alerts.
 
 Select an unowned track and choose **Acquire Track** before issuing clearances. BAY315 starts unowned in Coastal Shift. Select an adjacent track to inspect it while its controller retains clearance authority.
 
-In Coastal Shift, LONE42 starts with an inbound handoff. Select it and choose **Accept Handoff** to take control. **Offer Handoff** transfers an arrival on vectors or a departure ready at its exit gate. The simulated adjacent controller responds after eight simulation seconds. Approach retains clearance authority and can cancel while the offer is pending. Radar tags show **I?** and **O?** for pending inbound and outbound transfers, then **I+** and **O+** for accepted transfers for 12 simulation seconds. Handoff markers remain visible through traffic filters, alongside any separation alerts.
+In Coastal Shift, LONE42 starts with an inbound handoff from Adjacent and COAST7 starts with one from Departure. Select the track and accept the sender's offer to take control. Offer an arrival on vectors to Adjacent, a cleared final to Tower, or an aircraft ready at its exit gate to Departure. If a Tower-owned arrival goes around, Tower offers the missed approach back to Approach.
+
+The simulated receiving controller responds after eight simulation seconds if the track is still eligible. Approach retains clearance authority and can cancel while the offer is pending. Radar tags show **I?** and **O?** for pending inbound and outbound transfers, then **I+** and **O+** for accepted transfers for 12 simulation seconds. Handoff markers stay visible through traffic filters.
 
 Select an airborne Approach-owned track and choose **Point Out** to flag it to Adjacent. Approach keeps the full data block and clearance controls. **P?** marks a pending point-out. Adjacent acknowledges it after five simulation seconds, and **P+** remains on the scope for 15 simulation seconds. Traffic filters keep point-outs visible, and the event log records the acknowledgment.
 
@@ -167,7 +169,7 @@ In **Scheduled Shift → Bay Operations**, select a departure marked **Holding s
 
 The takeoff roll uses a fixed profile on the runway. Once airborne, the departure climbs toward 5,000 ft and 190 kt airspeed, tracks the runway centerline direction for the first 5 NM, then follows its assigned exit route. After the initial climb you can vector it or select **Resume Exit Route**. The selected route and exit gate appear on the scope.
 
-Click **Hand Off** within 3 NM of the assigned exit gate, at or above 4,000 ft and on course through the gate. A successful handoff earns 100 points. Leaving the sector before handoff costs 50 points.
+Click **Offer to Departure** within 3 NM of the assigned exit gate, at or above 4,000 ft and on course through the gate. A successful handoff earns 100 points. Leaving the sector before handoff costs 50 points. The guided Operations Training uses **Hand Off** at the same gate.
 
 ### Missed approaches
 

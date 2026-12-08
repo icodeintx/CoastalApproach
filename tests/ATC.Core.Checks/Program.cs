@@ -860,6 +860,38 @@ var checks = new (string Name, Action Run)[]
         True(!flight.OwnedByApproach && flight.PointOut == TrackPointOut.None &&
             flight.Handoff == TrackHandoff.OutboundAccepted && !sim.PointOutTrack("TEST1").Accepted);
     }),
+    ("Tower owns the final after acceptance and offers missed approaches back to Approach", () =>
+    {
+        var definition = new ScenarioDefinition("tower", "Tower", 30,
+            new[] { new ScenarioArrival("FINAL", 0, "NORTH", new Position(0, 9), 180, 2700, 160) });
+        var sim = definition.CreateSimulation(42);
+        var flight = sim.Find("FINAL");
+        True(!sim.OfferTrackHandoff("FINAL", TrackOwner.Tower).Accepted);
+        True(sim.ClearApproach("FINAL").Accepted && sim.OfferTrackHandoff("FINAL", TrackOwner.Tower).Accepted);
+        True(flight.OwnedByApproach && flight.HandoffPartner == TrackOwner.Tower);
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var restored = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(definition, ShiftDifficulty.Standard);
+        True(restored.Find("FINAL").HandoffPartner == TrackOwner.Tower);
+        restored.Paused = false;
+        restored.Advance(Simulation.AdjacentHandoffResponseSeconds);
+        True(restored.Find("FINAL").Owner == TrackOwner.Tower);
+
+        sim.Advance(Simulation.AdjacentHandoffResponseSeconds);
+        True(flight.Owner == TrackOwner.Tower && flight.Handoff == TrackHandoff.OutboundAccepted);
+        True(!sim.AcquireTrack("FINAL").Accepted && !sim.RequestIdent("FINAL").Accepted);
+        True(sim.ChangeRunway(RunwayEnd.Runway36).Accepted);
+        True(flight.Owner == TrackOwner.Tower && flight.Status == FlightStatus.GoAround &&
+            flight.Handoff == TrackHandoff.InboundPending);
+        True(!sim.IssueVector("FINAL", 180, 3000, 160).Accepted);
+        True(sim.AcceptTrackHandoff("FINAL").Accepted && flight.OwnedByApproach);
+        True(sim.IssueVector("FINAL", 180, 3000, 160).Accepted);
+
+        Fly(restored, 320);
+        True(restored.Landed == 1 && restored.Find("FINAL").Owner == TrackOwner.Tower);
+    }),
     ("An outbound offer expires if the track is no longer ready", () =>
     {
         var sim = One();
@@ -872,6 +904,7 @@ var checks = new (string Name, Action Run)[]
         var shift = Simulation.CoastalArrival(49484);
         True(shift.AcquireTrack("BAY315").Accepted);
         True(shift.AcceptTrackHandoff("LONE42").Accepted);
+        True(shift.AcceptTrackHandoff("COAST7").Accepted);
         var actions = new (int Time, string Flight, (int Heading, int Altitude, int Speed)? Vector)[]
         {
             (0, "GULF21", (180, 3000, 180)),
@@ -1206,11 +1239,13 @@ var checks = new (string Name, Action Run)[]
         var transferring = coordinated.Find("DEP");
         for (int i = 0; i < 700 && !coordinated.CanHandOff(transferring) && !coordinated.Finished; i++)
             coordinated.Advance(1);
-        True(coordinated.OfferTrackHandoff("DEP").Accepted && !coordinated.HandOff("DEP").Accepted);
+        True(coordinated.OfferTrackHandoff("DEP", TrackOwner.Departure).Accepted && !coordinated.HandOff("DEP").Accepted);
         coordinated.Advance(Simulation.AdjacentHandoffResponseSeconds);
-        True(transferring.Handoff == TrackHandoff.OutboundAccepted && transferring.IsActive && !transferring.OwnedByApproach);
+        True(transferring.Handoff == TrackHandoff.OutboundAccepted && transferring.IsActive &&
+            transferring.Owner == TrackOwner.Departure && !coordinated.RequestIdent("DEP").Accepted);
         coordinated.Advance(Simulation.AcceptedHandoffDisplaySeconds);
-        True(coordinated.CleanShift && coordinated.HandedOff == 1 && coordinated.Score == Simulation.HandoffPoints);
+        True(coordinated.CleanShift && coordinated.HandedOff == 1 && coordinated.Score == Simulation.HandoffPoints &&
+            transferring.Owner == TrackOwner.Departure);
 
         var missed = scenario.CreateSimulation(12);
         True(missed.ClearTakeoff("DEP").Accepted);

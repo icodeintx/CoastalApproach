@@ -2,29 +2,40 @@ namespace ATC.Core
 {
     public sealed partial class Simulation
     {
-        public const int AdjacentHandoffResponseSeconds = 8;
+        public const int HandoffResponseSeconds = 8;
+        public const int AdjacentHandoffResponseSeconds = HandoffResponseSeconds;
         public const int AcceptedHandoffDisplaySeconds = 12;
 
-        public bool CanOfferTrackHandoff(Aircraft flight) => flight?.OwnedByApproach == true &&
-            flight.Handoff != TrackHandoff.OutboundPending && IsTransferReady(flight);
+        public bool CanOfferTrackHandoff(Aircraft flight, TrackOwner target = TrackOwner.Adjacent) =>
+            flight?.OwnedByApproach == true && flight.Handoff != TrackHandoff.OutboundPending &&
+            IsTransferReady(flight, target);
 
-        private bool IsTransferReady(Aircraft flight) => flight.Status == FlightStatus.Controlled && flight.DirectFix == null ||
-            CanHandOff(flight);
+        internal static bool IsHandoffPosition(TrackOwner owner) =>
+            owner is TrackOwner.Adjacent or TrackOwner.Tower or TrackOwner.Departure;
+
+        private bool IsTransferReady(Aircraft flight, TrackOwner target) => target switch
+        {
+            TrackOwner.Tower => flight.Status == FlightStatus.Approach,
+            TrackOwner.Departure => CanHandOff(flight),
+            TrackOwner.Adjacent => flight.Status == FlightStatus.Controlled && flight.DirectFix == null || CanHandOff(flight),
+            _ => false
+        };
 
         public CommandResult ReceiveTrackHandoff(string callsign)
         {
             Aircraft flight = Find(callsign);
-            if (flight?.IsAirborne != true || flight.Owner != TrackOwner.Adjacent ||
-                flight.Handoff == TrackHandoff.InboundPending || flight.DepartureGate != null)
-                return Result(false, "Select an airborne adjacent-owned arrival without a pending inbound handoff.");
+            if (flight?.IsAirborne != true || !IsHandoffPosition(flight.Owner) ||
+                flight.Handoff == TrackHandoff.InboundPending || flight.DepartureGate != null ||
+                flight.Owner == TrackOwner.Tower && flight.Status != FlightStatus.GoAround)
+                return Result(false, "No inbound handoff is available for that track.");
             Record(ShiftCommandKind.ReceiveTrackHandoff, flight);
             return OfferInboundHandoff(flight);
         }
 
         private CommandResult OfferInboundHandoff(Aircraft flight)
         {
-            SetHandoff(flight, TrackHandoff.InboundPending);
-            return Result(true, $"{flight.Callsign}: inbound handoff offered by Adjacent.");
+            SetHandoff(flight, TrackHandoff.InboundPending, partner: flight.Owner);
+            return Result(true, $"{flight.Callsign}: inbound handoff offered by {flight.Owner}.");
         }
 
         public CommandResult AcceptTrackHandoff(string callsign)
@@ -33,20 +44,25 @@ namespace ATC.Core
             if (flight?.IsAirborne != true || flight.Handoff != TrackHandoff.InboundPending)
                 return Result(false, "Select a track with a pending inbound handoff.");
             flight.Owner = TrackOwner.Approach;
-            flight.TransferredToAdjacent = false;
+            flight.TransferredOutOfApproach = false;
             SetHandoff(flight, TrackHandoff.InboundAccepted, AcceptedHandoffDisplaySeconds);
             Record(ShiftCommandKind.AcceptTrackHandoff, flight);
-            return Result(true, $"{flight.Callsign}: inbound handoff accepted by Approach.");
+            return Result(true, $"{flight.Callsign}: Approach accepted the handoff from {flight.HandoffPartner}.");
         }
 
-        public CommandResult OfferTrackHandoff(string callsign)
+        public CommandResult OfferTrackHandoff(string callsign, TrackOwner target = TrackOwner.Adjacent)
         {
             Aircraft flight = Find(callsign);
-            if (!CanOfferTrackHandoff(flight))
-                return Result(false, "Select an Approach-owned arrival on vectors or a departure ready at its exit gate.");
-            SetHandoff(flight, TrackHandoff.OutboundPending, AdjacentHandoffResponseSeconds);
-            Record(ShiftCommandKind.OfferTrackHandoff, flight);
-            return Result(true, $"{flight.Callsign}: outbound handoff offered to Adjacent.");
+            if (!CanOfferTrackHandoff(flight, target))
+                return Result(false, target switch
+                {
+                    TrackOwner.Tower => "Select an Approach-owned arrival cleared for final.",
+                    TrackOwner.Departure => "Select an Approach-owned departure ready at its exit gate.",
+                    _ => "Select an Approach-owned arrival on vectors or a departure ready at its exit gate."
+                });
+            SetHandoff(flight, TrackHandoff.OutboundPending, HandoffResponseSeconds, target);
+            Record(ShiftCommandKind.OfferTrackHandoff, flight, handoffPosition: target);
+            return Result(true, $"{flight.Callsign}: outbound handoff offered to {target}.");
         }
 
         public CommandResult CancelTrackHandoff(string callsign)
@@ -59,9 +75,10 @@ namespace ATC.Core
             return Result(true, $"{flight.Callsign}: outbound handoff cancelled. Approach retains the track.");
         }
 
-        private void SetHandoff(Aircraft flight, TrackHandoff handoff, int seconds = 0)
+        private void SetHandoff(Aircraft flight, TrackHandoff handoff, int seconds = 0, TrackOwner? partner = null)
         {
             flight.Handoff = handoff;
+            flight.HandoffPartner = handoff == TrackHandoff.None ? null : partner ?? flight.HandoffPartner;
             flight.HandoffUpdateTick = seconds == 0 ? 0 : ticks + ToTicks(seconds);
             StateRevision++;
         }
@@ -71,17 +88,18 @@ namespace ATC.Core
             if (flight.HandoffUpdateTick == 0 || ticks < flight.HandoffUpdateTick) return;
             if (flight.Handoff == TrackHandoff.OutboundPending)
             {
-                if (!IsTransferReady(flight))
+                TrackOwner target = flight.HandoffPartner.Value;
+                if (!IsTransferReady(flight, target))
                 {
                     SetHandoff(flight, TrackHandoff.None);
                     Log($"{flight.Callsign}: outbound handoff expired. Track is no longer ready for transfer.");
                     return;
                 }
-                flight.Owner = TrackOwner.Adjacent;
-                flight.TransferredToAdjacent = true;
+                flight.Owner = target;
+                flight.TransferredOutOfApproach = target != TrackOwner.Tower;
                 ClearPointOut(flight);
                 SetHandoff(flight, TrackHandoff.OutboundAccepted, AcceptedHandoffDisplaySeconds);
-                Log($"{flight.Callsign}: outbound handoff accepted by Adjacent.");
+                Log($"{flight.Callsign}: outbound handoff accepted by {target}.");
                 return;
             }
             if (flight.Handoff == TrackHandoff.OutboundAccepted && flight.DepartureGate != null)

@@ -26,9 +26,11 @@ namespace ATC.Core
         [DataMember(EmitDefaultValue = false)] public string Fix { get; private set; }
         [DataMember(EmitDefaultValue = false)] public RunwayEnd Runway { get; private set; }
         [DataMember(EmitDefaultValue = false)] public string BeaconCode { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public TrackOwner? HandoffPosition { get; private set; }
 
         internal ShiftCommand(long tick, ShiftCommandKind kind, string callsign, double heading,
-            double altitude, double speed, string fix, RunwayEnd runway = default, string beaconCode = null)
+            double altitude, double speed, string fix, RunwayEnd runway = default, string beaconCode = null,
+            TrackOwner? handoffPosition = null)
         {
             Tick = tick;
             Kind = kind;
@@ -39,6 +41,7 @@ namespace ATC.Core
             Fix = fix;
             Runway = runway;
             BeaconCode = beaconCode;
+            HandoffPosition = handoffPosition;
         }
 
         internal CommandResult Apply(Simulation model) => Kind switch
@@ -56,7 +59,7 @@ namespace ATC.Core
             ShiftCommandKind.BeaconCode => model.AssignBeaconCode(Callsign, BeaconCode),
             ShiftCommandKind.Ident => model.RequestIdent(Callsign),
             ShiftCommandKind.AcquireTrack => model.AcquireTrack(Callsign),
-            ShiftCommandKind.OfferTrackHandoff => model.OfferTrackHandoff(Callsign),
+            ShiftCommandKind.OfferTrackHandoff => model.OfferTrackHandoff(Callsign, HandoffPosition ?? TrackOwner.Adjacent),
             ShiftCommandKind.AcceptTrackHandoff => model.AcceptTrackHandoff(Callsign),
             ShiftCommandKind.CancelTrackHandoff => model.CancelTrackHandoff(Callsign),
             ShiftCommandKind.ReceiveTrackHandoff => model.ReceiveTrackHandoff(Callsign),
@@ -106,6 +109,8 @@ namespace ATC.Core
                         ? !Enum.IsDefined(typeof(RunwayEnd), command.Runway)
                         : string.IsNullOrWhiteSpace(command.Callsign) || command.Callsign.Length > 12) ||
                     !Enum.IsDefined(typeof(ShiftCommandKind), command.Kind) ||
+                    (command.HandoffPosition.HasValue && (command.Kind != ShiftCommandKind.OfferTrackHandoff ||
+                        !Simulation.IsHandoffPosition(command.HandoffPosition.Value))) ||
                     (command.Kind == ShiftCommandKind.BeaconCode && !Simulation.IsDiscreteBeaconCode(command.BeaconCode)) ||
                     !Navigation.IsFinite(command.Heading) || !Navigation.IsFinite(command.Altitude) ||
                     !Navigation.IsFinite(command.Speed))

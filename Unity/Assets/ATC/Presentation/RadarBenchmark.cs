@@ -32,7 +32,8 @@ namespace ATC.Presentation
             string[] args = Environment.GetCommandLineArgs();
             int flag = Array.IndexOf(args, "-profileRadar");
             bool profile = flag >= 0 && flag + 1 < args.Length;
-            if (!profile && Array.IndexOf(args, "-radarPlaytest") < 0) return null;
+            bool coordinationPlaytest = Array.IndexOf(args, "-coordinationPlaytest") >= 0;
+            if (!profile && !coordinationPlaytest && Array.IndexOf(args, "-radarPlaytest") < 0) return null;
 
             var flights = new Aircraft[40];
             var profiles = new[] { AircraftPerformance.Light, AircraftPerformance.Medium, AircraftPerformance.Heavy };
@@ -49,6 +50,7 @@ namespace ATC.Presentation
             {
                 // Freeze the end-of-benchmark traffic for repeatable inspection and selection.
                 model.Advance((WarmupFrames + SampleFrames) * FrameStep, TimeScale);
+                if (coordinationPlaytest) model = CreateCoordinationPlaytest(flights);
                 model.ReceiveTrackHandoff("ATC02");
                 model.Paused = true;
                 return null;
@@ -57,6 +59,26 @@ namespace ATC.Presentation
             Application.targetFrameRate = -1;
             Application.runInBackground = true;
             return new RadarBenchmark(Path.GetFullPath(args[flag + 1]));
+        }
+
+        private static Simulation CreateCoordinationPlaytest(Aircraft[] flights)
+        {
+            flights[2] = new Aircraft("ATC03", new Position(0, 9), 180, 2700, 160);
+            var departureScenario = new ScenarioDefinition("coordination-playtest", "Coordination Playtest", 30,
+                Array.Empty<ScenarioArrival>(), new[] { new ScenarioDeparture("ATC04", 0, "WEST OUT") });
+            Simulation departureRun = departureScenario.CreateSimulation(42);
+            Aircraft departure = departureRun.Find("ATC04");
+            departureRun.ClearTakeoff(departure.Callsign);
+            for (int second = 0; second < 900 && !departureRun.CanHandOff(departure) && !departureRun.Finished; second++)
+                departureRun.Advance(1);
+            flights[3] = departure;
+            Aircraft inbound = flights[4];
+            flights[4] = new Aircraft(inbound.Callsign, inbound.Position, inbound.Heading, inbound.Altitude,
+                inbound.Airspeed, inbound.Performance, owner: TrackOwner.Departure);
+            var model = new Simulation(flights);
+            model.ClearApproach("ATC03");
+            model.ReceiveTrackHandoff("ATC05");
+            return model;
         }
 
         public long StartFrame()

@@ -165,6 +165,7 @@ namespace ATC.Core
                 aircraft.Select(a => a.Callsign).Distinct(StringComparer.OrdinalIgnoreCase).Count() != aircraft.Count)
                 throw new ArgumentException("Provide nonempty flights with unique callsigns.", nameof(flights));
             aircraftView = aircraft.AsReadOnly();
+            DepartureCount = aircraft.Count(flight => flight.DepartureGate != null);
             foreach (Aircraft flight in aircraft)
             {
                 flight.SetWind(Wind);
@@ -219,11 +220,13 @@ namespace ATC.Core
                 new Aircraft("GULF21", new Position(Between(-1, 1), Between(16, 21)), 180, 4000, 200),
                 new Aircraft("LONE42", new Position(Between(10, 18), Between(11, 19)), 225, 7000, 230,
                     owner: TrackOwner.Adjacent),
-                new Aircraft("COAST7", new Position(Between(-24, -16), Between(0, 8)), 90, 6000, 210),
+                new Aircraft("COAST7", new Position(Between(-24, -16), Between(0, 8)), 90, 6000, 210,
+                    owner: TrackOwner.Departure),
                 new Aircraft("BAY315", new Position(Between(-16, -8), Between(19, 27)), 155, 9000, 240,
                     owner: TrackOwner.Unowned)
             });
             model.OfferInboundHandoff(model.Find("LONE42"));
+            model.OfferInboundHandoff(model.Find("COAST7"));
             return model;
         }
 
@@ -235,7 +238,7 @@ namespace ATC.Core
             Aircraft flight = Find(callsign);
             if (flight?.IsActive != true) return Result(false, "Select an active track to acquire.");
             if (flight.OwnedByApproach) return Result(true, $"{flight.Callsign} is already owned by Approach.");
-            if (flight.Owner == TrackOwner.Adjacent) return Result(false, $"{flight.Callsign} is owned by the adjacent controller.");
+            if (flight.Owner != TrackOwner.Unowned) return OwnershipRejection(flight);
             flight.Owner = TrackOwner.Approach;
             flight.TrackTerminated = false;
             Record(ShiftCommandKind.AcquireTrack, flight);
@@ -261,7 +264,7 @@ namespace ATC.Core
         private static bool HasOtherOwner(Aircraft flight) => flight?.IsActive == true && !flight.OwnedByApproach;
         private CommandResult OwnershipRejection(Aircraft flight) => Result(false, flight.Owner == TrackOwner.Unowned
             ? $"Acquire {flight.Callsign} before issuing a clearance."
-            : $"{flight.Callsign} is owned by the adjacent controller.");
+            : $"{flight.Callsign} is owned by {flight.Owner}.");
 
         public CommandResult IssueVector(string callsign, double heading, double altitude, double speed)
         {
@@ -489,7 +492,8 @@ namespace ATC.Core
                 return Result(false, $"{flight.DepartureGate.Name}: hand off within {ExitGate.HandoffRangeNm:0} NM, at or above " +
                     $"{ExitGate.HandoffMinimumFeet:0} ft, on course through the gate.");
             if (flight.Handoff == TrackHandoff.OutboundPending)
-                return Result(false, "Wait for the adjacent controller to accept the pending handoff.");
+                return Result(false, $"Wait for {flight.HandoffPartner} to accept the pending handoff.");
+            flight.Owner = TrackOwner.Adjacent;
             CompleteDepartureHandoff(flight);
             Record(ShiftCommandKind.Handoff, flight);
             DetectSeparation();
@@ -499,7 +503,6 @@ namespace ATC.Core
         private void CompleteDepartureHandoff(Aircraft flight)
         {
             flight.HandOff();
-            flight.Owner = TrackOwner.Adjacent;
             ClearPointOut(flight);
             flight.CompletionSeconds = ElapsedSeconds;
             HandedOff++;
@@ -604,7 +607,7 @@ namespace ATC.Core
                     flight.CompletionSeconds = ElapsedSeconds;
                     SetHandoff(flight, TrackHandoff.None);
                     ClearPointOut(flight);
-                    if (flight.TransferredToAdjacent)
+                    if (flight.TransferredOutOfApproach)
                     {
                         if (flight.DepartureGate != null)
                         {
@@ -636,6 +639,7 @@ namespace ATC.Core
             flight.GoArounds++;
             GoArounds++;
             Log($"{flight.Callsign} GO-AROUND: {reason}. {MissedRouteText(flight, " → ")}.");
+            if (flight.Owner == TrackOwner.Tower) OfferInboundHandoff(flight);
         }
 
         private static string MissedRouteText(Aircraft flight, string separator) =>
@@ -740,10 +744,11 @@ namespace ATC.Core
         public ShiftCheckpoint CreateCheckpoint(int seed) => new ShiftCheckpoint(seed, ticks, commands.ToArray(), Wind, Closure);
 
         private void Record(ShiftCommandKind kind, Aircraft flight, double heading = 0, double altitude = 0,
-            double speed = 0, string fix = null, string beaconCode = null)
+            double speed = 0, string fix = null, string beaconCode = null, TrackOwner? handoffPosition = null)
         {
             if (recordsCommands)
-                commands.Add(new ShiftCommand(ticks, kind, flight.Callsign, heading, altitude, speed, fix, beaconCode: beaconCode));
+                commands.Add(new ShiftCommand(ticks, kind, flight.Callsign, heading, altitude, speed, fix,
+                    beaconCode: beaconCode, handoffPosition: handoffPosition));
         }
 
         private void Log(string message)

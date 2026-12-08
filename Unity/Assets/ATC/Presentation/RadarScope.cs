@@ -100,7 +100,7 @@ namespace ATC.Presentation
         private Rect selectedTagBounds;
         private int dragPointer = -1, labelCount;
         public long TargetLayoutRevision { get; private set; }
-        private enum TextKind { Heading, Data, TagTitle, Map, Bearing }
+        private enum TextKind { Heading, Data, TagTitle, TagMarker, Map, Bearing }
         private const TextKind headingStyle = TextKind.Heading, tagData = TextKind.Data,
             tagTitle = TextKind.TagTitle, mapLabel = TextKind.Map, bearingStyle = TextKind.Bearing;
 
@@ -623,7 +623,7 @@ namespace ATC.Presentation
                 Text(15, 702, 547, 20,
                     $"{flight.Callsign}    FROM RWY {activeRunway}  {bearing} / {range:0.0} NM    ALT {flight.Altitude:0} FT", tagData, amber);
                 string target = flight.DepartureGate != null
-                    ? $"{(simulation.CanHandOff(flight) ? "HANDOFF READY" : flight.Status == FlightStatus.HoldingShort ? "HOLDING SHORT" : "EXIT")} · {flight.DepartureGate.Name}"
+                    ? $"{(flight.OwnedByApproach && simulation.CanHandOff(flight) ? "HANDOFF READY" : flight.Status == FlightStatus.HoldingShort ? "HOLDING SHORT" : "EXIT")} · {flight.DepartureGate.Name}"
                     : flight.Status == FlightStatus.GoAround ? $"GO-AROUND VIA {flight.DirectFix.Name}" :
                     flight.Hold != null ? $"{(flight.EstablishedInHold ? "HOLD" : "TO HOLD")} {flight.Hold.Name}" :
                     flight.DirectFix == null ? "TARGET" : $"DIRECT {flight.DirectFix.Name}";
@@ -1110,11 +1110,12 @@ namespace ATC.Presentation
             float titleY = body.y + textScale;
             bool hasHandoff = flight.Handoff != TrackHandoff.None;
             bool hasPointOut = flight.PointOut != TrackPointOut.None;
-            float markerWidth = !flight.OwnedByApproach || hasHandoff || hasPointOut ? 29 * textScale : 0;
-            if (hasHandoff && hasPointOut) markerWidth += 20 * textScale;
+            float markerWidth = (hasHandoff || hasPointOut ? 37 : 25) * textScale;
             Text(contentX, titleY, contentWidth - markerWidth,
                 18 * textScale, flight.Callsign, tagTitle, color);
             Text(contentX, altitudeY, 44 * textScale, 18 * textScale, $"{flight.Altitude / 100:000} {trend}", tagData, color);
+            Text(tag.xMax - markerWidth, titleY, 24 * textScale, 18 * textScale, OwnerAbbreviation(flight.Owner),
+                TextKind.TagMarker, color);
 
             if (flight.OwnedByApproach)
             {
@@ -1139,17 +1140,15 @@ namespace ATC.Presentation
                 };
                 Color handoffColor = flight.Handoff is TrackHandoff.InboundPending or TrackHandoff.OutboundPending
                     ? missedRoute : runwayClear;
-                Text(tag.xMax - markerWidth + textScale, titleY, 23 * textScale, 18 * textScale, marker, tagTitle, handoffColor);
+                Text(tag.xMax - 14 * textScale, titleY, 13 * textScale, 18 * textScale, marker, TextKind.TagMarker, handoffColor);
             }
-            else if (!flight.OwnedByApproach)
-                Text(tag.xMax - 32 * textScale, titleY, 29 * textScale, 18 * textScale,
-                    flight.Owner == TrackOwner.Adjacent ? "ADJ" : "UN", tagData, color);
 
             if (hasPointOut)
             {
                 bool acknowledged = flight.PointOut == TrackPointOut.Acknowledged;
-                Text(tag.xMax - 28 * textScale, titleY, 25 * textScale, 18 * textScale,
-                    acknowledged ? "P+" : "P?", tagTitle, acknowledged ? outboundRoute : muted);
+                float pointOutX = hasHandoff ? contentX + 36 * textScale : tag.xMax - 14 * textScale;
+                Text(pointOutX, hasHandoff ? altitudeY : titleY, 16 * textScale, 18 * textScale,
+                    acknowledged ? "P+" : "P?", TextKind.TagMarker, acknowledged ? outboundRoute : muted);
             }
 
             if (separation != SeparationStatus.Clear || (!flight.OwnedByApproach && flight.Status == FlightStatus.GoAround))
@@ -1159,6 +1158,15 @@ namespace ATC.Presentation
                 Text(tag.xMax - 50 * textScale, altitudeY, 46 * textScale, 18 * textScale, badge, tagTitle, color);
             }
         }
+
+        internal static string OwnerAbbreviation(TrackOwner owner) => owner switch
+        {
+            TrackOwner.Approach => "APP",
+            TrackOwner.Tower => "TWR",
+            TrackOwner.Departure => "DEP",
+            TrackOwner.Adjacent => "ADJ",
+            _ => "UN"
+        };
 
         private void DrawTagConnection(Vector2 point, Rect tag, Vector2 anchor, Color color, bool selectedTag, bool alert)
         {
@@ -1274,7 +1282,8 @@ namespace ATC.Presentation
             label.style.unityTextAlign = kind == TextKind.Bearing ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
             label.style.unityFontStyleAndWeight = kind == TextKind.Heading || kind == TextKind.TagTitle || kind == TextKind.Bearing
                 ? FontStyle.Bold : FontStyle.Normal;
-            int size = kind == TextKind.Heading ? 17 : kind == TextKind.TagTitle ? 15 : kind == TextKind.Map ? 12 : 13;
+            int size = kind == TextKind.Heading ? 17 : kind == TextKind.TagTitle ? 15 :
+                kind is TextKind.Map or TextKind.TagMarker ? 12 : 13;
             label.style.fontSize = size * textScale;
             label.text = text;
         }

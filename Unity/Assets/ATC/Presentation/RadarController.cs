@@ -390,21 +390,23 @@ namespace ATC.Presentation
             SetVisible(trackOwnerButton, active);
             bool allowsHandoff = lesson == null && operationsLesson == null;
             SetVisible(terminateTrackButton, active && allowsHandoff && simulation.CanTerminateTrack(flight));
-            bool canOfferHandoff = allowsHandoff && flight?.DepartureGate == null && simulation.CanOfferTrackHandoff(flight);
+            TrackOwner arrivalHandoffTarget = ArrivalHandoffTarget(flight);
+            bool canOfferHandoff = allowsHandoff && flight?.DepartureGate == null &&
+                simulation.CanOfferTrackHandoff(flight, arrivalHandoffTarget);
             TrackHandoff handoff = flight?.Handoff ?? TrackHandoff.None;
+            string partner = flight?.HandoffPartner?.ToString() ?? "";
             trackOwnerButton.text = handoff switch
             {
-                TrackHandoff.InboundPending => "ACCEPT HANDOFF",
+                TrackHandoff.InboundPending => $"ACCEPT {RadarScope.OwnerAbbreviation(flight.HandoffPartner.Value)}",
                 TrackHandoff.OutboundPending => "CANCEL HANDOFF",
                 TrackHandoff.InboundAccepted => "APP · ACCEPTED",
-                TrackHandoff.OutboundAccepted => "ADJ · ACCEPTED",
+                TrackHandoff.OutboundAccepted => $"{RadarScope.OwnerAbbreviation(flight.Owner)} · ACCEPTED",
                 _ when flight?.Owner == TrackOwner.Unowned => "ACQUIRE TRACK",
-                _ when flight?.Owner == TrackOwner.Adjacent => "ADJACENT",
-                _ when canOfferHandoff => "OFFER HANDOFF",
-                _ => "APPROACH"
+                _ when canOfferHandoff => $"OFFER TO {RadarScope.OwnerAbbreviation(arrivalHandoffTarget)}",
+                _ => flight?.Owner.ToString().ToUpperInvariant() ?? ""
             };
             trackOwnerButton.tooltip = canOfferHandoff && handoff == TrackHandoff.None
-                ? "Approach owns this track. Offer it to the adjacent controller." : trackOwnerButton.text;
+                ? $"Approach owns this track. Offer it to {arrivalHandoffTarget}." : trackOwnerButton.text;
             trackOwnerButton.SetEnabled(active && (flight.Owner == TrackOwner.Unowned || allowsHandoff &&
                 (handoff is TrackHandoff.InboundPending or TrackHandoff.OutboundPending ||
                  handoff == TrackHandoff.None && canOfferHandoff)));
@@ -435,7 +437,7 @@ namespace ATC.Presentation
             {
                 FlightStatus.HoldingShort => "CLEAR TAKEOFF",
                 FlightStatus.TakingOff => "TAKEOFF ROLL",
-                FlightStatus.Departure when allowsHandoff => $"OFFER HANDOFF · {flight.DepartureGate.Name}",
+                FlightStatus.Departure when allowsHandoff => "OFFER TO DEPARTURE",
                 FlightStatus.Departure => $"HAND OFF · {flight.DepartureGate.Name}",
                 FlightStatus.HandedOff => "HANDED OFF",
                 FlightStatus.Exited when departure => "DEPARTURE EXITED",
@@ -444,7 +446,8 @@ namespace ATC.Presentation
             };
             bool runwayActionAvailable = canControl && flight.Hold == null && flight.Status != FlightStatus.GoAround &&
                 flight.Status != FlightStatus.TakingOff &&
-                !(flight.Status == FlightStatus.Departure && handoff == TrackHandoff.OutboundPending) &&
+                (flight.Status != FlightStatus.Departure || !allowsHandoff ||
+                    simulation.CanOfferTrackHandoff(flight, TrackOwner.Departure)) &&
                 (operationsLesson?.AllowsRunwayAction(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Approach));
             bool clearanceBlockedByClosure = runwayClosed && runwayActionAvailable &&
                 flight.Status is FlightStatus.Controlled or FlightStatus.HoldingShort;
@@ -489,7 +492,7 @@ namespace ATC.Presentation
             clearanceTitle.text = flight == null ? "CLEARANCE" :
                 $"CLEARANCE   /   {flight.Callsign} · {flight.Performance.Name.ToUpperInvariant()}";
             groundReadout.text = flight == null ? "" :
-                $"TRACK {Math.Round(flight.GroundTrack) % 360:000}°    ·    GS {flight.GroundSpeed:0} KT";
+                $"{RadarScope.OwnerAbbreviation(flight.Owner)}  ·  TRK {Math.Round(flight.GroundTrack) % 360:000}°  ·  GS {flight.GroundSpeed:0} KT";
             RefreshBeaconControls(flight);
             RefreshTraffic();
 
@@ -511,14 +514,16 @@ namespace ATC.Presentation
                     : $"Land all arrivals without a loss of separation. Runway {runway.Designator()} capture is between {fixes[0].Name} and {fixes[2].Name}.");
             if (active && !canControl)
                 guidance.text = flight.Owner == TrackOwner.Unowned ? "Acquire this track to issue clearances." :
-                    "This track belongs to the adjacent controller.";
+                    $"{flight.Owner} owns this track.";
+            if (canOfferHandoff && arrivalHandoffTarget == TrackOwner.Tower)
+                guidance.text = $"Cleared for RWY {flight.AssignedRunway.Designator()}. Offer the arrival to Tower.";
             if (active && handoff != TrackHandoff.None)
                 guidance.text = handoff switch
                 {
-                    TrackHandoff.InboundPending => "Inbound handoff pending. Adjacent controls this track until you accept.",
-                    TrackHandoff.OutboundPending => "Outbound handoff pending. Approach retains clearance authority until Adjacent accepts.",
-                    TrackHandoff.InboundAccepted => "Inbound handoff accepted. Approach has clearance authority.",
-                    _ => "Outbound handoff accepted. Adjacent has clearance authority."
+                    TrackHandoff.InboundPending => $"Inbound from {partner}. Accept to take control.",
+                    TrackHandoff.OutboundPending => $"Offered to {partner}. Approach retains control until acceptance.",
+                    TrackHandoff.InboundAccepted => $"Accepted from {partner}. Approach has control.",
+                    _ => $"Accepted by {partner}. {partner} has control."
                 };
             bool quiz = lesson?.Current == TrainingLesson.Step.Separation;
             SetVisible(answerA, quiz);
@@ -546,9 +551,12 @@ namespace ATC.Presentation
                 TrackHandoff.InboundPending => simulation.AcceptTrackHandoff(flight.Callsign),
                 TrackHandoff.OutboundPending => simulation.CancelTrackHandoff(flight.Callsign),
                 _ when flight.Owner == TrackOwner.Unowned => simulation.AcquireTrack(flight.Callsign),
-                _ => simulation.OfferTrackHandoff(flight.Callsign)
+                _ => simulation.OfferTrackHandoff(flight.Callsign, ArrivalHandoffTarget(flight))
             }, showSuccessFeedback: !offering);
         }
+
+        private static TrackOwner ArrivalHandoffTarget(Aircraft flight) =>
+            flight?.Status == FlightStatus.Approach ? TrackOwner.Tower : TrackOwner.Adjacent;
 
         private string DepartureGuidance(Aircraft flight)
         {
@@ -560,7 +568,7 @@ namespace ATC.Presentation
                 return $"Runway {flight.AssignedRunway.Designator()} in use. After liftoff, climb to 5,000 ft and fly to {flight.DepartureGate.Name}.";
             if (simulation.CanHandOff(flight))
                 return operationsLesson == null
-                    ? $"Ready for handoff at {flight.DepartureGate.Name}. Offer the track to Adjacent."
+                    ? $"Ready for handoff at {flight.DepartureGate.Name}. Offer the track to Departure."
                     : $"Ready for handoff at {flight.DepartureGate.Name}. Use Hand Off to transfer the flight.";
             return $"Exit gate {flight.DepartureGate.Name}. Hand off within 3 NM at or above 4,000 ft, on course through the gate.";
         }
@@ -873,7 +881,7 @@ namespace ATC.Presentation
                     FormattableString.Invariant($"cleared for takeoff, runway {runway}, climb to {ExitGate.ClimbTargetFeet:0} feet, via {flight.DepartureGate.Name}"));
             }
             else if (flight?.Status == FlightStatus.Departure && operationsLesson == null && lesson == null)
-                Report(simulation.OfferTrackHandoff(flight.Callsign), showSuccessFeedback: false);
+                Report(simulation.OfferTrackHandoff(flight.Callsign, TrackOwner.Departure), showSuccessFeedback: false);
             else if (flight?.Status == FlightStatus.Departure)
                 ReportReadback(simulation.HandOff(flight.Callsign), flight, $"leaving via {flight.DepartureGate.Name}");
             else if (lesson == null && flight?.Status == FlightStatus.Approach) Report(simulation.GoAround(flight.Callsign));
