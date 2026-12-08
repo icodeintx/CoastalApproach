@@ -85,6 +85,32 @@ var checks = new (string Name, Action Run)[]
         True(restored.Plan.Destination == "KSEA" && restored.Plan.RequestedAltitude == 7200 &&
             restored.FlightPlanMatched && restored.AssignedBeaconCode == assigned && restored.DirectFix.Name == "HARBX");
     }),
+    ("Special conditions coexist, survive checkpoint replay and can be cleared", () =>
+    {
+        var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", 0, "SECTOR",
+            new Position(-24.5 + i % 8 * 7, -20 + i / 8 * 10), 90, 5500, 180));
+        var definition = new ScenarioDefinition("conditions", "Conditions", 30, arrivals);
+        var sim = definition.CreateSimulation(42);
+        var flight = sim.Find("ATC01");
+        string? code = flight.AssignedBeaconCode;
+        var marked = FlightPlanCondition.Medevac | FlightPlanCondition.RadioFailure;
+        True(sim.Aircraft.Count == 40 && flight.Plan.Conditions == FlightPlanCondition.None);
+        True(!sim.SaveFlightPlan("ATC01", "", "", "", 0, (FlightPlanCondition)16).Accepted);
+        True(sim.SaveFlightPlan("ATC01", "", "", "", 0, marked).Accepted);
+        True(flight.Plan.Conditions == marked && flight.FlightPlanMatched && flight.AssignedBeaconCode == code);
+        True(sim.SaveFlightPlan("ATC01", "KDAL", "KBAY", "DCT HARBX", 6200).Accepted);
+        True(flight.Plan.Conditions == marked && flight.TargetAltitude == 5500);
+        True(sim.SaveFlightPlan("ATC02", "", "", "", 0, FlightPlanCondition.Emergency).Accepted);
+        True(sim.SaveFlightPlan("ATC02", "", "", "", 0, FlightPlanCondition.None).Accepted);
+
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var restored = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(definition, ShiftDifficulty.Standard);
+        True(restored.Find("ATC01").Plan.Conditions == marked && restored.Find("ATC01").Plan.Route == "DCT HARBX");
+        True(restored.Find("ATC02").Plan.Conditions == FlightPlanCondition.None);
+    }),
     ("Filing an unowned track with a correlated squawk preserves its code and ownership", () =>
     {
         var track = new Aircraft("FREE", new Position(0, 15), 180, 3000, 180, hasFlightPlan: false, owner: TrackOwner.Unowned);

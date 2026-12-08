@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ATC.Core;
 using Position = ATC.Core.Position;
 using UnityEngine;
@@ -9,6 +10,17 @@ namespace ATC.Presentation
 {
     internal sealed class RadarScope : VisualElement
     {
+        internal static readonly (FlightPlanCondition Flag, string Label, string Caption)[] SpecialConditions =
+        {
+            (FlightPlanCondition.Emergency, "Emergency", "EMERGENCY"),
+            (FlightPlanCondition.RadioFailure, "Radio failure", "RADIO FAILURE"),
+            (FlightPlanCondition.Medevac, "MEDEVAC", "MEDEVAC"),
+            (FlightPlanCondition.SearchAndRescue, "Search and rescue", "SAR")
+        };
+
+        internal static string SpecialConditionCaption(FlightPlanCondition conditions) =>
+            string.Join(" · ", SpecialConditions.Where(entry => (conditions & entry.Flag) != 0).Select(entry => entry.Caption));
+
         private static readonly Color ScopeBackground = new Color(0.027f, 0.066f, 0.077f);
         private readonly Color cyan = new Color(0.35f, 0.91f, 0.85f);
         private readonly Color muted = new Color(0.48f, 0.64f, 0.69f);
@@ -589,8 +601,12 @@ namespace ATC.Presentation
         private void DrawScopeStatus(double firstWarning)
         {
             int approachCount = 0;
+            bool hasVisibleCondition = false;
             foreach (var target in scopeTargets)
+            {
                 if (target.Flight.Status == FlightStatus.Approach) approachCount++;
+                if (HasSpecialCondition(target.Flight)) hasVisibleCondition = true;
+            }
             Fill(LeftHud, ScopeBackground);
             Fill(RightHud, ScopeBackground);
             Text(17, 14, 235, 24, "SECTOR 01 / APPROACH", headingStyle, cyan);
@@ -599,6 +615,11 @@ namespace ATC.Presentation
             Text(288, 34, 81, 20, "MATCHED", tagData, muted);
             DrawBeaconSymbol(new Vector2(384, 44), muted, false);
             Text(398, 34, 103, 20, "UNMATCHED", tagData, muted);
+            if (hasVisibleCondition)
+            {
+                DrawSpecialConditionMarker(new Vector2(515, 31));
+                Text(517, 34, 103, 20, "CONDITION", tagData, outboundRoute);
+            }
             string traffic = TrafficFilterActive ? $"SHOWN {scopeTargets.Count:00}/{radarTargetCount:00}" : $"ACTIVE  {scopeTargets.Count:00}";
             Text(628, 14, 208, 24, $"{traffic}    FINAL  {approachCount:00}", tagData, cyan);
             int conflicts = simulation.Conflicts.Count;
@@ -617,6 +638,11 @@ namespace ATC.Presentation
             string activeRunway = simulation.ActiveRunway.Designator();
             if (flight != null && flight.IsActive)
             {
+                if (HasSpecialCondition(flight))
+                {
+                    Fill(new Rect(260, 56, 352, 23), ScopeBackground);
+                    Text(267, 57, 350, 22, SpecialConditionCaption(flight.Plan.Conditions), tagData, outboundRoute);
+                }
                 Position threshold = simulation.ActiveRunway.Threshold();
                 double range = threshold.DistanceTo(flight.Position);
                 string bearing = range < 0.05 ? "—" : FormatBearing(Navigation.Bearing(threshold, flight.Position));
@@ -1195,6 +1221,7 @@ namespace ATC.Presentation
             }
             if (simulation.GetSeparationStatus(flight) != SeparationStatus.Clear) DrawFixSymbol(point, color, 8);
             DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
+            if (HasSpecialCondition(flight)) DrawSpecialConditionMarker(point);
             if (simulation.IsIdentActive(flight))
             {
                 const float inner = 11, outer = 18;
@@ -1204,6 +1231,12 @@ namespace ATC.Presentation
                 Line(point + Vector2.right * inner, point + Vector2.right * outer, cyan, 2);
             }
         }
+
+        private static bool HasSpecialCondition(Aircraft flight) =>
+            flight.Plan != null && flight.Plan.Conditions != FlightPlanCondition.None;
+
+        private void DrawSpecialConditionMarker(Vector2 point) =>
+            Line(point + new Vector2(-12, 13), point + new Vector2(-4, 13), outboundRoute, 2);
 
         private void DrawBeaconSymbol(Vector2 point, Color color, bool matched)
         {

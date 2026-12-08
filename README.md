@@ -36,6 +36,8 @@ Approach-owned tracks use full data blocks with callsign, altitude in hundreds o
 
 Select an active track and use **File Plan** or **Edit Plan** to enter the origin, destination, route, and requested altitude. Plans on tracks owned by other controllers are available under **View Plan**. If the flight has no assigned discrete beacon code, filing assigns one and the track matches after its simulated reply. Use the clearance panel for tactical routing and altitude changes. Filed details are included in saved scheduled shifts.
 
+Flight plans can carry any combination of **Emergency**, **Radio failure**, **MEDEVAC**, and **Search and rescue**. Select or clear the conditions and save the amendment. Scenario flights with basic plans can record conditions directly. A short blue tick beside the radar target marks a flight with conditions. Select the flight or inspect it in Quick Look to read the conditions by name.
+
 Select an unowned track and choose **Acquire Track** before issuing clearances. BAY315 starts unowned in Coastal Shift. Select an adjacent track to inspect it while its controller retains clearance authority.
 
 In Coastal Shift, LONE42 starts with an inbound handoff from Adjacent and COAST7 starts with one from Departure. Select the track and accept the sender's offer to take control. Offer an arrival on vectors to Adjacent, a cleared final to Tower, or an aircraft ready at its exit gate to Departure. If a Tower-owned arrival goes around, Tower offers the missed approach back to Approach.

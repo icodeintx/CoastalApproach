@@ -5,12 +5,15 @@ namespace ATC.Core
         public bool CanEditFlightPlan(Aircraft flight) =>
             flight?.IsActive == true && (flight.OwnedByApproach || flight.Owner == TrackOwner.Unowned);
 
-        public CommandResult SaveFlightPlan(string callsign, string origin, string destination, string route, int requestedAltitude)
+        public CommandResult SaveFlightPlan(string callsign, string origin, string destination, string route,
+            int requestedAltitude, FlightPlanCondition? conditions = null)
         {
             Aircraft flight = Find(callsign);
             if (flight?.IsActive != true) return Result(false, "Select an active track to file or amend a flight plan.");
             if (!CanEditFlightPlan(flight)) return OwnershipRejection(flight);
-            string error = FlightPlan.Validate(origin, destination, route, requestedAltitude, out FlightPlan plan);
+            string error = FlightPlan.Validate(origin, destination, route, requestedAltitude,
+                conditions ?? flight.Plan?.Conditions ?? FlightPlanCondition.None, flight.Plan?.RequestedAltitude == 0,
+                out FlightPlan plan);
             if (error != null) return Result(false, error);
 
             bool amend = flight.HasFlightPlan;

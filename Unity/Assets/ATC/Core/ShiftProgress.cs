@@ -67,7 +67,8 @@ namespace ATC.Core
             ShiftCommandKind.ReceiveTrackHandoff => model.ReceiveTrackHandoff(Callsign),
             ShiftCommandKind.PointOutTrack => model.PointOutTrack(Callsign),
             ShiftCommandKind.TerminateTrack => model.TerminateTrack(Callsign),
-            ShiftCommandKind.SaveFlightPlan => model.SaveFlightPlan(Callsign, Plan.Origin, Plan.Destination, Plan.Route, Plan.RequestedAltitude),
+            ShiftCommandKind.SaveFlightPlan => model.SaveFlightPlan(Callsign, Plan.Origin, Plan.Destination, Plan.Route,
+                Plan.RequestedAltitude, Plan.Conditions),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
     }

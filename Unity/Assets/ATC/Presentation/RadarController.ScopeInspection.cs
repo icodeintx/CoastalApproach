@@ -11,7 +11,7 @@ namespace ATC.Presentation
         private VisualElement quickLookPanel;
         private ScrollView quickLookList;
         private Button quickLookButton, dwellButton;
-        private Label quickLookSummary, quickLookTitle, quickLookCurrent, quickLookAssigned, quickLookBeacon;
+        private Label quickLookSummary, quickLookTitle, quickLookCurrent, quickLookAssigned, quickLookBeacon, quickLookConditions;
         private Label dwellTitle, dwellCurrent;
         private readonly List<Aircraft> quickLookFlights = new List<Aircraft>();
         private readonly List<(Button Button, Label[] Cells)> quickLookRows = new List<(Button, Label[])>();
@@ -35,16 +35,17 @@ namespace ATC.Presentation
             AddLabel(quickLookPanel, "QUICK LOOK", 22, 17, 345, 35, 23, Cyan, true);
             AddButton(quickLookPanel, "DONE", 395, 18, 99, 34, () => SetQuickLook(false), 13);
             quickLookSummary = AddLabel(quickLookPanel, "", 22, 60, 472, 25, 14, Muted);
-            var readout = Place(quickLookPanel, new VisualElement(), 22, 96, 472, 115);
+            var readout = Place(quickLookPanel, new VisualElement(), 22, 96, 472, 137);
             readout.style.backgroundColor = Background;
             quickLookTitle = AddLabel(readout, "", 11, 6, 450, 28, 16, Cyan, true);
             quickLookCurrent = AddLabel(readout, "", 11, 35, 450, 24, 14, Color.white);
             quickLookAssigned = AddLabel(readout, "", 11, 63, 450, 23, 13, Muted);
             quickLookBeacon = AddLabel(readout, "", 11, 87, 450, 22, 13, Cyan);
+            quickLookConditions = AddLabel(readout, "", 11, 110, 450, 22, 13, Cyan);
 
-            var headings = Place(quickLookPanel, new VisualElement(), 22, 229, 452, 25);
+            var headings = Place(quickLookPanel, new VisualElement(), 22, 247, 452, 25);
             AddQuickLookColumns(headings, "CALLSIGN", "ALT FT", "TRK", "GS KT", "PLAN", "STATUS");
-            quickLookList = Place(quickLookPanel, new ScrollView(ScrollViewMode.Vertical), 22, 259, 472, 459);
+            quickLookList = Place(quickLookPanel, new ScrollView(ScrollViewMode.Vertical), 22, 277, 472, 441);
             quickLookList.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             SetVisible(quickLookPanel, false);
         }
@@ -110,6 +111,7 @@ namespace ATC.Presentation
                 $"ASSIGNED   {InspectionBearing(quickLookFlight.TargetHeading)}   {quickLookFlight.TargetAltitude:N0} FT   {quickLookFlight.TargetSpeed:0} KT IAS";
             quickLookBeacon.text = quickLookFlight == null ? "" :
                 $"BEACON   {BeaconCaption(quickLookFlight)}   ·   {quickLookFlight.Owner.ToString().ToUpperInvariant()}";
+            quickLookConditions.text = RadarScope.SpecialConditionCaption(quickLookFlight?.Plan?.Conditions ?? FlightPlanCondition.None);
 
             while (quickLookRows.Count < quickLookFlights.Count)
             {

@@ -11,6 +11,8 @@ namespace ATC.Presentation
         private Button openFlightPlanButton, saveFlightPlanButton, closeFlightPlanButton;
         private TextField planOrigin, planDestination, planRoute, planAltitude;
         private Label planTitle, planState, planBeacon, planMessage;
+        private readonly Button[] planConditionButtons = new Button[RadarScope.SpecialConditions.Length];
+        private FlightPlanCondition planConditions;
 
         private void BuildFlightPlanEditor()
         {
@@ -24,10 +26,17 @@ namespace ATC.Presentation
             planDestination = AddPlanField("DESTINATION", 269, 140, 225, 4);
             planRoute = AddPlanField("FILED ROUTE", 22, 227, 472, FlightPlan.MaximumRouteLength, multiline: true);
             planAltitude = AddPlanField("REQUESTED ALTITUDE (FT)", 22, 350, 225, 5);
+            AddLabel(flightPlanPanel, "SPECIAL CONDITIONS", 22, 419, 472, 22, 13, Muted, true);
+            for (int i = 0; i < planConditionButtons.Length; i++)
+            {
+                int index = i;
+                planConditionButtons[i] = AddButton(flightPlanPanel, "", 22 + i % 2 * 247, 449 + i / 2 * 39, 225, 34,
+                    () => TogglePlanCondition(index), 14);
+            }
             AddLabel(flightPlanPanel, "Use the clearance panel to change the aircraft’s assigned route or altitude.",
-                22, 436, 472, 42, 14, Muted, wrap: true);
-            saveFlightPlanButton = AddButton(flightPlanPanel, "FILE PLAN", 22, 498, 472, 43, SaveFlightPlan, 15);
-            planMessage = AddLabel(flightPlanPanel, "", 22, 563, 472, 77, 15, Cyan, wrap: true);
+                22, 535, 472, 42, 14, Muted, wrap: true);
+            saveFlightPlanButton = AddButton(flightPlanPanel, "FILE PLAN", 22, 585, 472, 43, SaveFlightPlan, 15);
+            planMessage = AddLabel(flightPlanPanel, "", 22, 646, 472, 67, 15, Cyan, wrap: true);
             SetVisible(flightPlanPanel, false);
         }
 
@@ -85,6 +94,7 @@ namespace ATC.Presentation
             saveFlightPlanButton.text = flightPlanSubject.HasFlightPlan ? "SAVE AMENDMENT" : "FILE PLAN";
             SetVisible(saveFlightPlanButton, canEdit);
             planOrigin.isReadOnly = planDestination.isReadOnly = planRoute.isReadOnly = planAltitude.isReadOnly = !canEdit;
+            foreach (Button button in planConditionButtons) button.SetEnabled(canEdit);
         }
 
         private void LoadFlightPlanFields()
@@ -95,14 +105,35 @@ namespace ATC.Presentation
             planRoute.SetValueWithoutNotify(plan?.Route ?? "");
             planAltitude.SetValueWithoutNotify(plan == null || plan.RequestedAltitude == 0 ? "" :
                 plan.RequestedAltitude.ToString(CultureInfo.InvariantCulture));
+            planConditions = plan?.Conditions ?? FlightPlanCondition.None;
+            RefreshPlanConditionButtons();
+        }
+
+        private void TogglePlanCondition(int index)
+        {
+            planConditions ^= RadarScope.SpecialConditions[index].Flag;
+            RefreshPlanConditionButtons();
+        }
+
+        private void RefreshPlanConditionButtons()
+        {
+            for (int i = 0; i < planConditionButtons.Length; i++)
+            {
+                var (flag, label, _) = RadarScope.SpecialConditions[i];
+                bool marked = (planConditions & flag) != 0;
+                planConditionButtons[i].text = $"{(marked ? "✓" : "○")}  {label}";
+                planConditionButtons[i].EnableInClassList("selected", marked);
+            }
         }
 
         private void SaveFlightPlan()
         {
             if (!simulation.CanEditFlightPlan(flightPlanSubject)) return;
-            int.TryParse(planAltitude.value, NumberStyles.None, CultureInfo.InvariantCulture, out int altitude);
+            if (!int.TryParse(planAltitude.value, NumberStyles.None, CultureInfo.InvariantCulture, out int altitude) &&
+                !string.IsNullOrWhiteSpace(planAltitude.value))
+                altitude = -1;
             CommandResult result = simulation.SaveFlightPlan(flightPlanSubject.Callsign, planOrigin.value,
-                planDestination.value, planRoute.value, altitude);
+                planDestination.value, planRoute.value, altitude, planConditions);
             planMessage.text = result.Message;
             planMessage.style.color = result.Accepted ? Cyan : Alert;
             if (result.Accepted)
