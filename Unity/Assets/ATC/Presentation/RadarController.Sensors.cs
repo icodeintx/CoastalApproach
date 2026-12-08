@@ -34,7 +34,7 @@ namespace ATC.Presentation
             sensorControls[1] = BuildSensorControls(SurveillanceSource.Adsb, "ADS-B", 269);
             AddButton(sensorPanel, "APPLY INTERVALS", 22, 229, 472, 38, ApplySensorIntervals, 14);
             sensorMessage = AddLabel(sensorPanel, "", 22, 492, 472, 64, 15, Cyan, wrap: true);
-            AddLabel(sensorPanel, "On the scope, R and A mark fallback reports. L marks a last known position.",
+            AddLabel(sensorPanel, "C marks a coasting track. L marks a last known position. R and A mark live fallback reports.",
                 22, 568, 472, 54, 14, Muted, wrap: true);
             SetVisible(sensorPanel, false);
         }

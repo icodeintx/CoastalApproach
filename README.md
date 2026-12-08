@@ -40,7 +40,9 @@ Flight plans can carry any combination of **Emergency**, **Radio failure**, **ME
 
 Click **Source** to cycle **Fused**, **Radar**, and **ADS-B**. The default intervals are 4.8 seconds for radar and one second for ADS-B. Fused uses the newest report from an online source, with ADS-B taking precedence when both arrive together. The selected-track readout shows the source and age of the report. COAST7 in Coastal Shift is radar-only. Custom scenario arrivals can set `"hasAdsb": false`.
 
-Open **Sensors** to set each interval from 0.1 to 30 seconds or start a 1–300 second outage for either source. The scope shows each sensor’s status and remaining outage time. An outage ends on its own or when you choose **Restore Now**. **R** and **A** mark live fallback reports for selected tracks, separation alerts, or ongoing coordination. **L** marks a frozen last known position when those tracks have no live report. Timing changes and outages are included in saved scheduled shifts.
+Open **Sensors** to set each interval from 0.1 to 30 seconds or start a 1–300 second outage for either source. The scope shows each sensor’s status and remaining outage time. An outage ends on its own or when you choose **Restore Now**. **R** and **A** mark live fallback reports for selected tracks, separation alerts, or ongoing coordination. Timing changes and outages are included in saved scheduled shifts.
+
+When a track loses live reports, **C** marks its estimated position based on its last reported ground track and speed. The estimate lasts up to 15 simulation seconds from the interruption. After that, selected, alerted, and coordination tracks show their last measured position as **L**. A fresh report automatically restores the live plot.
 
 Select an unowned track and choose **Acquire Track** before issuing clearances. BAY315 starts unowned in Coastal Shift. Select an adjacent track to inspect it while its controller retains clearance authority.
 

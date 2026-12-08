@@ -187,10 +187,12 @@ namespace ATC.Presentation
             filtersDirty = viewDirty = true;
         }
 
-        private SurveillanceReport? DisplayReport(Aircraft flight) =>
-            simulation.GetSurveillanceReport(flight, surveillanceMode) ??
-            simulation.GetSurveillanceReport(flight, SurveillanceMode.Fused) ??
-            simulation.GetLastSurveillanceReport(flight);
+        private bool RetainTrack(Aircraft flight) => simulation.GetSeparationStatus(flight) != SeparationStatus.Clear ||
+            flight.TrackTerminated || flight.Handoff != TrackHandoff.None || flight.PointOut != TrackPointOut.None;
+
+        private SurveillanceTrack? DisplayTrack(Aircraft flight) => flight?.IsActive == true
+            ? simulation.GetSurveillanceTrack(flight, surveillanceMode, flight.Callsign == selected || RetainTrack(flight))
+            : null;
 
         private bool UsesFallback(SurveillanceReport report) => surveillanceMode switch
         {
@@ -335,8 +337,8 @@ namespace ATC.Presentation
                 firstWarning = Math.Min(firstWarning, warning.SecondsToLoss);
             }
             foreach (Conflict conflict in simulation.Conflicts)
-                if (DisplayReport(simulation.Find(conflict.First)) is SurveillanceReport first &&
-                    DisplayReport(simulation.Find(conflict.Second)) is SurveillanceReport second)
+                if (DisplayTrack(simulation.Find(conflict.First)) is SurveillanceTrack first &&
+                    DisplayTrack(simulation.Find(conflict.Second)) is SurveillanceTrack second)
                     Line(Map(first.Position), Map(second.Position), red, 2);
             if (display.HistoryPoints > 0)
                 foreach (var target in scopeTargets) DrawTrack(target.Flight);
@@ -614,8 +616,8 @@ namespace ATC.Presentation
 
         private void DrawWarningLink(SeparationWarning warning)
         {
-            if (!(DisplayReport(simulation.Find(warning.First)) is SurveillanceReport first) ||
-                !(DisplayReport(simulation.Find(warning.Second)) is SurveillanceReport second)) return;
+            if (!(DisplayTrack(simulation.Find(warning.First)) is SurveillanceTrack first) ||
+                !(DisplayTrack(simulation.Find(warning.Second)) is SurveillanceTrack second)) return;
             Vector2 from = Map(first.Position);
             Vector2 to = Map(second.Position);
             int dashes = Mathf.Clamp(Mathf.CeilToInt(Vector2.Distance(from, to) / 14), 2, 5);
@@ -627,10 +629,12 @@ namespace ATC.Presentation
         private void DrawScopeStatus(double firstWarning)
         {
             int approachCount = 0;
+            int coastingCount = 0;
             bool hasVisibleCondition = false;
             foreach (var target in scopeTargets)
             {
                 if (target.Flight.Status == FlightStatus.Approach) approachCount++;
+                if (DisplayTrack(target.Flight).Value.State == SurveillanceTrackState.Coasting) coastingCount++;
                 if (HasSpecialCondition(target.Flight)) hasVisibleCondition = true;
             }
             Fill(LeftHud, ScopeBackground);
@@ -650,7 +654,8 @@ namespace ATC.Presentation
             DrawSensorStatus(SurveillanceSource.Adsb, "ADS-B", 476);
             string traffic = TrafficFilterActive || surveillanceMode == SurveillanceMode.Adsb || scopeTargets.Count != radarTargetCount
                 ? $"SHOWN {scopeTargets.Count:00}/{radarTargetCount:00}" : $"ACTIVE  {scopeTargets.Count:00}";
-            Text(628, 14, 208, 24, $"{traffic}    FINAL  {approachCount:00}", tagData, cyan);
+            string coasts = coastingCount > 0 ? $"   C {coastingCount:00}" : "";
+            Text(628, 14, 208, 24, $"{traffic}   FINAL {approachCount:00}{coasts}", tagData, cyan);
             int conflicts = simulation.Conflicts.Count;
             Text(628, 39, 208, 20, $"{(conflicts > 0 ? "▲ " : "")}SEP BREACHES  {conflicts:00}", tagData, conflicts > 0 ? red : muted);
             int warnings = simulation.Warnings.Count;
@@ -665,22 +670,28 @@ namespace ATC.Presentation
             Fill(new Rect(0, 701, ScopeBounds.width, 1), grid);
             Aircraft flight = simulation.Find(selected);
             string activeRunway = simulation.ActiveRunway.Designator();
-            if (flight != null && flight.IsActive && DisplayReport(flight) is SurveillanceReport report)
+            if (flight != null && flight.IsActive && DisplayTrack(flight) is SurveillanceTrack track)
             {
                 if (HasSpecialCondition(flight))
                 {
                     Fill(new Rect(260, 56, 352, 23), ScopeBackground);
                     Text(267, 57, 350, 22, SpecialConditionCaption(flight.Plan.Conditions), tagData, outboundRoute);
                 }
+                SurveillanceReport report = track.Report;
                 Position threshold = simulation.ActiveRunway.Threshold();
-                double range = threshold.DistanceTo(report.Position);
-                string bearing = range < 0.05 ? "—" : FormatBearing(Navigation.Bearing(threshold, report.Position));
+                double range = threshold.DistanceTo(track.Position);
+                string bearing = range < 0.05 ? "—" : FormatBearing(Navigation.Bearing(threshold, track.Position));
                 string source = report.Source == SurveillanceSource.Adsb ? "ADS-B" : "RADAR";
-                if (!simulation.GetSurveillanceStatus(report.Source).Online) source = $"LAST {source}";
-                else if (UsesFallback(report)) source = $"{source} FALLBACK";
                 double age = (simulation.ElapsedTicks - report.Tick) * Simulation.StepSeconds;
+                string timing = track.State switch
+                {
+                    SurveillanceTrackState.Coasting => $"COAST {source} · {Math.Ceiling(track.CoastSecondsRemaining):0}s LEFT",
+                    SurveillanceTrackState.LastKnown => $"LAST {source} {age:0.0}s",
+                    _ when UsesFallback(report) => $"{source} FALLBACK {age:0.0}s",
+                    _ => $"{source} {age:0.0}s"
+                };
                 Text(15, 702, 547, 20,
-                    $"{flight.Callsign}    RWY {activeRunway}  {bearing} / {range:0.0} NM    {report.Altitude:0} FT    {source} {age:0.0}s",
+                    $"{flight.Callsign}    RWY {activeRunway}  {bearing} / {range:0.0} NM    {report.Altitude:0} FT    {timing}",
                     tagData, amber);
                 string target = flight.DepartureGate != null
                     ? $"{(flight.OwnedByApproach && simulation.CanHandOff(flight) ? "HANDOFF READY" : flight.Status == FlightStatus.HoldingShort ? "HOLDING SHORT" : "EXIT")} · {flight.DepartureGate.Name}"
@@ -774,17 +785,14 @@ namespace ATC.Presentation
                 bool alerted = simulation.GetSeparationStatus(flight) != SeparationStatus.Clear;
                 if (flight.Status == FlightStatus.HoldingShort && !isSelected && !alerted) continue;
                 radarTargetCount++;
-                bool retainTrack = alerted || flight.TrackTerminated || flight.Handoff != TrackHandoff.None ||
-                    flight.PointOut != TrackPointOut.None;
-                SurveillanceReport? report = simulation.GetSurveillanceReport(flight, surveillanceMode);
-                if (!report.HasValue && !isSelected && !retainTrack) continue;
-                if (!((report ?? DisplayReport(flight)) is SurveillanceReport displayReport)) continue;
-                if (retainTrack || (report.HasValue && InTrafficFilter(flight, report.Value.Altitude)))
+                bool retainTrack = RetainTrack(flight);
+                if (!(simulation.GetSurveillanceTrack(flight, surveillanceMode, isSelected || retainTrack) is SurveillanceTrack track)) continue;
+                if (retainTrack || InTrafficFilter(flight, track.Report.Altitude))
                     visibleFlights.Add(flight);
                 else if (isSelected) pinned = flight;
                 else continue;
 
-                Vector2 point = Map(displayReport.Position);
+                Vector2 point = Map(track.Position);
                 tagObstacles.Add(new Rect(point.x - 13, point.y - 13, 26, 26));
             }
             foreach (Aircraft flight in visibleFlights) PlaceTag(flight);
@@ -812,7 +820,7 @@ namespace ATC.Presentation
 
         private void PlaceTag(Aircraft flight)
         {
-            Vector2 point = Map(DisplayReport(flight).Value.Position);
+            Vector2 point = Map(DisplayTrack(flight).Value.Position);
             Vector2 size = BlockSize(flight);
             bool anchored = tagOffsets.TryGetValue(flight, out var saved);
             Vector2 offset = saved.Offset;
@@ -1048,7 +1056,7 @@ namespace ATC.Presentation
         {
             Color color = TargetColor(flight);
             var trail = flight.Trail;
-            int newest = flight.LatestTrailIndexAt(DisplayReport(flight).Value.Tick);
+            int newest = flight.LatestTrailIndexAt(DisplayTrack(flight).Value.Report.Tick);
             if (newest < 0) return;
             int stride = display.HistoryStride;
             int count = Mathf.Min(display.HistoryPoints, newest / stride + 1);
@@ -1064,12 +1072,12 @@ namespace ATC.Presentation
         {
             Aircraft flight = simulation.Find(selected);
             if (flight?.IsActive != true || flight.Status == FlightStatus.HoldingShort ||
-                !(DisplayReport(flight) is SurveillanceReport report)) return;
-            Vector2 point = Map(report.Position);
+                !(DisplayTrack(flight) is SurveillanceTrack track)) return;
+            Vector2 point = Map(track.Position);
             bool showsRoute = flight.Hold != null || flight.DirectFix != null ||
                 (flight.DepartureGate != null && (flight.FollowsExitRoute || flight.Status == FlightStatus.TakingOff));
-            if (flight.IsAirborne && display.PredictionSeconds > 0 && simulation.GetSurveillanceStatus(report.Source).Online)
-                DrawPredictedTrack(flight, report, point, showsRoute);
+            if (flight.IsAirborne && display.PredictionSeconds > 0 && track.State == SurveillanceTrackState.Live)
+                DrawPredictedTrack(flight, track.Report, point, showsRoute);
             if (flight.Hold != null)
             {
                 IReadOnlyList<Position> route = flight.Hold.Waypoints;
@@ -1179,7 +1187,7 @@ namespace ATC.Presentation
             Rect body = flight.OwnedByApproach ? BlockBody(tag, leader) : tag;
             Rect bounds = selectedTag ? selectedTagBounds : tag;
             DrawTagConnection(point, bounds, leader, color, selectedTag, separation != SeparationStatus.Clear);
-            SurveillanceReport report = DisplayReport(flight).Value;
+            SurveillanceReport report = DisplayTrack(flight).Value.Report;
             double altitudeDifference = flight.TargetAltitude - report.Altitude;
             string trend = altitudeDifference > 1 ? "↑" : altitudeDifference < -1 ? "↓" : "–";
             float contentX = tag.x + 8 * textScale;
@@ -1273,12 +1281,13 @@ namespace ATC.Presentation
             }
             if (simulation.GetSeparationStatus(flight) != SeparationStatus.Clear) DrawFixSymbol(point, color, 8);
             DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
-            SurveillanceReport report = DisplayReport(flight).Value;
-            if (!simulation.GetSurveillanceStatus(report.Source).Online)
-                Text(point.x + 7, point.y - 20, 18 * textScale, 16 * textScale, "L", TextKind.TagMarker, amber);
-            else if (UsesFallback(report))
+            SurveillanceTrack track = DisplayTrack(flight).Value;
+            if (track.State != SurveillanceTrackState.Live)
                 Text(point.x + 7, point.y - 20, 18 * textScale, 16 * textScale,
-                    report.Source == SurveillanceSource.Radar ? "R" : "A", TextKind.TagMarker, outboundRoute);
+                    track.State == SurveillanceTrackState.Coasting ? "C" : "L", TextKind.TagMarker, amber);
+            else if (UsesFallback(track.Report))
+                Text(point.x + 7, point.y - 20, 18 * textScale, 16 * textScale,
+                    track.Report.Source == SurveillanceSource.Radar ? "R" : "A", TextKind.TagMarker, outboundRoute);
             if (HasSpecialCondition(flight)) DrawSpecialConditionMarker(point);
             if (simulation.IsIdentActive(flight))
             {

@@ -160,6 +160,50 @@ var checks = new (string Name, Action Run)[]
         True(sim.GetSurveillanceReport(sim.Find("ATC40"), SurveillanceMode.Radar)!.Value.Tick == 20);
         True(!sim.GetSurveillanceStatus(adsb).Online);
     }),
+    ("A 40-aircraft shift coasts from measured velocity, expires estimates and reacquires on a live report", () =>
+    {
+        var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", i == 39 ? 2 : 0, "SECTOR",
+            new Position(-24.5 + i % 8 * 7, -20 + i / 8 * 10), 90, 5500, 180, hasAdsb: i != 0));
+        var definition = new ScenarioDefinition("coasting", "Coasting", 30, arrivals);
+        var sim = definition.CreateSimulation(42);
+        var equipped = sim.Find("ATC02");
+        var radarOnly = sim.Find("ATC01");
+        sim.Advance(1);
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Radar, 30).Accepted);
+        True(sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused)!.Value.State == SurveillanceTrackState.Live);
+        True(sim.GetSurveillanceTrack(equipped, SurveillanceMode.Radar, retainTrack: true)!.Value.Report.Source == SurveillanceSource.Adsb);
+        True(sim.GetSurveillanceTrack(equipped, SurveillanceMode.Radar)!.Value.State == SurveillanceTrackState.Coasting);
+        True(sim.GetSurveillanceTrack(radarOnly, SurveillanceMode.Adsb) == null);
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Adsb, 30).Accepted);
+        SurveillanceTrack start = sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused)!.Value;
+        True(start.State == SurveillanceTrackState.Coasting && start.Report.Tick == 10);
+        True(sim.IssueVector("ATC02", 0, 5000, 160).Accepted);
+        sim.Advance(8);
+        True(sim.Aircraft.Count == 40 && sim.GetSurveillanceTrack(sim.Find("ATC40"), SurveillanceMode.Fused, true) == null);
+        SurveillanceTrack coast = sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused)!.Value;
+        Near(start.Report.Position.East + 0.4, coast.Position.East);
+        Near(start.Report.Position.North, coast.Position.North);
+        Near(7, coast.CoastSecondsRemaining);
+        True(equipped.Position.DistanceTo(coast.Position) > 0.05);
+        var replay = sim.CreateCheckpoint(42).Restore(definition, ShiftDifficulty.Standard);
+        var replayCoast = replay.GetSurveillanceTrack(replay.Find("ATC02"), SurveillanceMode.Fused)!.Value;
+        Near(coast.Position.East, replayCoast.Position.East);
+        Near(coast.CoastSecondsRemaining, replayCoast.CoastSecondsRemaining);
+
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Radar, 30).Accepted);
+        sim.Advance(7);
+        True(sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused) == null);
+        True(sim.GetSurveillanceTrack(radarOnly, SurveillanceMode.Fused) == null);
+        var last = sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused, true)!.Value;
+        True(last.State == SurveillanceTrackState.LastKnown && last.Position.Equals(start.Report.Position));
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Adsb, 0).Accepted);
+        var acquired = sim.GetSurveillanceTrack(equipped, SurveillanceMode.Fused)!.Value;
+        True(acquired.State == SurveillanceTrackState.Live && acquired.Report.Tick == sim.ElapsedTicks);
+        Near(equipped.Position.East, acquired.Position.East);
+        True(sim.GetSurveillanceTrack(radarOnly, SurveillanceMode.Fused) == null);
+        True(sim.SetSurveillanceOutage(SurveillanceSource.Radar, 0).Accepted);
+        True(sim.GetSurveillanceTrack(radarOnly, SurveillanceMode.Fused)!.Value.State == SurveillanceTrackState.Live);
+    }),
     ("Special conditions coexist, survive checkpoint replay and can be cleared", () =>
     {
         var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", 0, "SECTOR",

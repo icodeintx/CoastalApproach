@@ -4,6 +4,24 @@ namespace ATC.Core
 {
     public enum SurveillanceMode { Fused, Radar, Adsb }
     public enum SurveillanceSource { Radar, Adsb }
+    public enum SurveillanceTrackState { Live, Coasting, LastKnown }
+
+    public readonly struct SurveillanceTrack
+    {
+        public SurveillanceReport Report { get; }
+        public SurveillanceTrackState State { get; }
+        public Position Position { get; }
+        public double CoastSecondsRemaining { get; }
+
+        internal SurveillanceTrack(SurveillanceReport report, SurveillanceTrackState state, Position position,
+            double coastSecondsRemaining = 0)
+        {
+            Report = report;
+            State = state;
+            Position = position;
+            CoastSecondsRemaining = coastSecondsRemaining;
+        }
+    }
 
     public readonly struct SurveillanceStatus
     {
@@ -49,6 +67,7 @@ namespace ATC.Core
         public const double RadarSweepSeconds = 4.8;
         public const double AdsbUpdateSeconds = 1;
         public const int MaximumSensorOutageSeconds = 300;
+        public const int MaximumTrackCoastSeconds = 15;
         private readonly SensorSchedule radarSensor = new SensorSchedule(RadarSweepSeconds);
         private readonly SensorSchedule adsbSensor = new SensorSchedule(AdsbUpdateSeconds);
 
@@ -68,6 +87,34 @@ namespace ATC.Core
 
         public SurveillanceReport? GetLastSurveillanceReport(Aircraft flight) =>
             flight?.IsActive == true ? Newest(flight.RadarReport, flight.AdsbReport) : null;
+
+        public SurveillanceTrack? GetSurveillanceTrack(Aircraft flight, SurveillanceMode mode, bool retainTrack = false)
+        {
+            if (flight?.IsActive != true) return null;
+            SurveillanceReport? live = GetSurveillanceReport(flight, mode);
+            if (!live.HasValue && retainTrack && mode != SurveillanceMode.Fused)
+                live = GetSurveillanceReport(flight, SurveillanceMode.Fused);
+            if (live is SurveillanceReport current)
+                return new SurveillanceTrack(current, SurveillanceTrackState.Live, current.Position);
+
+            SurveillanceReport? last = retainTrack ? GetLastSurveillanceReport(flight) : mode switch
+            {
+                SurveillanceMode.Radar => flight.RadarReport,
+                SurveillanceMode.Adsb => flight.AdsbReport,
+                _ => GetLastSurveillanceReport(flight)
+            };
+            if (!(last is SurveillanceReport report)) return null;
+
+            SensorSchedule sensor = GetSensor(report.Source);
+            long coastTicksRemaining = sensor.OutageStarted + ToTicks(MaximumTrackCoastSeconds) - ticks;
+            if (sensor.OutageEnds != 0 && coastTicksRemaining > 0)
+            {
+                double reportAge = (ticks - report.Tick) * StepSeconds;
+                Position estimate = Navigation.AdvanceWithVelocity(report.Position, report.GroundVelocity, reportAge);
+                return new SurveillanceTrack(report, SurveillanceTrackState.Coasting, estimate, coastTicksRemaining * StepSeconds);
+            }
+            return retainTrack ? new SurveillanceTrack(report, SurveillanceTrackState.LastKnown, report.Position) : (SurveillanceTrack?)null;
+        }
 
         private static SurveillanceReport? Newest(SurveillanceReport? radar, SurveillanceReport? adsb) =>
             adsb.HasValue && (!radar.HasValue || adsb.Value.Tick >= radar.Value.Tick) ? adsb : radar;
@@ -96,6 +143,7 @@ namespace ATC.Core
             SensorSchedule sensor = GetSensor(source);
             if (seconds == 0 && sensor.OutageEnds == 0) return Result(true, $"{SensorName(source)} is already online.");
 
+            if (sensor.OutageEnds == 0) sensor.OutageStarted = ticks;
             sensor.OutageEnds = seconds == 0 ? 0 : ticks + ToTicks(seconds);
             sensor.NextReport = seconds == 0 ? ticks + sensor.IntervalTicks : sensor.OutageEnds;
             if (seconds == 0)
@@ -144,6 +192,7 @@ namespace ATC.Core
             public int IntervalTicks { get; private set; }
             public long NextReport { get; set; }
             public long OutageEnds { get; set; }
+            public long OutageStarted { get; set; }
 
             public SensorSchedule(double intervalSeconds) => SetInterval(intervalSeconds, 0);
 
