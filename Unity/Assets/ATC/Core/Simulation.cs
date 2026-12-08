@@ -170,6 +170,7 @@ namespace ATC.Core
             {
                 flight.SetWind(Wind);
                 InitializeBeacon(flight);
+                UpdateSurveillance(flight, true, true);
             }
             Log("Sector open. Select an aircraft and issue a clearance.");
             UpdateRunwayClosure();
@@ -221,7 +222,7 @@ namespace ATC.Core
                 new Aircraft("LONE42", new Position(Between(10, 18), Between(11, 19)), 225, 7000, 230,
                     owner: TrackOwner.Adjacent),
                 new Aircraft("COAST7", new Position(Between(-24, -16), Between(0, 8)), 90, 6000, 210,
-                    owner: TrackOwner.Departure),
+                    owner: TrackOwner.Departure, hasAdsb: false),
                 new Aircraft("BAY315", new Position(Between(-16, -8), Between(19, 27)), 155, 9000, 240,
                     owner: TrackOwner.Unowned)
             });
@@ -549,6 +550,8 @@ namespace ATC.Core
                 accumulator = Math.Max(0, accumulator - StepSeconds);
                 ticks++;
                 UpdateRunwayClosure();
+                bool radarSweep = ticks % RadarSweepTicks == 0;
+                bool adsbUpdate = ticks % AdsbUpdateTicks == 0;
                 foreach (Aircraft flight in aircraft)
                 {
                     bool active = flight.IsActive;
@@ -563,7 +566,8 @@ namespace ATC.Core
                     ApproachFix fix = flight.DirectFix;
                     bool wasGoingAround = flight.Status == FlightStatus.GoAround;
                     bool wasEstablishedInHold = flight.EstablishedInHold;
-                    ApproachOutcome outcome = flight.Tick(StepSeconds);
+                    ApproachOutcome outcome = flight.Tick(StepSeconds, ticks);
+                    if ((radarSweep || adsbUpdate) && flight.IsActive) UpdateSurveillance(flight, radarSweep, adsbUpdate);
                     if (!wasEstablishedInHold && flight.EstablishedInHold)
                         Log($"{flight.Callsign} established in the {flight.Hold.Name} hold.");
                     if (rolling && flight.Status == FlightStatus.Departure)
@@ -674,6 +678,7 @@ namespace ATC.Core
 
                 entry.Flight.CheckInSeconds = ElapsedSeconds;
                 InitializeBeacon(entry.Flight);
+                UpdateSurveillance(entry.Flight, true, true);
                 aircraft.Add(entry.Flight);
                 pending.RemoveAt(i);
                 Log($"{entry.Flight.Callsign} checked in via {entry.Gate} at {entry.Flight.Altitude:0} ft.");
@@ -690,6 +695,7 @@ namespace ATC.Core
                 entry.Flight.CheckInSeconds = ElapsedSeconds;
                 entry.Flight.SetHoldingRunway(ActiveRunway);
                 InitializeBeacon(entry.Flight);
+                UpdateSurveillance(entry.Flight, true, true);
                 aircraft.Add(entry.Flight);
                 Log($"{entry.Flight.Callsign} holding short RWY{ActiveRunway.Designator()} for {entry.Gate}.");
             }

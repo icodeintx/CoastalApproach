@@ -56,6 +56,10 @@ namespace ATC.Core
         public bool IsActive => IsAirborne || Status == FlightStatus.HoldingShort || Status == FlightStatus.TakingOff;
         public bool CanVector => IsAirborne && (DepartureGate == null || InitialClimbComplete);
         public IReadOnlyList<Position> Trail { get; }
+        public long LastTrailTick { get; private set; }
+        public bool HasAdsb { get; }
+        internal SurveillanceReport RadarReport { get; set; }
+        internal SurveillanceReport? AdsbReport { get; set; }
         public FlightPlan Plan { get; internal set; }
         public bool HasFlightPlan => Plan != null;
         public TrackOwner Owner { get; internal set; }
@@ -76,20 +80,21 @@ namespace ATC.Core
         private double trailElapsed;
 
         public Aircraft(string callsign, Position position, double heading, double altitude, double speed,
-            AircraftPerformance performance = null, bool hasFlightPlan = true, TrackOwner owner = TrackOwner.Approach)
-            : this(callsign, position, heading, altitude, speed, performance, null, hasFlightPlan)
+            AircraftPerformance performance = null, bool hasFlightPlan = true, TrackOwner owner = TrackOwner.Approach,
+            bool hasAdsb = true)
+            : this(callsign, position, heading, altitude, speed, performance, null, hasFlightPlan, hasAdsb)
         {
             if (!Enum.IsDefined(typeof(TrackOwner), owner)) throw new ArgumentOutOfRangeException(nameof(owner));
             Owner = owner;
         }
 
         internal Aircraft(string callsign, ExitGate gate, AircraftPerformance performance)
-            : this(callsign, new Position(-0.75, 0), 180, 0, 0, performance, gate, true)
+            : this(callsign, new Position(-0.75, 0), 180, 0, 0, performance, gate, true, true)
         {
         }
 
         private Aircraft(string callsign, Position position, double heading, double altitude, double speed,
-            AircraftPerformance performance, ExitGate gate, bool hasFlightPlan)
+            AircraftPerformance performance, ExitGate gate, bool hasFlightPlan, bool hasAdsb)
         {
             if (string.IsNullOrWhiteSpace(callsign)) throw new ArgumentException("Callsign required.", nameof(callsign));
             if (!Navigation.IsFinite(position.East) || !Navigation.IsFinite(position.North) ||
@@ -99,6 +104,7 @@ namespace ATC.Core
             Callsign = callsign; Position = position;
             Performance = performance ?? AircraftPerformance.Medium;
             Plan = hasFlightPlan ? FlightPlan.FiledWithoutDetails : null;
+            HasAdsb = hasAdsb;
             DepartureGate = gate;
             Heading = TargetHeading = Navigation.Normalize(heading);
             Altitude = TargetAltitude = altitude;
@@ -238,7 +244,7 @@ namespace ATC.Core
             return 0;
         }
 
-        internal ApproachOutcome Tick(double seconds)
+        internal ApproachOutcome Tick(double seconds, long tick)
         {
             if (!IsActive || Status == FlightStatus.HoldingShort) return ApproachOutcome.Continuing;
             if (Status == FlightStatus.TakingOff)
@@ -292,6 +298,7 @@ namespace ATC.Core
             if (trailElapsed >= 5)
             {
                 trailElapsed -= 5; trail.Add(Position);
+                LastTrailTick = tick;
                 if (trail.Count > 12) trail.RemoveAt(0);
             }
             if (!Simulation.IsInSector(Position))

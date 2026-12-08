@@ -34,6 +34,8 @@ namespace ATC.Presentation
         private ScrollView stripList;
         private VisualElement activeStrips, completedStrips;
         private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
+        private Button surveillanceButton;
+        private SurveillanceMode surveillanceMode;
         private Button resumeDepartureButton, runwayChangeButton;
         private Button releaseHoldButton;
         private readonly Button[] holdButtons = new Button[HoldingPattern.Published.Count];
@@ -259,7 +261,9 @@ namespace ATC.Presentation
                 log.Add(entry);
                 logLines[i] = entry;
             }
-            AddLabel(game, "Scroll to zoom  ·  Right-drag or arrow keys to pan  ·  N next aircraft  ·  H help", 24, 861, 1388, 31, 14, Muted);
+            AddLabel(game, "Scroll to zoom  ·  Right-drag to pan  ·  N next aircraft  ·  H help", 24, 861, 445, 31, 13, Muted);
+            surveillanceButton = AddButton(game, "SOURCE · FUSED", 480, 861, 134, 31, CycleSurveillanceMode, 12);
+            surveillanceButton.tooltip = "Cycle fused, radar, and ADS-B. Fused plots the newest report from either source.";
         }
 
         private void BuildOverlay()
@@ -967,6 +971,29 @@ namespace ATC.Presentation
         }
 
         private void CycleTime() => timeScale = timeScale == 4 ? 1 : timeScale * 2;
+
+        private void CycleSurveillanceMode()
+        {
+            surveillanceMode = surveillanceMode switch
+            {
+                SurveillanceMode.Fused => SurveillanceMode.Radar,
+                SurveillanceMode.Radar => SurveillanceMode.Adsb,
+                _ => SurveillanceMode.Fused
+            };
+            scope.SetSurveillanceMode(surveillanceMode);
+            surveillanceButton.text = surveillanceMode switch
+            {
+                SurveillanceMode.Radar => "SOURCE · RADAR",
+                SurveillanceMode.Adsb => "SOURCE · ADS-B",
+                _ => "SOURCE · FUSED"
+            };
+            surveillanceButton.tooltip = surveillanceMode switch
+            {
+                SurveillanceMode.Radar => "Radar sweeps every 4.8 seconds. Click for ADS-B.",
+                SurveillanceMode.Adsb => "ADS-B updates every second. R marks a radar fallback. Click for fused.",
+                _ => "Fused plots the newest report from either source. Click for radar."
+            };
+        }
 
         private void ToggleHelp()
         {

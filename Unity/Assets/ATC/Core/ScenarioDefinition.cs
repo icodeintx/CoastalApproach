@@ -85,7 +85,8 @@ namespace ATC.Core
                     ? 0 : (random.NextDouble() * 2 - 1) * entry.JitterNm;
                 var position = new Position(entry.Position.East + Offset(), entry.Position.North + Offset());
                 var flight = new Aircraft(entry.Callsign, position, entry.Heading, entry.Altitude, entry.Speed,
-                    entry.Performance, entry.HasFlightPlan, entry.InboundHandoff ? TrackOwner.Adjacent : TrackOwner.Approach);
+                    entry.Performance, entry.HasFlightPlan, entry.InboundHandoff ? TrackOwner.Adjacent : TrackOwner.Approach,
+                    entry.HasAdsb);
                 flight.SetWind(wind);
                 return new ScheduledEntry(flight, ScaleEntryTime(entry.AtSeconds, difficulty), entry.Gate);
             }).ToArray();
@@ -139,10 +140,11 @@ namespace ATC.Core
         public AircraftPerformance Performance { get; }
         public bool HasFlightPlan { get; }
         public bool InboundHandoff { get; }
+        public bool HasAdsb { get; }
 
         public ScenarioArrival(string callsign, int atSeconds, string gate, Position position, double heading,
             double altitude, double speed, double jitterNm = 0, AircraftPerformance performance = null, bool hasFlightPlan = true,
-            bool inboundHandoff = false)
+            bool inboundHandoff = false, bool hasAdsb = true)
         {
             string description = string.IsNullOrWhiteSpace(callsign) ? "Arrival" : callsign.Trim();
             if (string.IsNullOrWhiteSpace(callsign) || description.Length > 12)
@@ -169,6 +171,7 @@ namespace ATC.Core
             Performance = performance ?? AircraftPerformance.Medium;
             HasFlightPlan = hasFlightPlan;
             InboundHandoff = inboundHandoff;
+            HasAdsb = hasAdsb;
         }
 
         private static bool InRange(double value, double min, double max) => value >= min && value <= max;

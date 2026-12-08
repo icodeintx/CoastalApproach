@@ -85,6 +85,34 @@ var checks = new (string Name, Action Run)[]
         True(restored.Plan.Destination == "KSEA" && restored.Plan.RequestedAltitude == 7200 &&
             restored.FlightPlanMatched && restored.AssignedBeaconCode == assigned && restored.DirectFix.Name == "HARBX");
     }),
+    ("Surveillance reports sample independently and fusion uses the freshest report across 40 tracks", () =>
+    {
+        var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", 0, "SECTOR",
+            new Position(-24.47 + i % 8 * 7, -20 + i / 8 * 10), 90, 5500, 180, hasAdsb: i % 8 != 0));
+        var sim = new ScenarioDefinition("surveillance", "Surveillance", 30, arrivals).CreateSimulation(42);
+        var equipped = sim.Find("ATC02");
+        var radarOnly = sim.Find("ATC01");
+        var firstRadar = sim.GetSurveillanceReport(equipped, SurveillanceMode.Radar)!.Value;
+        Near(-17.45, firstRadar.Position.East);
+        Near(equipped.Position.East, sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused)!.Value.Position.East);
+        True(sim.Aircraft.Count(item => sim.GetSurveillanceReport(item, SurveillanceMode.Radar).HasValue) == 40);
+        True(sim.Aircraft.Count(item => sim.GetSurveillanceReport(item, SurveillanceMode.Adsb).HasValue) == 35);
+        True(sim.GetSurveillanceReport(radarOnly, SurveillanceMode.Fused)!.Value.Source == SurveillanceSource.Radar);
+
+        sim.Advance(Simulation.AdsbUpdateSeconds);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Radar)!.Value.Tick == 0);
+        var adsb = sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused)!.Value;
+        True(adsb.Source == SurveillanceSource.Adsb && adsb.Tick == sim.ElapsedTicks && adsb.Position.East > firstRadar.Position.East);
+        sim.Advance(Simulation.RadarSweepSeconds - Simulation.AdsbUpdateSeconds);
+        var sweep = sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused)!.Value;
+        True(sweep.Source == SurveillanceSource.Radar && sweep.Tick == sim.ElapsedTicks);
+        sim.Advance(0.2);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Fused)!.Value.Source == SurveillanceSource.Adsb);
+        True(sim.GetSurveillanceReport(radarOnly, SurveillanceMode.Adsb) == null);
+        sim.Paused = true;
+        sim.Advance(5);
+        True(sim.GetSurveillanceReport(equipped, SurveillanceMode.Radar)!.Value.Tick == sweep.Tick);
+    }),
     ("Special conditions coexist, survive checkpoint replay and can be cleared", () =>
     {
         var arrivals = Enumerable.Range(0, 40).Select(i => new ScenarioArrival($"ATC{i + 1:00}", 0, "SECTOR",
