@@ -42,6 +42,8 @@ A white **ARV** and cross mark an arrival whose ground track lines up with the o
 
 Select an alerted aircraft and click **ACK ALERTS** above the event log. A check mark appears beside each acknowledged alert, and the alert keeps its radar color and stays visible until the underlying condition clears. Acknowledgment applies to both aircraft in a traffic alert. A new alert or a warning that escalates to a breach requires a fresh acknowledgment. Acknowledgments apply to the current session.
 
+Separation breaches draw above other alerts. Unacknowledged alerts use stronger outlines and symbols. Acknowledged alerts keep their colors and check marks, with quieter outlines.
+
 Approach-owned tracks use full data blocks with callsign, altitude in hundreds of feet, altitude trend, ground track, ground speed, and clearance status. Limited blocks show callsign, altitude, and trend. All blocks show their owner as **APP** (Approach), **TWR** (Tower), **DEP** (Departure), **ADJ** (Adjacent), or **UN** (unowned), alongside any separation alerts.
 
 Select an active track and use **File Plan** or **Edit Plan** to enter the origin, destination, route, and requested altitude. Plans on tracks owned by other controllers are available under **View Plan**. If the flight has no assigned discrete beacon code, filing assigns one and the track matches after its simulated reply. Use the clearance panel for tactical routing and altitude changes. Filed details are included in saved scheduled shifts.

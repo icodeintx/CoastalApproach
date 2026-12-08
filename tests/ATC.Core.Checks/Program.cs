@@ -590,6 +590,7 @@ var checks = new (string Name, Action Run)[]
         True(!sim.AcknowledgeRadarAlerts("LEFT").Accepted && sim.StateRevision == revision + 1);
         True(sim.GetRadarAlerts(left) == leftAlerts && sim.GetAcknowledgedRadarAlerts(left) == leftAlerts);
         True(sim.GetAcknowledgedRadarAlerts(right) == RadarAlert.Traffic && sim.Warnings.Count == 1 && sim.Score == 0);
+        True(sim.IsTrafficAlertAcknowledged(right, left, SeparationStatus.Warning));
         True(sim.AcknowledgeRadarAlerts("RIDGE").Accepted && sim.GetAcknowledgedRadarAlerts(ridge) == RadarAlert.Terrain);
         True(sim.AcknowledgeRadarAlerts("RWY").Accepted && sim.GetAcknowledgedRadarAlerts(runway) == RadarAlert.RunwayVerification);
         True(sim.ChangeRunway(RunwayEnd.Runway36).Accepted && sim.GetRadarAlerts(runway) == RadarAlert.None);
@@ -602,7 +603,9 @@ var checks = new (string Name, Action Run)[]
         True(sim.GetRadarAlerts(left) == RadarAlert.Traffic && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);
         True(sim.GetRadarAlerts(ridge) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(ridge) == RadarAlert.None);
         True(sim.GetSeparationStatus(left) == SeparationStatus.Breach && sim.Conflicts.Count == 1);
+        True(!sim.IsTrafficAlertAcknowledged(left, right, SeparationStatus.Breach));
         True(sim.AcknowledgeRadarAlerts("RIGHT").Accepted && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.Traffic);
+        True(sim.IsTrafficAlertAcknowledged(left, right, SeparationStatus.Breach));
         True(sim.Conflicts.Count == 1 && sim.Score == -Simulation.SeparationPenalty);
         sim.Advance(50);
         True(sim.GetRadarAlerts(left) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);

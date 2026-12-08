@@ -41,6 +41,7 @@ namespace ATC.Presentation
         private readonly Color airfieldFill = new Color(0.14f, 0.27f, 0.28f, 0.55f);
         private readonly List<(Aircraft Flight, Vector2 Point, Rect Tag, Vector2 Leader)> scopeTargets
             = new List<(Aircraft, Vector2, Rect, Vector2)>();
+        private readonly List<AlertDisplayPriority> targetPriorities = new List<AlertDisplayPriority>();
         private readonly List<int> newTags = new List<int>();
         private readonly List<Rect> tagObstacles = new List<Rect>(80);
         private readonly List<Rect> runwayVerificationMarkers = new List<Rect>();
@@ -116,7 +117,8 @@ namespace ATC.Presentation
         private Rect selectedTagBounds;
         private int dragPointer = -1, labelCount;
         public long TargetLayoutRevision { get; private set; }
-        private enum TextKind { Heading, Data, TagTitle, TagMarker, Map, Bearing }
+        private enum TextKind { Heading, Data, TagTitle, TagMarker, AlertMarker, Map, Bearing }
+        private enum AlertDisplayPriority { Normal, Acknowledged, Unacknowledged, AcknowledgedBreach, UnacknowledgedBreach }
         private const TextKind headingStyle = TextKind.Heading, tagData = TextKind.Data,
             tagTitle = TextKind.TagTitle, mapLabel = TextKind.Map, bearingStyle = TextKind.Bearing;
 
@@ -249,10 +251,7 @@ namespace ATC.Presentation
                 bool isSelected = target.Flight.Callsign == selected;
                 Rect bounds = isSelected ? selectedTagBounds : target.Tag;
                 if (!bounds.Contains(point)) continue;
-                int candidate = 16 * (int)simulation.GetSeparationStatus(target.Flight) +
-                    (simulation.GetRunwayVerificationAlert(target.Flight).HasValue ? 8 : 0) +
-                    (simulation.GetTerrainAlert(target.Flight).HasValue ? 4 : 0) +
-                    (simulation.GetLowAltitudeAlertFloor(target.Flight).HasValue ? 2 : 0) + (isSelected ? 1 : 0);
+                int candidate = 2 * (int)DisplayPriority(target.Flight) + (isSelected ? 1 : 0);
                 if (candidate <= priority) continue;
                 priority = candidate;
                 tag = target.Flight;
@@ -348,14 +347,11 @@ namespace ATC.Presentation
                 firstWarning = Math.Min(firstWarning, warning.SecondsToLoss);
             }
             foreach (Conflict conflict in simulation.Conflicts)
-                if (DisplayTrack(simulation.Find(conflict.First)) is SurveillanceTrack first &&
-                    DisplayTrack(simulation.Find(conflict.Second)) is SurveillanceTrack second)
-                    Line(Map(first.Position), Map(second.Position), red, 2);
+                DrawBreachLink(conflict);
             if (display.HistoryPoints > 0)
                 foreach (var target in scopeTargets) DrawTrack(target.Flight);
             DrawSelectedRoute();
-            DrawTags();
-            foreach (var target in scopeTargets) DrawTargetSymbol(target.Flight, target.Point);
+            DrawPrioritizedTargets();
             DrawScopeStatus(firstWarning);
             for (int i = labelCount; i < labels.Count; i++) labels[i].style.display = DisplayStyle.None;
             MarkDirtyRepaint();
@@ -397,13 +393,14 @@ namespace ATC.Presentation
                     return;
                 }
             }
-            if (hits.Count == 0)
+            bool hitTags = hits.Count == 0;
+            if (hitTags)
                 foreach (var target in scopeTargets)
                     if ((target.Flight.Callsign == selected ? selectedTagBounds : target.Tag).Contains(point))
                         hits.Add(target.Flight);
             if (hits.Count == 0) return;
             int index = hits.FindIndex(flight => flight.Callsign == selected);
-            select(hits[(index + 1) % hits.Count]);
+            select(hitTags && index < 0 && hits.Count > 1 ? InspectionTarget(point) : hits[(index + 1) % hits.Count]);
             input.StopPropagation();
         }
 
@@ -611,7 +608,7 @@ namespace ATC.Presentation
                 Line(Map(path[i - 1]), Map(path[i]), color);
         }
 
-        private void DrawFixSymbol(Vector2 point, Color color, float radius = 4, bool dashed = false)
+        private void DrawFixSymbol(Vector2 point, Color color, float radius = 4, bool dashed = false, float width = 1)
         {
             Vector2 north = point + Vector2.up * radius;
             Vector2 east = point + Vector2.right * radius;
@@ -624,8 +621,8 @@ namespace ATC.Presentation
 
             void DrawEdge(Vector2 from, Vector2 to)
             {
-                if (dashed) Line(Vector2.Lerp(from, to, 0.24f), Vector2.Lerp(from, to, 0.76f), color, 1.5f);
-                else Line(from, to, color);
+                if (dashed) Line(Vector2.Lerp(from, to, 0.24f), Vector2.Lerp(from, to, 0.76f), color, width);
+                else Line(from, to, color, width);
             }
         }
 
@@ -633,14 +630,27 @@ namespace ATC.Presentation
 
         private void DrawWarningLink(SeparationWarning warning)
         {
-            if (!(DisplayTrack(simulation.Find(warning.First)) is SurveillanceTrack first) ||
-                !(DisplayTrack(simulation.Find(warning.Second)) is SurveillanceTrack second)) return;
+            Aircraft firstFlight = simulation.Find(warning.First), secondFlight = simulation.Find(warning.Second);
+            if (!(DisplayTrack(firstFlight) is SurveillanceTrack first) ||
+                !(DisplayTrack(secondFlight) is SurveillanceTrack second)) return;
+            bool acknowledged = simulation.IsTrafficAlertAcknowledged(firstFlight, secondFlight, SeparationStatus.Warning);
+            Color color = acknowledged ? Color.Lerp(ScopeBackground, yellow, 0.65f) : yellow;
             Vector2 from = Map(first.Position);
             Vector2 to = Map(second.Position);
             int dashes = Mathf.Clamp(Mathf.CeilToInt(Vector2.Distance(from, to) / 14), 2, 5);
             for (int i = 0; i < dashes; i++)
                 Line(Vector2.Lerp(from, to, (i + 0.2f) / dashes),
-                    Vector2.Lerp(from, to, (i + 0.75f) / dashes), yellow, 1.5f);
+                    Vector2.Lerp(from, to, (i + 0.75f) / dashes), color, acknowledged ? 1.2f : 1.9f);
+        }
+
+        private void DrawBreachLink(Conflict conflict)
+        {
+            Aircraft firstFlight = simulation.Find(conflict.First), secondFlight = simulation.Find(conflict.Second);
+            if (!(DisplayTrack(firstFlight) is SurveillanceTrack first) ||
+                !(DisplayTrack(secondFlight) is SurveillanceTrack second)) return;
+            bool acknowledged = simulation.IsTrafficAlertAcknowledged(firstFlight, secondFlight, SeparationStatus.Breach);
+            Line(Map(first.Position), Map(second.Position), acknowledged ? Color.Lerp(ScopeBackground, red, 0.75f) : red,
+                acknowledged ? 1.7f : 2.5f);
         }
 
         private void DrawScopeStatus(double firstWarning)
@@ -1186,26 +1196,46 @@ namespace ATC.Presentation
                 Line(from + direction * offset, from + direction * Mathf.Min(offset + 7, length), color, 1.4f);
         }
 
-        private void DrawTags()
+        private AlertDisplayPriority DisplayPriority(Aircraft flight)
         {
+            RadarAlert active = simulation.GetRadarAlerts(flight);
+            if (active == RadarAlert.None) return AlertDisplayPriority.Normal;
+            bool hasUnacknowledged = active != simulation.GetAcknowledgedRadarAlerts(flight);
+            if (simulation.GetSeparationStatus(flight) == SeparationStatus.Breach)
+                return hasUnacknowledged ? AlertDisplayPriority.UnacknowledgedBreach : AlertDisplayPriority.AcknowledgedBreach;
+            return hasUnacknowledged ? AlertDisplayPriority.Unacknowledged : AlertDisplayPriority.Acknowledged;
+        }
+
+        private void DrawPrioritizedTargets()
+        {
+            targetPriorities.Clear();
+            foreach (var target in scopeTargets) targetPriorities.Add(DisplayPriority(target.Flight));
+
             int selectedIndex = -1;
-            for (int pass = (int)SeparationStatus.Clear; pass <= (int)SeparationStatus.Breach; pass++)
+            for (var priority = AlertDisplayPriority.Normal; priority <= AlertDisplayPriority.UnacknowledgedBreach; priority++)
             {
-                var layer = (SeparationStatus)pass;
                 for (int i = scopeTargets.Count - 1; i >= 0; i--)
                 {
+                    if (targetPriorities[i] != priority) continue;
                     var target = scopeTargets[i];
-                    if (simulation.GetSeparationStatus(target.Flight) != layer) continue;
                     if (target.Flight.Callsign == selected)
                         selectedIndex = i;
                     else
-                        DrawTag(target.Flight, target.Point, target.Tag, target.Leader, layer, false);
+                        DrawTag(target.Flight, target.Point, target.Tag, target.Leader, priority, false);
                 }
                 if (selectedIndex < 0) continue;
                 var selectedTarget = scopeTargets[selectedIndex];
-                DrawTag(selectedTarget.Flight, selectedTarget.Point, selectedTarget.Tag, selectedTarget.Leader, layer, true);
+                DrawTag(selectedTarget.Flight, selectedTarget.Point, selectedTarget.Tag, selectedTarget.Leader, priority, true);
                 selectedIndex = -1;
             }
+
+            for (var priority = AlertDisplayPriority.Normal; priority <= AlertDisplayPriority.UnacknowledgedBreach; priority++)
+                for (int i = scopeTargets.Count - 1; i >= 0; i--)
+                    if (targetPriorities[i] == priority)
+                    {
+                        var target = scopeTargets[i];
+                        DrawTargetSymbol(target.Flight, target.Point);
+                    }
         }
 
         private Rect BlockBody(Rect tag, Vector2 leader)
@@ -1215,12 +1245,21 @@ namespace ATC.Presentation
             return new Rect(tag.x, y, tag.width, height);
         }
 
-        private void DrawTag(Aircraft flight, Vector2 point, Rect tag, Vector2 leader, SeparationStatus separation, bool selectedTag)
+        private void DrawTag(Aircraft flight, Vector2 point, Rect tag, Vector2 leader, AlertDisplayPriority priority, bool selectedTag)
         {
             Color color = TargetColor(flight);
+            SeparationStatus separation = simulation.GetSeparationStatus(flight);
             Rect body = flight.OwnedByApproach ? BlockBody(tag, leader) : tag;
             Rect bounds = selectedTag ? selectedTagBounds : tag;
-            DrawTagConnection(point, bounds, leader, color, selectedTag, separation != SeparationStatus.Clear);
+            Color frame = color;
+            if (separation == SeparationStatus.Clear && priority == AlertDisplayPriority.Unacknowledged)
+            {
+                RadarAlert unacknowledged = simulation.GetRadarAlerts(flight) & ~simulation.GetAcknowledgedRadarAlerts(flight);
+                if ((unacknowledged & RadarAlert.RunwayVerification) != 0) frame = RunwayVerificationColor;
+                else if ((unacknowledged & RadarAlert.Terrain) != 0) frame = TerrainAlertColor;
+                else if ((unacknowledged & RadarAlert.LowAltitude) != 0) frame = LowAltitudeColor;
+            }
+            DrawTagConnection(point, bounds, leader, frame, selectedTag, priority);
             SurveillanceReport report = DisplayTrack(flight).Value.Report;
             double altitudeDifference = flight.TargetAltitude - report.Altitude;
             string trend = altitudeDifference > 1 ? "↑" : altitudeDifference < -1 ? "↓" : "–";
@@ -1290,15 +1329,36 @@ namespace ATC.Presentation
             _ => "UN"
         };
 
-        private void DrawTagConnection(Vector2 point, Rect tag, Vector2 anchor, Color color, bool selectedTag, bool alert)
+        private void DrawTagConnection(Vector2 point, Rect tag, Vector2 anchor, Color color, bool selectedTag, AlertDisplayPriority priority)
         {
-            Color leader = new Color(color.r, color.g, color.b, selectedTag ? 1f : 0.65f);
-            float stroke = selectedTag ? 1.9f : 1.2f;
+            float emphasis = priority switch
+            {
+                AlertDisplayPriority.UnacknowledgedBreach => 1f,
+                AlertDisplayPriority.AcknowledgedBreach => 0.78f,
+                AlertDisplayPriority.Unacknowledged => 0.73f,
+                AlertDisplayPriority.Acknowledged => 0.46f,
+                _ => 0.36f
+            };
+            float stroke = priority switch
+            {
+                AlertDisplayPriority.UnacknowledgedBreach => 2.6f,
+                AlertDisplayPriority.AcknowledgedBreach or AlertDisplayPriority.Unacknowledged => 1.8f,
+                _ => 1.2f
+            };
+            if (selectedTag)
+            {
+                emphasis = Mathf.Max(emphasis, 0.9f);
+                stroke = Mathf.Max(stroke, 1.9f);
+            }
+            Color leader = new Color(color.r, color.g, color.b, Mathf.Max(0.6f, emphasis));
+            float inset = priority == AlertDisplayPriority.UnacknowledgedBreach ? 1.8f : 1f;
+            Color fill = new Color(0.033f, 0.077f, 0.088f);
+            if (priority == AlertDisplayPriority.UnacknowledgedBreach) fill = Color.Lerp(fill, color, 0.13f);
 
             Line(point, anchor, ScopeBackground, stroke + 2);
             Line(point, anchor, leader, stroke);
-            Fill(tag, Color.Lerp(ScopeBackground, color, selectedTag || alert ? 0.85f : 0.36f));
-            Fill(new Rect(tag.x + 1, tag.y + 1, tag.width - 2, tag.height - 2), new Color(0.033f, 0.077f, 0.088f));
+            Fill(tag, Color.Lerp(ScopeBackground, color, emphasis));
+            Fill(new Rect(tag.x + inset, tag.y + inset, tag.width - 2 * inset, tag.height - 2 * inset), fill);
 
             Vector2 edge = (anchor.x == tag.xMin || anchor.x == tag.xMax ? Vector2.up : Vector2.right) * 8;
             Line(anchor - edge, anchor + edge, leader, 2);
@@ -1316,10 +1376,15 @@ namespace ATC.Presentation
                 Line(right + Vector2.up * 6, right + Vector2.down * 6, cyan, 2);
             }
             SeparationStatus separation = simulation.GetSeparationStatus(flight);
-            if (separation != SeparationStatus.Clear)
-                DrawFixSymbol(point, color, 8, dashed: separation == SeparationStatus.Warning);
-            DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
             RadarAlert acknowledged = simulation.GetAcknowledgedRadarAlerts(flight);
+            if (separation != SeparationStatus.Clear)
+            {
+                bool trafficAcknowledged = (acknowledged & RadarAlert.Traffic) != 0;
+                float width = separation == SeparationStatus.Breach ? (trafficAcknowledged ? 1.6f : 2.2f) :
+                    (trafficAcknowledged ? 1.1f : 1.8f);
+                DrawFixSymbol(point, color, 8, dashed: separation == SeparationStatus.Warning, width: width);
+            }
+            DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
             if (simulation.GetTerrainAlert(flight).HasValue)
                 DrawTerrainMarker(point, (acknowledged & RadarAlert.Terrain) != 0);
             if (simulation.GetRunwayVerificationAlert(flight).HasValue)
@@ -1328,10 +1393,12 @@ namespace ATC.Presentation
             {
                 Rect marker = LowAltitudeMarkerBounds(point);
                 Vector2 tip = point + new Vector2(8, 15);
-                Line(tip + new Vector2(-4, -5), tip, LowAltitudeColor, 1.5f);
-                Line(tip, tip + new Vector2(4, -5), LowAltitudeColor, 1.5f);
+                bool altitudeAcknowledged = (acknowledged & RadarAlert.LowAltitude) != 0;
+                float width = altitudeAcknowledged ? 1.4f : 2.1f;
+                Line(tip + new Vector2(-4, -5), tip, LowAltitudeColor, width);
+                Line(tip, tip + new Vector2(4, -5), LowAltitudeColor, width);
                 Text(marker.x + 9, marker.y, marker.width - 9, marker.height,
-                    (acknowledged & RadarAlert.LowAltitude) != 0 ? "LA✓" : "LA", TextKind.TagMarker, LowAltitudeColor);
+                    altitudeAcknowledged ? "LA✓" : "LA", altitudeAcknowledged ? TextKind.TagMarker : TextKind.AlertMarker, LowAltitudeColor);
             }
             SurveillanceTrack track = DisplayTrack(flight).Value;
             if (track.State != SurveillanceTrackState.Live)
@@ -1361,11 +1428,12 @@ namespace ATC.Presentation
         {
             Rect bounds = RunwayVerificationMarkerBounds(point);
             Vector2 marker = point + new Vector2(-8, 22);
-            Line(marker + new Vector2(-3, -3), marker + new Vector2(3, 3), RunwayVerificationColor, 1.5f);
-            Line(marker + new Vector2(-3, 3), marker + new Vector2(3, -3), RunwayVerificationColor, 1.5f);
+            float width = acknowledged ? 1.4f : 2.1f;
+            Line(marker + new Vector2(-3, -3), marker + new Vector2(3, 3), RunwayVerificationColor, width);
+            Line(marker + new Vector2(-3, 3), marker + new Vector2(3, -3), RunwayVerificationColor, width);
             float inset = acknowledged ? 0 : 9 * textScale;
             Text(bounds.x + inset, bounds.y, bounds.width - 12 - inset, bounds.height,
-                acknowledged ? "ARV✓" : "ARV", TextKind.TagMarker, RunwayVerificationColor);
+                acknowledged ? "ARV✓" : "ARV", acknowledged ? TextKind.TagMarker : TextKind.AlertMarker, RunwayVerificationColor);
         }
 
         private static bool HasSpecialCondition(Aircraft flight) =>
@@ -1451,10 +1519,10 @@ namespace ATC.Presentation
             color.a *= mapOpacity;
             label.style.color = color;
             label.style.unityTextAlign = kind == TextKind.Bearing ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
-            label.style.unityFontStyleAndWeight = kind == TextKind.Heading || kind == TextKind.TagTitle || kind == TextKind.Bearing
+            label.style.unityFontStyleAndWeight = kind is TextKind.Heading or TextKind.TagTitle or TextKind.AlertMarker or TextKind.Bearing
                 ? FontStyle.Bold : FontStyle.Normal;
             int size = kind == TextKind.Heading ? 17 : kind == TextKind.TagTitle ? 15 :
-                kind is TextKind.Map or TextKind.TagMarker ? 12 : 13;
+                kind is TextKind.Map or TextKind.TagMarker or TextKind.AlertMarker ? 12 : 13;
             label.style.fontSize = size * textScale;
             label.text = text;
         }

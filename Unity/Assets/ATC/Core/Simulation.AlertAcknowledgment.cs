@@ -44,6 +44,10 @@ namespace ATC.Core
             return acknowledged;
         }
 
+        public bool IsTrafficAlertAcknowledged(Aircraft first, Aircraft second, SeparationStatus status) =>
+            acknowledgedTrafficAlerts.Contains((first, second, status)) ||
+            acknowledgedTrafficAlerts.Contains((second, first, status));
+
         public CommandResult AcknowledgeRadarAlerts(string callsign)
         {
             Aircraft flight = Find(callsign);

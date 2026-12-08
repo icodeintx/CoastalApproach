@@ -47,12 +47,13 @@ namespace ATC.Presentation
             Rect bounds = TerrainMarkerBounds(point);
             Vector2 tip = point + new Vector2(-8, -18);
             Vector2 left = tip + new Vector2(-4, 7), right = tip + new Vector2(4, 7);
-            Line(tip, left, TerrainAlertColor, 1.5f);
-            Line(left, right, TerrainAlertColor, 1.5f);
-            Line(right, tip, TerrainAlertColor, 1.5f);
+            float width = acknowledged ? 1.4f : 2.1f;
+            Line(tip, left, TerrainAlertColor, width);
+            Line(left, right, TerrainAlertColor, width);
+            Line(right, tip, TerrainAlertColor, width);
             float inset = acknowledged ? 0 : 9 * textScale;
             Text(bounds.x + inset, bounds.y, bounds.width - 12 - inset, bounds.height,
-                acknowledged ? "TER✓" : "TER", TextKind.TagMarker, TerrainAlertColor);
+                acknowledged ? "TER✓" : "TER", acknowledged ? TextKind.TagMarker : TextKind.AlertMarker, TerrainAlertColor);
         }
     }
 }
