@@ -35,6 +35,7 @@ namespace ATC.Presentation
         private VisualElement activeStrips, completedStrips;
         private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
         private Button surveillanceButton;
+        private Button acknowledgeAlertsButton;
         private Label lowAltitudeLabel, terrainLabel, runwayVerificationLabel;
         private SurveillanceMode surveillanceMode;
         private Button resumeDepartureButton, runwayChangeButton;
@@ -253,6 +254,9 @@ namespace ATC.Presentation
             answerA = AddButton(sidebar, "3 NM HORIZONTAL", 18, 581, 228, 32, () => AnswerSeparation(true), 13);
             answerB = AddButton(sidebar, "500 FT VERTICAL", 254, 581, 246, 32, () => AnswerSeparation(false), 13);
             AddLabel(sidebar, "EVENT LOG", 18, 625, 170, 23, 14, Muted, true);
+            acknowledgeAlertsButton = AddButton(sidebar, "ACK ALERTS", 364, 622, 136, 25,
+                () => Report(simulation.AcknowledgeRadarAlerts(selection.Flight?.Callsign)), 12);
+            acknowledgeAlertsButton.tooltip = "Acknowledge the selected aircraft's active radar alerts.";
             var log = Place(sidebar, new ScrollView(ScrollViewMode.Vertical), 18, 649, 482, 78);
             log.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             for (int i = 0; i < logLines.Length; i++)
@@ -509,6 +513,11 @@ namespace ATC.Presentation
                 $"{RadarScope.OwnerAbbreviation(flight.Owner)}  ·  TRK {Math.Round(flight.GroundTrack) % 360:000}°  ·  GS {flight.GroundSpeed:0} KT";
             TerrainAlert? terrainAlert = simulation.GetTerrainAlert(flight);
             RunwayVerificationAlert? runwayAlert = simulation.GetRunwayVerificationAlert(flight);
+            RadarAlert activeAlerts = simulation.GetRadarAlerts(flight);
+            bool allAlertsAcknowledged = activeAlerts == simulation.GetAcknowledgedRadarAlerts(flight);
+            SetVisible(acknowledgeAlertsButton, activeAlerts != RadarAlert.None);
+            acknowledgeAlertsButton.SetEnabled(!allAlertsAcknowledged);
+            acknowledgeAlertsButton.text = allAlertsAcknowledged ? "ACKNOWLEDGED" : "ACK ALERTS";
             SetVisible(terrainLabel, terrainAlert.HasValue);
             if (terrainAlert is TerrainAlert terrain)
             {
@@ -654,17 +663,9 @@ namespace ATC.Presentation
                 Aircraft entry = flights[i];
                 VisualElement group = entry.IsActive ? activeStrips : completedStrips;
                 if (strip.parent != group) group.Add(strip);
-                SeparationStatus separation = simulation.GetSeparationStatus(entry);
                 string intent = DescribeFlightIntent(entry);
-                string status = separation switch
-                {
-                    SeparationStatus.Breach => $"SEP · {intent}",
-                    SeparationStatus.Warning => $"WARN · {intent}",
-                    _ => intent
-                };
-                if (simulation.GetLowAltitudeAlertFloor(entry).HasValue) status = $"LA · {status}";
-                if (simulation.GetTerrainAlert(entry).HasValue) status = $"TER · {status}";
-                if (simulation.GetRunwayVerificationAlert(entry).HasValue) status = $"ARV · {status}";
+                string alerts = InspectionAlert(entry);
+                string status = alerts.Length == 0 ? intent : $"{alerts} · {intent}";
                 strip.text = $"{entry.Callsign} {entry.Performance.Abbreviation}      {entry.Altitude:00000} FT      {entry.GroundSpeed:000} GS      {status}";
                 strip.EnableInClassList("selected", selection.Flight == entry);
                 strip.SetEnabled(entry.IsActive);

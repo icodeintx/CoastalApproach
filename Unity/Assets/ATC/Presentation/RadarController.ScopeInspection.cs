@@ -202,20 +202,24 @@ namespace ATC.Presentation
 
         private string InspectionAlert(Aircraft flight)
         {
+            RadarAlert acknowledged = simulation.GetAcknowledgedRadarAlerts(flight);
             string traffic = simulation.GetSeparationStatus(flight) switch
             {
-                SeparationStatus.Warning => "WARN",
-                SeparationStatus.Breach => "SEP",
+                SeparationStatus.Warning => (acknowledged & RadarAlert.Traffic) != 0 ? "WARN✓" : "WARN",
+                SeparationStatus.Breach => (acknowledged & RadarAlert.Traffic) != 0 ? "SEP✓" : "SEP",
                 _ => ""
             };
             if (simulation.GetLowAltitudeAlertFloor(flight).HasValue)
-                traffic = traffic.Length == 0 ? "LA" : $"LA · {traffic}";
+                traffic = PrependInspectionAlert((acknowledged & RadarAlert.LowAltitude) != 0 ? "LA✓" : "LA", traffic);
             if (simulation.GetTerrainAlert(flight).HasValue)
-                traffic = traffic.Length == 0 ? "TER" : $"TER · {traffic}";
+                traffic = PrependInspectionAlert((acknowledged & RadarAlert.Terrain) != 0 ? "TER✓" : "TER", traffic);
             if (simulation.GetRunwayVerificationAlert(flight).HasValue)
-                traffic = traffic.Length == 0 ? "ARV" : $"ARV · {traffic}";
+                traffic = PrependInspectionAlert((acknowledged & RadarAlert.RunwayVerification) != 0 ? "ARV✓" : "ARV", traffic);
             return traffic;
         }
+
+        private static string PrependInspectionAlert(string alert, string otherAlerts) =>
+            otherAlerts.Length == 0 ? alert : $"{alert} · {otherAlerts}";
 
         private Color InspectionColor(Aircraft flight) => flight == null ? Cyan : simulation.GetSeparationStatus(flight) switch
         {

@@ -565,6 +565,48 @@ var checks = new (string Name, Action Run)[]
         True(right.Status == FlightStatus.GoAround && sim.RunwayVerificationAlertCount == 0);
         True(sim.ClearApproach("WRONG").Accepted && sim.GetRunwayVerificationAlert(wrong) == null);
     }),
+    ("Acknowledged radar alerts stay active and rearm on clearance or escalation in a 40-aircraft shift", () =>
+    {
+        var traffic = new List<Aircraft>
+        {
+            new("LEFT", new Position(-4, 20), 90, 1750, 240),
+            new("RIGHT", new Position(4, 20), 270, 2300, 240),
+            new("RIDGE", new Position(-15, 9), 90, 2500, 180),
+            new("RWY", RunwayEnd.Runway36.AtDistance(8), 0, 2300, 160)
+        };
+        for (int i = 0; i < 36; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic) { Paused = true };
+        var left = sim.Find("LEFT");
+        var right = sim.Find("RIGHT");
+        var ridge = sim.Find("RIDGE");
+        var runway = sim.Find("RWY");
+        const RadarAlert leftAlerts = RadarAlert.Traffic | RadarAlert.LowAltitude;
+        True(sim.Aircraft.Count == 40 && sim.GetRadarAlerts(left) == leftAlerts);
+        True(sim.GetSeparationStatus(left) == SeparationStatus.Warning && sim.Warnings.Count == 1);
+        True(!sim.AcknowledgeRadarAlerts("BG00").Accepted && !sim.AcknowledgeRadarAlerts(null).Accepted);
+        long revision = sim.StateRevision;
+        True(sim.AcknowledgeRadarAlerts("LEFT").Accepted && sim.StateRevision == revision + 1);
+        True(!sim.AcknowledgeRadarAlerts("LEFT").Accepted && sim.StateRevision == revision + 1);
+        True(sim.GetRadarAlerts(left) == leftAlerts && sim.GetAcknowledgedRadarAlerts(left) == leftAlerts);
+        True(sim.GetAcknowledgedRadarAlerts(right) == RadarAlert.Traffic && sim.Warnings.Count == 1 && sim.Score == 0);
+        True(sim.AcknowledgeRadarAlerts("RIDGE").Accepted && sim.GetAcknowledgedRadarAlerts(ridge) == RadarAlert.Terrain);
+        True(sim.AcknowledgeRadarAlerts("RWY").Accepted && sim.GetAcknowledgedRadarAlerts(runway) == RadarAlert.RunwayVerification);
+        True(sim.ChangeRunway(RunwayEnd.Runway36).Accepted && sim.GetRadarAlerts(runway) == RadarAlert.None);
+        True(sim.ChangeRunway(RunwayEnd.Runway18).Accepted && sim.GetRadarAlerts(runway) == RadarAlert.RunwayVerification &&
+            sim.GetAcknowledgedRadarAlerts(runway) == RadarAlert.None);
+        True(sim.GetAcknowledgedRadarAlerts(left) == leftAlerts && sim.GetAcknowledgedRadarAlerts(ridge) == RadarAlert.Terrain);
+        True(sim.IssueVector("LEFT", 90, 2000, 240).Accepted && sim.IssueVector("RIDGE", 90, 4500, 180).Accepted);
+        sim.Paused = false;
+        sim.Advance(42);
+        True(sim.GetRadarAlerts(left) == RadarAlert.Traffic && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);
+        True(sim.GetRadarAlerts(ridge) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(ridge) == RadarAlert.None);
+        True(sim.GetSeparationStatus(left) == SeparationStatus.Breach && sim.Conflicts.Count == 1);
+        True(sim.AcknowledgeRadarAlerts("RIGHT").Accepted && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.Traffic);
+        True(sim.Conflicts.Count == 1 && sim.Score == -Simulation.SeparationPenalty);
+        sim.Advance(50);
+        True(sim.GetRadarAlerts(left) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);
+    }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
         var diverging = new Simulation(new[]

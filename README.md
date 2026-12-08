@@ -40,6 +40,8 @@ A copper **TER** and upward triangle flag a track with less than 500 ft of clear
 
 A white **ARV** and cross mark an arrival whose ground track lines up with the opposite runway end. The clearance panel shows both runway numbers. The check uses the cleared runway when an approach has been issued and the active runway for arrivals still being vectored. The alert clears when the arrival turns away or the runway expectation changes to match its lineup.
 
+Select an alerted aircraft and click **ACK ALERTS** above the event log. A check mark appears beside each acknowledged alert, and the alert keeps its radar color and stays visible until the underlying condition clears. Acknowledgment applies to both aircraft in a traffic alert. A new alert or a warning that escalates to a breach requires a fresh acknowledgment. Acknowledgments apply to the current session.
+
 Approach-owned tracks use full data blocks with callsign, altitude in hundreds of feet, altitude trend, ground track, ground speed, and clearance status. Limited blocks show callsign, altitude, and trend. All blocks show their owner as **APP** (Approach), **TWR** (Tower), **DEP** (Departure), **ADJ** (Adjacent), or **UN** (unowned), alongside any separation alerts.
 
 Select an active track and use **File Plan** or **Edit Plan** to enter the origin, destination, route, and requested altitude. Plans on tracks owned by other controllers are available under **View Plan**. If the flight has no assigned discrete beacon code, filing assigns one and the track matches after its simulated reply. Use the clearance panel for tactical routing and altitude changes. Filed details are included in saved scheduled shifts.

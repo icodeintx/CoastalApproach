@@ -1273,9 +1273,11 @@ namespace ATC.Presentation
 
             if (separation != SeparationStatus.Clear || (!flight.OwnedByApproach && flight.Status == FlightStatus.GoAround))
             {
-                string badge = separation == SeparationStatus.Breach ? "SEP" :
-                    separation == SeparationStatus.Warning ? "WARN" : "GA";
-                Text(tag.xMax - 50 * textScale, altitudeY, 46 * textScale, 18 * textScale, badge, tagTitle, color);
+                bool acknowledged = (simulation.GetAcknowledgedRadarAlerts(flight) & RadarAlert.Traffic) != 0;
+                string badge = separation == SeparationStatus.Breach ? (acknowledged ? "SEP✓" : "SEP") :
+                    separation == SeparationStatus.Warning ? (acknowledged ? "WARN✓" : "WARN") : "GA";
+                Text(tag.xMax - 50 * textScale, altitudeY, 46 * textScale, 18 * textScale, badge,
+                    acknowledged ? TextKind.TagMarker : tagTitle, color);
             }
         }
 
@@ -1317,15 +1319,19 @@ namespace ATC.Presentation
             if (separation != SeparationStatus.Clear)
                 DrawFixSymbol(point, color, 8, dashed: separation == SeparationStatus.Warning);
             DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
-            if (simulation.GetTerrainAlert(flight).HasValue) DrawTerrainMarker(point);
-            if (simulation.GetRunwayVerificationAlert(flight).HasValue) DrawRunwayVerificationMarker(point);
+            RadarAlert acknowledged = simulation.GetAcknowledgedRadarAlerts(flight);
+            if (simulation.GetTerrainAlert(flight).HasValue)
+                DrawTerrainMarker(point, (acknowledged & RadarAlert.Terrain) != 0);
+            if (simulation.GetRunwayVerificationAlert(flight).HasValue)
+                DrawRunwayVerificationMarker(point, (acknowledged & RadarAlert.RunwayVerification) != 0);
             if (simulation.GetLowAltitudeAlertFloor(flight).HasValue)
             {
                 Rect marker = LowAltitudeMarkerBounds(point);
                 Vector2 tip = point + new Vector2(8, 15);
                 Line(tip + new Vector2(-4, -5), tip, LowAltitudeColor, 1.5f);
                 Line(tip, tip + new Vector2(4, -5), LowAltitudeColor, 1.5f);
-                Text(marker.x + 9, marker.y, marker.width - 9, marker.height, "LA", TextKind.TagMarker, LowAltitudeColor);
+                Text(marker.x + 9, marker.y, marker.width - 9, marker.height,
+                    (acknowledged & RadarAlert.LowAltitude) != 0 ? "LA✓" : "LA", TextKind.TagMarker, LowAltitudeColor);
             }
             SurveillanceTrack track = DisplayTrack(flight).Value;
             if (track.State != SurveillanceTrackState.Live)
@@ -1346,18 +1352,20 @@ namespace ATC.Presentation
         }
 
         private Rect LowAltitudeMarkerBounds(Vector2 point) =>
-            new Rect(point.x + 4, point.y + 4, 9 + 22 * textScale, Mathf.Max(12, 17 * textScale));
+            new Rect(point.x + 4, point.y + 4, 9 + 30 * textScale, Mathf.Max(12, 17 * textScale));
 
         private Rect RunwayVerificationMarkerBounds(Vector2 point) =>
-            new Rect(point.x - 15 - 30 * textScale, point.y + 15, 12 + 30 * textScale, Mathf.Max(12, 17 * textScale));
+            new Rect(point.x - 15 - 39 * textScale, point.y + 15, 12 + 39 * textScale, Mathf.Max(12, 17 * textScale));
 
-        private void DrawRunwayVerificationMarker(Vector2 point)
+        private void DrawRunwayVerificationMarker(Vector2 point, bool acknowledged)
         {
             Rect bounds = RunwayVerificationMarkerBounds(point);
             Vector2 marker = point + new Vector2(-8, 22);
             Line(marker + new Vector2(-3, -3), marker + new Vector2(3, 3), RunwayVerificationColor, 1.5f);
             Line(marker + new Vector2(-3, 3), marker + new Vector2(3, -3), RunwayVerificationColor, 1.5f);
-            Text(bounds.x, bounds.y, bounds.width - 12, bounds.height, "ARV", TextKind.TagMarker, RunwayVerificationColor);
+            float inset = acknowledged ? 0 : 9 * textScale;
+            Text(bounds.x + inset, bounds.y, bounds.width - 12 - inset, bounds.height,
+                acknowledged ? "ARV✓" : "ARV", TextKind.TagMarker, RunwayVerificationColor);
         }
 
         private static bool HasSpecialCondition(Aircraft flight) =>

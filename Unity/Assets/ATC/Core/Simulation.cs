@@ -711,6 +711,7 @@ namespace ATC.Core
             conflicts.Clear();
             warnings.Clear();
             currentConflicts.Clear();
+            activeTrafficAlerts.Clear();
             warnedAircraft.Clear();
             breachedAircraft.Clear();
             projections.Clear();
@@ -732,12 +733,14 @@ namespace ATC.Core
                         warnings.Add(new SeparationWarning(a, b, time));
                         warnedAircraft.Add(a);
                         warnedAircraft.Add(b);
+                        activeTrafficAlerts.Add((a, b, SeparationStatus.Warning));
                     }
                     continue;
                 }
                 conflicts.Add(new Conflict(a, b));
                 breachedAircraft.Add(a);
                 breachedAircraft.Add(b);
+                activeTrafficAlerts.Add((a, b, SeparationStatus.Breach));
                 var key = (a, b);
                 currentConflicts.Add(key);
                 if (previousConflicts.Contains(key)) continue;
@@ -747,6 +750,7 @@ namespace ATC.Core
                 Log($"SEPARATION: {a.Callsign} / {b.Callsign}. -{SeparationPenalty}");
             }
             (previousConflicts, currentConflicts) = (currentConflicts, previousConflicts);
+            UpdateAlertAcknowledgments();
         }
 
         private bool TryPredictSeparation(SeparationProjection first, SeparationProjection second, out double secondsToLoss)

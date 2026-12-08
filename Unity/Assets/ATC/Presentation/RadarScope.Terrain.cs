@@ -40,9 +40,9 @@ namespace ATC.Presentation
         }
 
         private Rect TerrainMarkerBounds(Vector2 point) =>
-            new Rect(point.x - 15 - 30 * textScale, point.y - 21, 12 + 30 * textScale, Mathf.Max(12, 17 * textScale));
+            new Rect(point.x - 15 - 39 * textScale, point.y - 21, 12 + 39 * textScale, Mathf.Max(12, 17 * textScale));
 
-        private void DrawTerrainMarker(Vector2 point)
+        private void DrawTerrainMarker(Vector2 point, bool acknowledged)
         {
             Rect bounds = TerrainMarkerBounds(point);
             Vector2 tip = point + new Vector2(-8, -18);
@@ -50,7 +50,9 @@ namespace ATC.Presentation
             Line(tip, left, TerrainAlertColor, 1.5f);
             Line(left, right, TerrainAlertColor, 1.5f);
             Line(right, tip, TerrainAlertColor, 1.5f);
-            Text(bounds.x, bounds.y, bounds.width - 12, bounds.height, "TER", TextKind.TagMarker, TerrainAlertColor);
+            float inset = acknowledged ? 0 : 9 * textScale;
+            Text(bounds.x + inset, bounds.y, bounds.width - 12 - inset, bounds.height,
+                acknowledged ? "TER✓" : "TER", TextKind.TagMarker, TerrainAlertColor);
         }
     }
 }
