@@ -503,6 +503,34 @@ var checks = new (string Name, Action Run)[]
         True(sim.GetLowAltitudeAlertFloor(low) == null);
         True(sim.Messages.Count(entry => entry.Contains("LOW: LOW ALTITUDE")) == 1);
     }),
+    ("Terrain detects current and projected clearance independently in a 40-aircraft shift", () =>
+    {
+        var traffic = new List<Aircraft>
+        {
+            new("RIDGE", new Position(-15, 9), 90, 2600, 180),
+            new("PRED", new Position(-7, 9), 270, 2200, 240),
+            new("LOW", new Position(20, 10), 180, 1600, 180),
+            new("SAFE", new Position(-15, 15), 180, 5000, 180)
+        };
+        for (int i = 0; i < 36; i++)
+            traffic.Add(new Aircraft($"BG{i:00}", new Position(-25 + i % 6 * 10, -28 + i / 6 * 4), 90, 15000, 120));
+        var sim = new Simulation(traffic) { Paused = true, LookAheadSeconds = 0 };
+        var ridge = sim.Find("RIDGE");
+        var predicted = sim.Find("PRED");
+        True(sim.Aircraft.Count == 40 && sim.TerrainAlertCount == 2);
+        True(sim.GetTerrainAlert(ridge) is { Feature: "West Ridge", SecondsAhead: 0, RequiredAltitudeFeet: 3200 });
+        True(sim.GetTerrainAlert(predicted) is { SecondsAhead: > 0 and <= Simulation.TerrainLookAheadSeconds });
+        True(sim.GetLowAltitudeAlertFloor(ridge) == null && sim.GetLowAltitudeAlertFloor(predicted) == null);
+        True(sim.GetTerrainAlert(sim.Find("LOW")) == null && sim.LowAltitudeAlertCount == 1);
+        True(sim.GetTerrainAlert(sim.Find("SAFE")) == null && sim.Score == 0 && sim.Conflicts.Count == 0);
+
+        True(sim.IssueVector("PRED", 0, 3000, 240).Accepted && sim.GetTerrainAlert(predicted) == null);
+        True(sim.IssueVector("RIDGE", 90, 4500, 180).Accepted && sim.GetTerrainAlert(ridge).HasValue);
+        sim.Paused = false;
+        sim.Advance(30);
+        True(sim.TerrainAlertCount == 0 && sim.LowAltitudeAlertCount == 1);
+        True(sim.Messages.Count(entry => entry.Contains("RIDGE: TERRAIN")) == 1);
+    }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
         var diverging = new Simulation(new[]

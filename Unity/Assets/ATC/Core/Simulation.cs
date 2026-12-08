@@ -714,6 +714,7 @@ namespace ATC.Core
             projections.Clear();
             foreach (Aircraft flight in aircraft)
                 if (flight.IsAirborne) projections.Add(new SeparationProjection(flight));
+            UpdateTerrainAlerts();
             double maximumClosingDistance = 2 * (300 + Wind.Knots) * lookAheadSeconds / 3600;
             for (int i = 0; i < projections.Count; i++)
             for (int j = i + 1; j < projections.Count; j++)
@@ -758,7 +759,7 @@ namespace ATC.Core
         {
             if (!forecasts.TryGetValue(flight, out SeparationForecast forecast))
                 forecasts.Add(flight, forecast = new SeparationForecast());
-            forecast.Refresh(flight, lookAheadSeconds, StateRevision);
+            forecast.Refresh(flight, Math.Max(lookAheadSeconds, TerrainLookAheadSeconds), StateRevision);
             return forecast;
         }
 

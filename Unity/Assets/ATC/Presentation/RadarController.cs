@@ -35,7 +35,7 @@ namespace ATC.Presentation
         private VisualElement activeStrips, completedStrips;
         private Button pauseButton, timeButton, fullscreenButton, vectorButton, approachButton, answerA, answerB;
         private Button surveillanceButton;
-        private Label lowAltitudeLabel;
+        private Label lowAltitudeLabel, terrainLabel;
         private SurveillanceMode surveillanceMode;
         private Button resumeDepartureButton, runwayChangeButton;
         private Button releaseHoldButton;
@@ -229,6 +229,8 @@ namespace ATC.Presentation
             feedback = AddLabel(sidebar, "", 18, 443, 482, 56, 14, Amber, wrap: true);
             openFlightPlanButton = AddButton(sidebar, "", 371, 443, 129, 30, OpenFlightPlan, 12);
             guidance = AddLabel(sidebar, "", 18, 508, 482, 73, 15, Cyan, wrap: true);
+            guidance.style.overflow = Overflow.Hidden;
+            terrainLabel = AddLabel(sidebar, "", 18, 522, 482, 17, 12, RadarScope.TerrainAlertColor, true);
             BuildBeaconControls(sidebar);
             holdControls = Place(sidebar, new VisualElement(), 18, 581, 482, 32);
             AddLabel(holdControls, "HOLD FT", 0, 0, 85, 32, 13, Muted, true);
@@ -504,7 +506,14 @@ namespace ATC.Presentation
                 $"CLEARANCE   /   {flight.Callsign} · {flight.Performance.Name.ToUpperInvariant()}";
             groundReadout.text = flight == null ? "" :
                 $"{RadarScope.OwnerAbbreviation(flight.Owner)}  ·  TRK {Math.Round(flight.GroundTrack) % 360:000}°  ·  GS {flight.GroundSpeed:0} KT";
-            RefreshBeaconControls(flight);
+            TerrainAlert? terrainAlert = simulation.GetTerrainAlert(flight);
+            SetVisible(terrainLabel, terrainAlert.HasValue);
+            if (terrainAlert is TerrainAlert terrain)
+            {
+                string timing = terrain.SecondsAhead == 0 ? "NOW" : $"IN {terrain.SecondsAhead}s";
+                terrainLabel.text = $"TERRAIN {timing} · {terrain.Feature.ToUpperInvariant()} · FLOOR {Math.Ceiling(terrain.RequiredAltitudeFeet):0} FT";
+            }
+            RefreshBeaconControls(flight, terrainAlert.HasValue);
             RefreshFlightPlanControls();
             RefreshSensorPanel();
             RefreshTraffic();
@@ -643,6 +652,7 @@ namespace ATC.Presentation
                     _ => intent
                 };
                 if (simulation.GetLowAltitudeAlertFloor(entry).HasValue) status = $"LA · {status}";
+                if (simulation.GetTerrainAlert(entry).HasValue) status = $"TER · {status}";
                 strip.text = $"{entry.Callsign} {entry.Performance.Abbreviation}      {entry.Altitude:00000} FT      {entry.GroundSpeed:000} GS      {status}";
                 strip.EnableInClassList("selected", selection.Flight == entry);
                 strip.SetEnabled(entry.IsActive);

@@ -189,7 +189,7 @@ namespace ATC.Presentation
         }
 
         private bool RetainTrack(Aircraft flight) => simulation.GetSeparationStatus(flight) != SeparationStatus.Clear ||
-            simulation.GetLowAltitudeAlertFloor(flight).HasValue || flight.TrackTerminated ||
+            simulation.GetTerrainAlert(flight).HasValue || simulation.GetLowAltitudeAlertFloor(flight).HasValue || flight.TrackTerminated ||
             flight.Handoff != TrackHandoff.None || flight.PointOut != TrackPointOut.None;
 
         private SurveillanceTrack? DisplayTrack(Aircraft flight) => flight?.IsActive == true
@@ -246,7 +246,8 @@ namespace ATC.Presentation
                 bool isSelected = target.Flight.Callsign == selected;
                 Rect bounds = isSelected ? selectedTagBounds : target.Tag;
                 if (!bounds.Contains(point)) continue;
-                int candidate = 4 * (int)simulation.GetSeparationStatus(target.Flight) +
+                int candidate = 8 * (int)simulation.GetSeparationStatus(target.Flight) +
+                    (simulation.GetTerrainAlert(target.Flight).HasValue ? 4 : 0) +
                     (simulation.GetLowAltitudeAlertFloor(target.Flight).HasValue ? 2 : 0) + (isSelected ? 1 : 0);
                 if (candidate <= priority) continue;
                 priority = candidate;
@@ -298,6 +299,7 @@ namespace ATC.Presentation
             }
             mapOpacity = 1;
             DrawPrecipitation();
+            DrawTerrainContours();
             if (LayerOn(ScopeLayer.Coastline))
             {
                 mapOpacity = display.CoastlineBrightness / 100f;
@@ -652,6 +654,8 @@ namespace ATC.Presentation
             Fill(RightHud, ScopeBackground);
             if (display.Precipitation != ScopePrecipitation.Off)
                 Text(17, 0, 225, 18, $"WX · {display.Precipitation.ToString().ToUpperInvariant()}", tagData, muted);
+            if (simulation.TerrainAlertCount > 0)
+                Text(132, 0, 125, 18, $"TERRAIN  {simulation.TerrainAlertCount:00}", tagData, TerrainAlertColor);
             Text(17, 14, 235, 24, "SECTOR 01 / APPROACH", headingStyle, cyan);
             Text(17, 39, 236, 20, LayerOn(ScopeLayer.RangeRings) ? "NORTH UP · 10 NM RINGS" : "NORTH UP", tagData, muted);
             DrawBeaconSymbol(new Vector2(275, 44), muted, true);
@@ -810,6 +814,7 @@ namespace ATC.Presentation
                 Vector2 point = Map(track.Position);
                 tagObstacles.Add(new Rect(point.x - 13, point.y - 13, 26, 26));
                 if (simulation.GetLowAltitudeAlertFloor(flight).HasValue) tagObstacles.Add(LowAltitudeMarkerBounds(point));
+                if (simulation.GetTerrainAlert(flight).HasValue) tagObstacles.Add(TerrainMarkerBounds(point));
             }
             foreach (Aircraft flight in visibleFlights) PlaceTag(flight);
             if (pinned != null) PlaceTag(pinned);
@@ -1299,6 +1304,7 @@ namespace ATC.Presentation
             if (separation != SeparationStatus.Clear)
                 DrawFixSymbol(point, color, 8, dashed: separation == SeparationStatus.Warning);
             DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
+            if (simulation.GetTerrainAlert(flight).HasValue) DrawTerrainMarker(point);
             if (simulation.GetLowAltitudeAlertFloor(flight).HasValue)
             {
                 Rect marker = LowAltitudeMarkerBounds(point);

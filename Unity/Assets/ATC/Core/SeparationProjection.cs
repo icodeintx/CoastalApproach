@@ -36,6 +36,7 @@ namespace ATC.Core
         private readonly double verticalSpeed;
         private readonly double levelOffSeconds;
         private readonly double sectorExitSeconds;
+        internal double SectorExitSeconds => sectorExitSeconds;
 
         public SeparationProjection(Aircraft flight)
         {
@@ -126,7 +127,7 @@ namespace ATC.Core
             return false;
         }
 
-        private SeparationSample SampleAt(int second, SeparationForecast path) => path != null ? path.Samples[second] :
+        internal SeparationSample SampleAt(int second, SeparationForecast path) => path != null ? path.Samples[second] :
             new SeparationSample(new Position(Flight.Position.East + velocity.East * second,
                 Flight.Position.North + velocity.North * second), AltitudeAt(second));
 

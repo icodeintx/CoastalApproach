@@ -26,12 +26,14 @@ namespace ATC.Presentation
             identButton.tooltip = $"Request an IDENT reply lasting {Simulation.IdentSeconds} simulation seconds";
         }
 
-        private void RefreshBeaconControls(Aircraft flight)
+        private void RefreshBeaconControls(Aircraft flight, bool terrainAlert)
         {
             bool show = lesson == null && operationsLesson == null;
             SetVisible(beaconControls, show);
-            guidance.style.top = show ? 528 : 508;
-            guidance.style.height = show ? 53 : 73;
+            int guidanceTop = !show ? 508 : terrainAlert ? 539 : 528;
+            terrainLabel.style.top = show ? 522 : 490;
+            guidance.style.top = guidanceTop;
+            guidance.style.height = 581 - guidanceTop;
             feedback.style.height = show ? 46 : 56;
             if (!show) return;
 

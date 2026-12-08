@@ -208,14 +208,18 @@ namespace ATC.Presentation
                 SeparationStatus.Breach => "SEP",
                 _ => ""
             };
-            if (!simulation.GetLowAltitudeAlertFloor(flight).HasValue) return traffic;
-            return traffic.Length == 0 ? "LA" : $"LA · {traffic}";
+            if (simulation.GetLowAltitudeAlertFloor(flight).HasValue)
+                traffic = traffic.Length == 0 ? "LA" : $"LA · {traffic}";
+            if (simulation.GetTerrainAlert(flight).HasValue)
+                traffic = traffic.Length == 0 ? "TER" : $"TER · {traffic}";
+            return traffic;
         }
 
         private Color InspectionColor(Aircraft flight) => flight == null ? Cyan : simulation.GetSeparationStatus(flight) switch
         {
             SeparationStatus.Warning => Amber,
             SeparationStatus.Breach => Alert,
+            _ when simulation.GetTerrainAlert(flight).HasValue => RadarScope.TerrainAlertColor,
             _ when simulation.GetLowAltitudeAlertFloor(flight).HasValue => RadarScope.LowAltitudeColor,
             _ => Cyan
         };

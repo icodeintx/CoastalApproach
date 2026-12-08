@@ -1,0 +1,56 @@
+using System;
+using System.Collections.Generic;
+using ATC.Core;
+using Position = ATC.Core.Position;
+using UnityEngine;
+
+namespace ATC.Presentation
+{
+    internal sealed partial class RadarScope
+    {
+        internal static readonly Color TerrainAlertColor = new Color(1f, 0.57f, 0.38f);
+        private static readonly Color TerrainContourColor = new Color(0.52f, 0.40f, 0.31f, 0.46f);
+        private static readonly Position[][] TerrainContours = BuildTerrainContours();
+
+        private static Position[][] BuildTerrainContours()
+        {
+            const int segments = 40;
+            var contours = new List<Position[]>();
+            foreach (TerrainFeature feature in TerrainMap.Features)
+            {
+                for (int elevation = 1000; elevation < feature.PeakFeet; elevation += 1000)
+                {
+                    double scale = Math.Sqrt(1 - elevation / feature.PeakFeet);
+                    var contour = new Position[segments + 1];
+                    for (int i = 0; i <= segments; i++)
+                    {
+                        double angle = 2 * Math.PI * i / segments;
+                        contour[i] = new Position(feature.Center.East + Math.Cos(angle) * feature.EastRadiusNm * scale,
+                            feature.Center.North + Math.Sin(angle) * feature.NorthRadiusNm * scale);
+                    }
+                    contours.Add(contour);
+                }
+            }
+            return contours.ToArray();
+        }
+
+        private void DrawTerrainContours()
+        {
+            foreach (Position[] contour in TerrainContours) DrawMapPath(contour, TerrainContourColor);
+        }
+
+        private Rect TerrainMarkerBounds(Vector2 point) =>
+            new Rect(point.x - 15 - 30 * textScale, point.y - 21, 12 + 30 * textScale, Mathf.Max(12, 17 * textScale));
+
+        private void DrawTerrainMarker(Vector2 point)
+        {
+            Rect bounds = TerrainMarkerBounds(point);
+            Vector2 tip = point + new Vector2(-8, -18);
+            Vector2 left = tip + new Vector2(-4, 7), right = tip + new Vector2(4, 7);
+            Line(tip, left, TerrainAlertColor, 1.5f);
+            Line(left, right, TerrainAlertColor, 1.5f);
+            Line(right, tip, TerrainAlertColor, 1.5f);
+            Text(bounds.x, bounds.y, bounds.width - 12, bounds.height, "TER", TextKind.TagMarker, TerrainAlertColor);
+        }
+    }
+}
