@@ -11,7 +11,7 @@ namespace ATC.Core
     {
         Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold,
         BeaconCode, Ident, AcquireTrack, OfferTrackHandoff, AcceptTrackHandoff, CancelTrackHandoff, ReceiveTrackHandoff,
-        PointOutTrack, TerminateTrack, SaveFlightPlan, SensorIntervals, RadarOutage, AdsbOutage
+        PointOutTrack, TerminateTrack, SaveFlightPlan, SensorIntervals, RadarOutage, AdsbOutage, AcknowledgeRadarAlerts, SeparationLookAhead
     }
 
     [DataContract]
@@ -31,6 +31,7 @@ namespace ATC.Core
         [DataMember(EmitDefaultValue = false)] public double RadarInterval { get; private set; }
         [DataMember(EmitDefaultValue = false)] public double AdsbInterval { get; private set; }
         [DataMember(EmitDefaultValue = false)] public int OutageSeconds { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public int LookAheadSeconds { get; private set; }
 
         internal bool IsSensorCommand => Kind is ShiftCommandKind.SensorIntervals or ShiftCommandKind.RadarOutage or ShiftCommandKind.AdsbOutage;
 
@@ -61,6 +62,9 @@ namespace ATC.Core
             new ShiftCommand(tick, source == SurveillanceSource.Radar ? ShiftCommandKind.RadarOutage : ShiftCommandKind.AdsbOutage,
                 null, 0, 0, 0, null) { OutageSeconds = seconds };
 
+        internal static ShiftCommand ForLookAhead(long tick, int seconds) =>
+            new ShiftCommand(tick, ShiftCommandKind.SeparationLookAhead, null, 0, 0, 0, null) { LookAheadSeconds = seconds };
+
         internal CommandResult Apply(Simulation model) => Kind switch
         {
             ShiftCommandKind.Vector => model.IssueVector(Callsign, Heading, Altitude, Speed),
@@ -87,8 +91,16 @@ namespace ATC.Core
             ShiftCommandKind.SensorIntervals => model.SetSurveillanceIntervals(RadarInterval, AdsbInterval),
             ShiftCommandKind.RadarOutage => model.SetSurveillanceOutage(SurveillanceSource.Radar, OutageSeconds),
             ShiftCommandKind.AdsbOutage => model.SetSurveillanceOutage(SurveillanceSource.Adsb, OutageSeconds),
+            ShiftCommandKind.AcknowledgeRadarAlerts => model.AcknowledgeRadarAlerts(Callsign),
+            ShiftCommandKind.SeparationLookAhead => ApplyLookAhead(model),
             _ => throw new FormatException("Unrecognized clearance in the saved shift.")
         };
+
+        private CommandResult ApplyLookAhead(Simulation model)
+        {
+            model.LookAheadSeconds = LookAheadSeconds;
+            return new CommandResult(true, "");
+        }
     }
 
     [DataContract]
@@ -132,6 +144,7 @@ namespace ATC.Core
             foreach (ShiftCommand command in commands)
             {
                 if (command == null || command.Tick < previous || command.Tick > Tick ||
+                    command.Kind is ShiftCommandKind.AcknowledgeRadarAlerts or ShiftCommandKind.SeparationLookAhead ||
                     (command.Kind == ShiftCommandKind.RunwayChange
                         ? !Enum.IsDefined(typeof(RunwayEnd), command.Runway)
                         : !command.IsSensorCommand && (string.IsNullOrWhiteSpace(command.Callsign) || command.Callsign.Length > 12)) ||

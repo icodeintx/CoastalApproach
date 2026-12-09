@@ -92,6 +92,8 @@ namespace ATC.Presentation
         private int dragPointer = -1, labelCount;
         public long TargetLayoutRevision { get; private set; }
         internal (int Live, int Coasting, int LastKnown) VisibleTrackCounts { get; private set; }
+        internal float ViewZoom => zoom;
+        internal Vector2 ViewPan => pan;
         private enum TextKind { Heading, Data, TagTitle, TagMarker, AlertMarker, Map, Bearing }
         private enum AlertDisplayPriority { Normal, Acknowledged, Unacknowledged, AcknowledgedBreach, UnacknowledgedBreach }
         private const TextKind headingStyle = TextKind.Heading, tagData = TextKind.Data,
@@ -119,6 +121,15 @@ namespace ATC.Presentation
             zoom = 1;
             layoutZoom = 0;
             tagOffsets.Clear();
+            viewDirty = true;
+        }
+
+        internal void SetRecordedView(float recordedZoom, Vector2 recordedPan)
+        {
+            if (zoom == recordedZoom && pan.Equals(recordedPan)) return;
+            zoom = Mathf.Clamp(recordedZoom, 0.72f, 2.5f);
+            pan = recordedPan;
+            ClampPan();
             viewDirty = true;
         }
 

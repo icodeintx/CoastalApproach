@@ -60,6 +60,18 @@ namespace ATC.Core
             GroundVelocity = flight.GroundVelocity;
         }
 
+        internal SurveillanceReport(SurveillanceSource source, long tick, Position position, double altitude,
+            double groundTrack, double groundSpeed, Position groundVelocity)
+        {
+            Source = source;
+            Tick = tick;
+            Position = position;
+            Altitude = altitude;
+            GroundTrack = groundTrack;
+            GroundSpeed = groundSpeed;
+            GroundVelocity = groundVelocity;
+        }
+
         private static double RadarCoordinate(double miles) => Math.Round(miles * 20) / 20;
     }
 
@@ -140,7 +152,8 @@ namespace ATC.Core
                 return Result(false, "Enter intervals from 0.1 to 30 seconds in 0.1-second steps.");
             radarSensor.SetInterval(radarSeconds, ticks);
             adsbSensor.SetInterval(adsbSeconds, ticks);
-            if (recordsCommands) commands.Add(ShiftCommand.ForSensorIntervals(ticks, radarSeconds, adsbSeconds));
+            if (recordsCommands || sessionCapture != null)
+                RecordCommand(ShiftCommand.ForSensorIntervals(ticks, radarSeconds, adsbSeconds));
             StateRevision++;
             return Result(true, FormattableString.Invariant($"Sensor intervals set. Radar {radarSeconds:0.0}s · ADS-B {adsbSeconds:0.0}s."));
         }
@@ -158,7 +171,8 @@ namespace ATC.Core
             if (seconds == 0)
                 foreach (Aircraft flight in aircraft)
                     if (flight.IsActive) UpdateSurveillance(flight, source == SurveillanceSource.Radar, source == SurveillanceSource.Adsb);
-            if (recordsCommands) commands.Add(ShiftCommand.ForSensorOutage(ticks, source, seconds));
+            if (recordsCommands || sessionCapture != null)
+                RecordCommand(ShiftCommand.ForSensorOutage(ticks, source, seconds));
             StateRevision++;
             return Result(true, seconds == 0 ? $"{SensorName(source)} restored." : $"{SensorName(source)} offline for {seconds}s.");
         }
@@ -192,8 +206,19 @@ namespace ATC.Core
 
         private void UpdateSurveillance(Aircraft flight, bool radarSweep, bool adsbUpdate)
         {
-            if (radarSweep) flight.RadarReport = new SurveillanceReport(SurveillanceSource.Radar, ticks, flight);
-            if (adsbUpdate && flight.HasAdsb) flight.AdsbReport = new SurveillanceReport(SurveillanceSource.Adsb, ticks, flight);
+            if (useRecordedSurveillance) return;
+            if (radarSweep)
+            {
+                var report = new SurveillanceReport(SurveillanceSource.Radar, ticks, flight);
+                flight.RadarReport = report;
+                sessionCapture?.Report(ticks, flight, report);
+            }
+            if (adsbUpdate && flight.HasAdsb)
+            {
+                var report = new SurveillanceReport(SurveillanceSource.Adsb, ticks, flight);
+                flight.AdsbReport = report;
+                sessionCapture?.Report(ticks, flight, report);
+            }
         }
 
         private sealed class SensorSchedule

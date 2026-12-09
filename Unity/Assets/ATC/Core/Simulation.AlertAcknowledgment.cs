@@ -63,6 +63,7 @@ namespace ATC.Core
                 if (traffic.First == flight || traffic.Second == flight) acknowledgedTrafficAlerts.Add(traffic);
             RefreshUnacknowledgedTraffic();
             StateRevision++;
+            sessionCapture?.Command(new ShiftCommand(ticks, ShiftCommandKind.AcknowledgeRadarAlerts, flight.Callsign, 0, 0, 0, null));
             return Result(true, $"{flight.Callsign}: radar alerts acknowledged.");
         }
 

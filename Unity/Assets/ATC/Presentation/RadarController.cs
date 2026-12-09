@@ -122,11 +122,12 @@ namespace ATC.Presentation
             BuildShiftMenus();
             BuildAlertPracticeMenu();
             BuildOptions();
+            BuildSessionReplay();
             ShowStart();
             benchmark = RadarBenchmark.TryStart(out Simulation benchmarkModel);
             if (benchmarkModel != null)
             {
-                StartRun(benchmarkModel, null, null);
+                StartRun(benchmarkModel, null, null, recordSession: false);
                 simulation.LookAheadSeconds = Simulation.DefaultLookAheadSeconds;
                 textScale = 1;
                 foreach (var entry in text) entry.Element.style.fontSize = entry.Size;
@@ -295,8 +296,10 @@ namespace ATC.Presentation
             operationsMenuButton = AddButton(card, "OPERATIONS TRAINING", 193, 419, 216, 42, ShowOperationsMenu, 14);
             alertPracticeMenuButton = AddButton(card, "ALERT PRACTICE", 424, 419, 162, 42, ShowAlertPracticeMenu, 14);
             AddButton(card, "QUIT", 601, 419, 137, 42, Application.Quit);
-            approachMonitoringMenuButton = AddButton(card, "APPROACH MONITORING", 145, 468, 237, 31, ShowApproachMonitoringMenu, 14);
-            degradedPracticeMenuButton = AddButton(card, "DEGRADED-MODE PRACTICE", 399, 468, 237, 31, ShowDegradedPracticeMenu, 14);
+            approachMonitoringMenuButton = AddButton(card, "APPROACH MONITORING", 42, 468, 222, 31, ShowApproachMonitoringMenu, 13);
+            degradedPracticeMenuButton = AddButton(card, "DEGRADED-MODE PRACTICE", 279, 468, 222, 31, ShowDegradedPracticeMenu, 13);
+            sessionReplayMenuButton = AddButton(card, "SESSION REPLAY", 516, 468, 222, 31, OpenSessionReplay, 13);
+            resultSaveReplayButton = AddButton(card, "SAVE REPLAY", 516, 468, 222, 31, SaveSessionReplay, 13);
         }
 
         private void BuildOptions()
@@ -375,6 +378,11 @@ namespace ATC.Presentation
 
         private void Update()
         {
+            if (replayCard.style.display.value == DisplayStyle.Flex)
+            {
+                UpdateSessionReplay();
+                return;
+            }
             if (simulation == null || options.style.display.value == DisplayStyle.Flex) return;
             long start = benchmark?.StartFrame() ?? 0;
             simulation.Advance(benchmark == null ? Math.Min(Time.unscaledDeltaTime, 0.25f) : RadarBenchmark.FrameStep, timeScale);
@@ -607,6 +615,7 @@ namespace ATC.Presentation
             }
             long scopeStart = benchmark == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
             scope.Refresh(simulation, flight, textScale);
+            CaptureReplayView();
             RefreshSensorPanel();
             benchmark?.FinishScope(scopeStart);
             RefreshQuickLook();
@@ -724,14 +733,18 @@ namespace ATC.Presentation
 
         private void Begin(bool guided, ControllerPositions? staffing = null)
         {
+            int seed = Guid.NewGuid().GetHashCode();
             Simulation model = guided
-                ? new Simulation(new[] { new Aircraft("GULF21", new Position(0, 13.5), 180, 3900, 200) }) { Paused = true }
-                : Simulation.CoastalArrival(positions: staffing ?? SavedStaffing(FacilityProfile.BayField));
-            StartRun(model, guided ? new TrainingLesson() : null, null);
+                ? CreateTutorialSimulation()
+                : Simulation.CoastalArrival(seed, staffing ?? SavedStaffing(FacilityProfile.BayField));
+            StartRun(model, guided ? new TrainingLesson() : null, null, coastalSeed: seed);
         }
 
+        private static Simulation CreateTutorialSimulation() =>
+            new Simulation(new[] { new Aircraft("GULF21", new Position(0, 13.5), 180, 3900, 200) }) { Paused = true };
+
         private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None,
-            AlertPractice practice = null, DegradedPractice degraded = null)
+            AlertPractice practice = null, DegradedPractice degraded = null, int? coastalSeed = null, bool recordSession = true)
         {
             readbacks.Cancel();
             ShowSensorPanel(false);
@@ -784,6 +797,7 @@ namespace ATC.Presentation
             stripList.style.height = seed.HasValue ? 115 : 134;
             stripList.scrollOffset = Vector2.zero;
             scope.ResetView();
+            BeginReplayCapture(recordSession, coastalSeed);
             SetVisible(game, true);
             SetVisible(overlay, false);
             SetVisible(options, false);
@@ -802,6 +816,7 @@ namespace ATC.Presentation
             ShowScopeFilters(false);
             ShowScopeDisplay(false);
             simulation = null;
+            capture = null;
             alertPractice = null;
             degradedPractice = null;
             RestorePracticeScopeMode();
@@ -814,6 +829,8 @@ namespace ATC.Presentation
             SetVisible(alertPracticeMenuButton, true);
             SetVisible(approachMonitoringMenuButton, true);
             SetVisible(degradedPracticeMenuButton, true);
+            SetVisible(sessionReplayMenuButton, true);
+            sessionReplayMenuButton.SetEnabled(System.IO.File.Exists(sessionReplayPath));
         }
 
         private void ShowOperationsMenu()
@@ -876,6 +893,8 @@ namespace ATC.Presentation
             secondaryOverlay.style.width = third == null ? 336 : 222;
             SetVisible(secondaryOverlay, second != null);
             SetVisible(thirdOverlay, third != null);
+            SetVisible(sessionReplayMenuButton, false);
+            SetVisible(resultSaveReplayButton, false);
             ShowOverlayCard(startCard);
             primaryOverlay.Focus();
         }
@@ -1050,6 +1069,7 @@ namespace ATC.Presentation
 
         private void Report(CommandResult result, bool readbackQueued = false, bool showSuccessFeedback = true)
         {
+            CaptureReplayAction(result);
             SetFeedback(result.Accepted ? (showSuccessFeedback ? result.Message : "") : $"▲ {result.Message}", result.Accepted);
             closureRejectionShown = result.BlockedByRunwayClosure;
             if (!readbackQueued) Play(result.Accepted ? acceptedTone : rejectedTone);
@@ -1104,6 +1124,11 @@ namespace ATC.Presentation
 
         private void OnKeyUp(KeyUpEvent input)
         {
+            if (replayCard.style.display.value == DisplayStyle.Flex && input.keyCode != KeyCode.F11)
+            {
+                if (input.keyCode == KeyCode.Escape) ExitSessionReplay();
+                return;
+            }
             if (input.keyCode == KeyCode.F11 && !Application.isEditor) ToggleFullscreen();
             else if (input.keyCode == KeyCode.Escape && options.style.display.value == DisplayStyle.Flex)
             {

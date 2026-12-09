@@ -138,6 +138,7 @@ namespace ATC.Core
                 if (value < 0 || value > MaximumLookAheadSeconds) throw new ArgumentOutOfRangeException(nameof(value));
                 if (value == lookAheadSeconds) return;
                 lookAheadSeconds = value;
+                if (sessionCapture != null) sessionCapture.Command(ShiftCommand.ForLookAhead(ticks, value));
                 DetectSeparation();
             }
         }
@@ -314,8 +315,8 @@ namespace ATC.Core
                 StartGoAround(flight, $"RWY {previous} closed for direction change");
                 sentAround++;
             }
-            if (recordsCommands)
-                commands.Add(new ShiftCommand(ticks, ShiftCommandKind.RunwayChange, null, 0, 0, 0, null, runway));
+            if (recordsCommands || sessionCapture != null)
+                RecordCommand(new ShiftCommand(ticks, ShiftCommandKind.RunwayChange, null, 0, 0, 0, null, runway));
             DetectSeparation();
             return Result(true, $"Runway {runway.Designator()} active." +
                 (sentAround == 0 ? "" : $" Sent {sentAround} {(sentAround == 1 ? "arrival" : "arrivals")} around on the published missed approach."));
@@ -808,8 +809,8 @@ namespace ATC.Core
             double speed = 0, string fix = null, string beaconCode = null, TrackOwner? handoffPosition = null,
             FlightPlan plan = null)
         {
-            if (recordsCommands)
-                commands.Add(new ShiftCommand(ticks, kind, flight.Callsign, heading, altitude, speed, fix,
+            if (recordsCommands || sessionCapture != null)
+                RecordCommand(new ShiftCommand(ticks, kind, flight.Callsign, heading, altitude, speed, fix,
                     beaconCode: beaconCode, handoffPosition: handoffPosition, plan: plan));
         }
 

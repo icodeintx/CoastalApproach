@@ -58,6 +58,7 @@ namespace ATC.Presentation
                     "The automatic outage timer ran out. Replay to identify the degraded tracks and restore the sensors using Status.",
                 "REPLAY EXERCISE", () => StartDegradedPractice(kind),
                 "OTHER OUTAGES", ShowDegradedPracticeMenu, "MAIN MENU", ShowStart);
+            SetVisible(resultSaveReplayButton, capture != null);
             SetVisible(operationsMenuButton, false);
             SetVisible(alertPracticeMenuButton, false);
             SetVisible(approachMonitoringMenuButton, false);

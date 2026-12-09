@@ -69,6 +69,8 @@ Open **Status** below the scope to see facility surveillance coverage, visible t
 
 **Degraded-Mode Practice** has two replayable exercises. **Radar Outage** starts in Radar mode. Switch to Fused to use live ADS-B while the radar-only track loses updates, then restore Radar. **Dual Outage** lets you watch a selected track change from **C** (coasting) to **L** (last known) before restoring Radar and then ADS-B. The exercise ends after both practice tracks stay live for two simulation seconds.
 
+**Save Replay** keeps the current session from its starting point through the time you save. The recording includes radar and ADS-B reports, source outages, display and filter changes, selection and map view, and controller actions with their results. From **Main Menu → Session Replay**, play the latest saved recording, change playback speed, or pause to seek. Replay uses simulation time, so time spent paused does not add dead time. Each save replaces the previous local recording. For a resumed shift, recording starts at the resumed checkpoint.
+
 When a track loses live reports, **C** marks its estimated position based on its last reported ground track and speed. The estimate lasts up to 15 simulation seconds from the interruption. After that, selected, alerted, and coordination tracks show their last measured position as **L**. A fresh report automatically restores the live plot.
 
 Select an unowned track and choose **Acquire Track** before issuing clearances. BAY315 starts unowned in Coastal Shift. Select an adjacent track to inspect it while its controller retains clearance authority.

@@ -610,6 +610,49 @@ var checks = new (string Name, Action Run)[]
         sim.Advance(50);
         True(sim.GetRadarAlerts(left) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);
     }),
+    ("A saved 40-aircraft session replays actual reports, view changes, and controller actions", () =>
+    {
+        var exercise = new DegradedPractice(DegradedPracticeKind.DualOutage, addBackgroundTraffic: true);
+        Simulation model = exercise.Model;
+        var capture = model.StartSessionRecording();
+        capture.View(model.ElapsedTicks, "fused and coasting");
+        model.Paused = false;
+        model.Advance(16);
+        capture.View(model.ElapsedTicks, "fused and last known");
+        model.Advance(2);
+        var restored = model.SetSurveillanceOutage(SurveillanceSource.Radar, 0);
+        capture.Note(model.ElapsedTicks, restored.Message, restored.Accepted);
+        var vector = model.IssueVector("RAD21", 160, 4200, 170);
+        True(vector.Accepted);
+        capture.Note(model.ElapsedTicks, vector.Message, vector.Accepted);
+        model.LookAheadSeconds = 45;
+        capture.View(model.ElapsedTicks, "radar, new leader length");
+        model.Advance(8);
+        var source = model.GetSurveillanceReport(exercise.Primary, SurveillanceMode.Fused) ??
+            throw new Exception("Missing original radar report.");
+        string path = Path.Combine(Path.GetTempPath(), $"coastal-replay-{Guid.NewGuid():N}.atcr");
+        try
+        {
+            capture.Snapshot("dual-outage", null, model.ElapsedTicks).Save(path);
+            var replay = new SessionPlayer(SessionRecording.Load(path),
+                new DegradedPractice(DegradedPracticeKind.DualOutage, addBackgroundTraffic: true).Model);
+            True(replay.Model.Aircraft.Count == 40 && replay.View == "fused and coasting");
+            replay.Advance(160);
+            True(replay.View == "fused and last known" && replay.Model.Coverage == SurveillanceCoverage.NoLiveSources);
+            True(replay.Model.GetSurveillanceTrack(replay.Model.Find("RAD21"), SurveillanceMode.Fused, true)?.State ==
+                SurveillanceTrackState.LastKnown);
+            replay.Advance(20);
+            True(replay.View == "radar, new leader length" && replay.Model.Coverage == SurveillanceCoverage.RadarOnly);
+            True(replay.Model.LookAheadSeconds == 45 && replay.Model.Find("RAD21").TargetHeading == 160 &&
+                replay.RecentActions.Count == 2 && replay.RecentActions[0].Text == vector.Message);
+            replay.Advance(80);
+            var recorded = replay.Model.GetSurveillanceReport(replay.Model.Find("RAD21"), SurveillanceMode.Fused) ??
+                throw new Exception("Missing recorded radar report.");
+            True(recorded.Source == source.Source && recorded.Tick == source.Tick && recorded.Position.DistanceTo(source.Position) == 0);
+            True(recorded.Altitude == source.Altitude && recorded.GroundSpeed == source.GroundSpeed && replay.RemainingTicks == 0);
+        }
+        finally { File.Delete(path); }
+    }),
     ("Degraded-mode drills verify fallback, coasting, and recovery with 40 aircraft", () =>
     {
         const SurveillanceMode fused = SurveillanceMode.Fused;

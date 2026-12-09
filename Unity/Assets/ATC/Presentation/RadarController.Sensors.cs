@@ -158,6 +158,7 @@ namespace ATC.Presentation
 
         private void ShowSensorResult(CommandResult result)
         {
+            CaptureReplayAction(result);
             sensorMessage.text = result.Message;
             sensorMessage.style.color = result.Accepted ? Cyan : Alert;
             Play(result.Accepted ? acceptedTone : rejectedTone);

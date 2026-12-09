@@ -77,6 +77,7 @@ namespace ATC.Presentation
                 : $"{alertPractice.Name} exercise incomplete. Acknowledge the alert and use a vector to resolve it while the aircraft is still in the exercise.";
             ConfigureOverlay(resolved ? "Alert resolved" : "Try again", result, "REPLAY EXERCISE",
                 () => StartAlertPractice(kind), "OTHER ALERTS", ShowAlertPracticeMenu, "MAIN MENU", ShowStart);
+            SetVisible(resultSaveReplayButton, capture != null);
             SetVisible(operationsMenuButton, false);
             SetVisible(alertPracticeMenuButton, false);
             SetVisible(approachMonitoringMenuButton, false);
