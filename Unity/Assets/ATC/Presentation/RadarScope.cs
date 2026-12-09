@@ -91,6 +91,7 @@ namespace ATC.Presentation
         private Rect selectedTagBounds;
         private int dragPointer = -1, labelCount;
         public long TargetLayoutRevision { get; private set; }
+        internal (int Live, int Coasting, int LastKnown) VisibleTrackCounts { get; private set; }
         private enum TextKind { Heading, Data, TagTitle, TagMarker, AlertMarker, Map, Bearing }
         private enum AlertDisplayPriority { Normal, Acknowledged, Unacknowledged, AcknowledgedBreach, UnacknowledgedBreach }
         private const TextKind headingStyle = TextKind.Heading, tagData = TextKind.Data,
@@ -629,13 +630,17 @@ namespace ATC.Presentation
         {
             int approachCount = 0;
             int coastingCount = 0;
+            int lastKnownCount = 0;
             bool hasVisibleCondition = false;
             foreach (var target in scopeTargets)
             {
                 if (target.Flight.Status == FlightStatus.Approach) approachCount++;
-                if (DisplayTrack(target.Flight).Value.State == SurveillanceTrackState.Coasting) coastingCount++;
+                var state = DisplayTrack(target.Flight).Value.State;
+                if (state == SurveillanceTrackState.Coasting) coastingCount++;
+                if (state == SurveillanceTrackState.LastKnown) lastKnownCount++;
                 if (HasSpecialCondition(target.Flight)) hasVisibleCondition = true;
             }
+            VisibleTrackCounts = (scopeTargets.Count - coastingCount - lastKnownCount, coastingCount, lastKnownCount);
             Fill(LeftHud, ScopeBackground);
             Fill(RightHud, ScopeBackground);
             if (display.Precipitation != ScopePrecipitation.Off)

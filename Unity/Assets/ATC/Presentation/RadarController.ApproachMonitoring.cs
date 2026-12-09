@@ -14,6 +14,7 @@ namespace ATC.Presentation
             SetVisible(operationsMenuButton, false);
             SetVisible(alertPracticeMenuButton, false);
             SetVisible(approachMonitoringMenuButton, false);
+            SetVisible(degradedPracticeMenuButton, false);
         }
 
         private void StartApproachMonitoring(ApproachFacility facility, ControllerPositions? staffing = null)

@@ -5,6 +5,7 @@ namespace ATC.Core
     public enum SurveillanceMode { Fused, Radar, Adsb }
     public enum SurveillanceSource { Radar, Adsb }
     public enum SurveillanceTrackState { Live, Coasting, LastKnown }
+    public enum SurveillanceCoverage { Full, RadarOnly, AdsbOnly, NoLiveSources }
 
     public readonly struct SurveillanceTrack
     {
@@ -70,6 +71,14 @@ namespace ATC.Core
         public const int MaximumTrackCoastSeconds = 15;
         private readonly SensorSchedule radarSensor = new SensorSchedule(RadarSweepSeconds);
         private readonly SensorSchedule adsbSensor = new SensorSchedule(AdsbUpdateSeconds);
+
+        public SurveillanceCoverage Coverage => (radarSensor.OutageEnds == 0, adsbSensor.OutageEnds == 0) switch
+        {
+            (true, true) => SurveillanceCoverage.Full,
+            (true, false) => SurveillanceCoverage.RadarOnly,
+            (false, true) => SurveillanceCoverage.AdsbOnly,
+            _ => SurveillanceCoverage.NoLiveSources
+        };
 
         public SurveillanceReport? GetSurveillanceReport(Aircraft flight, SurveillanceMode mode)
         {

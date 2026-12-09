@@ -295,7 +295,8 @@ namespace ATC.Presentation
             operationsMenuButton = AddButton(card, "OPERATIONS TRAINING", 193, 419, 216, 42, ShowOperationsMenu, 14);
             alertPracticeMenuButton = AddButton(card, "ALERT PRACTICE", 424, 419, 162, 42, ShowAlertPracticeMenu, 14);
             AddButton(card, "QUIT", 601, 419, 137, 42, Application.Quit);
-            approachMonitoringMenuButton = AddButton(card, "APPROACH MONITORING", 264, 468, 252, 31, ShowApproachMonitoringMenu, 14);
+            approachMonitoringMenuButton = AddButton(card, "APPROACH MONITORING", 145, 468, 237, 31, ShowApproachMonitoringMenu, 14);
+            degradedPracticeMenuButton = AddButton(card, "DEGRADED-MODE PRACTICE", 399, 468, 237, 31, ShowDegradedPracticeMenu, 14);
         }
 
         private void BuildOptions()
@@ -394,12 +395,16 @@ namespace ATC.Presentation
             }
             operationsLesson?.Observe();
             alertPractice?.Observe();
+            degradedPractice?.Observe(surveillanceMode, selection.Flight);
             Refresh();
             if (benchmark != null)
                 benchmark.FinishFrame(start, afterCore, System.Diagnostics.Stopwatch.GetTimestamp(), simulation);
-            if (alertPractice != null && (alertPractice.Step is AlertPracticeStep.Completed or AlertPracticeStep.Retry) &&
+            if (degradedPractice != null && (degradedPractice.Step is DegradedPracticeStep.Completed or DegradedPracticeStep.Retry) &&
+                overlay.style.display.value == DisplayStyle.None) ShowDegradedPracticeResult();
+            else if (alertPractice != null && (alertPractice.Step is AlertPracticeStep.Completed or AlertPracticeStep.Retry) &&
                 overlay.style.display.value == DisplayStyle.None) ShowAlertPracticeResult();
-            else if (alertPractice == null && simulation.Finished && overlay.style.display.value == DisplayStyle.None) ShowDebrief();
+            else if (degradedPractice == null && alertPractice == null && simulation.Finished &&
+                overlay.style.display.value == DisplayStyle.None) ShowDebrief();
             else if (Time.unscaledTime >= nextCheckpointTime) SaveActiveCheckpoint();
         }
 
@@ -522,7 +527,8 @@ namespace ATC.Presentation
             timeButton.text = $"TIME {timeScale}x";
             fullscreenButton.text = Screen.fullScreen ? "WINDOWED" : "FULLSCREEN";
             string elapsed = $"{TimeSpan.FromSeconds(simulation.ElapsedSeconds):mm\\:ss}";
-            clock.text = monitoring ? $"{elapsed}    MONITORING    LANDED {simulation.Landed}/{simulation.ArrivalCount}" :
+            clock.text = degradedPractice != null ? $"{elapsed}    DEGRADED MODE / {degradedPractice.Name.ToUpperInvariant()}" :
+                monitoring ? $"{elapsed}    MONITORING    LANDED {simulation.Landed}/{simulation.ArrivalCount}" :
                 alertPractice != null ? $"{elapsed}    ALERT PRACTICE / {alertPractice.Name.ToUpperInvariant()}" :
                 $"{elapsed}    SCORE {simulation.Score}    LANDED {simulation.Landed}/{simulation.ArrivalCount}" +
                 (simulation.DepartureCount == 0 ? "" : $"    HANDOFFS {simulation.HandedOff}/{simulation.DepartureCount}");
@@ -556,7 +562,6 @@ namespace ATC.Presentation
             }
             RefreshBeaconControls(flight, terrainAlert.HasValue || runwayAlert.HasValue);
             RefreshFlightPlanControls();
-            RefreshSensorPanel();
             RefreshTraffic();
 
             currentValues[0].text = flight == null ? "—" : $"{Math.Round(flight.Heading) % 360:000}°";
@@ -589,6 +594,7 @@ namespace ATC.Presentation
                     _ => $"Accepted by {partner}. {partner} has control."
                 };
             if (alertPractice != null) guidance.text = AlertPracticeGuidance();
+            if (degradedPractice != null) guidance.text = DegradedPracticeGuidance();
             if (monitoring && canControl && handoff == TrackHandoff.None) guidance.text = ApproachMonitoringGuidance(flight);
             bool quiz = lesson?.Current == TrainingLesson.Step.Separation;
             SetVisible(answerA, quiz);
@@ -601,6 +607,7 @@ namespace ATC.Presentation
             }
             long scopeStart = benchmark == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
             scope.Refresh(simulation, flight, textScale);
+            RefreshSensorPanel();
             benchmark?.FinishScope(scopeStart);
             RefreshQuickLook();
             RefreshDwell();
@@ -724,7 +731,7 @@ namespace ATC.Presentation
         }
 
         private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None,
-            AlertPractice practice = null)
+            AlertPractice practice = null, DegradedPractice degraded = null)
         {
             readbacks.Cancel();
             ShowSensorPanel(false);
@@ -737,6 +744,13 @@ namespace ATC.Presentation
             operationsMode = operations;
             operationsLesson = operations == OperationsMode.Guided ? new OperationsLesson(model) : null;
             alertPractice = practice;
+            degradedPractice = degraded;
+            if (degraded == null) RestorePracticeScopeMode();
+            else
+            {
+                surveillanceModeBeforePractice ??= surveillanceMode;
+                SetSurveillanceMode(degraded.InitialMode);
+            }
             simulation = model;
             ResetScopeFilters(false, false);
             windLabel.text = DescribeWind(model.Wind).ToUpperInvariant();
@@ -750,13 +764,15 @@ namespace ATC.Presentation
             timeScale = guided || operationsLesson != null ? 4 : 1;
             helpOpen = false;
             lastSeparationCount = simulation.SeparationEvents;
-            ResetSelection(practice?.Primary ?? (guided ? null : selection.NextActive(simulation.Aircraft)));
-            if (model.Facility == ApproachFacility.BayField && practice == null && !guided && !scheduledSeed.HasValue && operations == OperationsMode.None)
+            ResetSelection(degraded?.Primary ?? practice?.Primary ?? (guided ? null : selection.NextActive(simulation.Aircraft)));
+            if (model.Facility == ApproachFacility.BayField && practice == null && degraded == null &&
+                !guided && !scheduledSeed.HasValue && operations == OperationsMode.None)
             {
                 vectorFields[1].SetValueWithoutNotify("3000");
                 vectorFields[2].SetValueWithoutNotify("180");
             }
-            SetFeedback(model.Facility != ApproachFacility.BayField ? $"{model.FacilityName} monitoring · Paused" :
+            SetFeedback(degraded != null ? $"{degraded.Name} practice · Paused" :
+                model.Facility != ApproachFacility.BayField ? $"{model.FacilityName} monitoring · Paused" :
                 practice != null ? $"{practice.Name} practice · Paused" :
                 operations == OperationsMode.Guided ? "The radar pauses at each clearance decision." :
                 operations == OperationsMode.Practice ? "Operations practice · Paused" :
@@ -787,6 +803,8 @@ namespace ATC.Presentation
             ShowScopeDisplay(false);
             simulation = null;
             alertPractice = null;
+            degradedPractice = null;
+            RestorePracticeScopeMode();
             SetVisible(game, false);
             ConfigureOverlay("Choose a shift",
                 "Learn with one aircraft, manage four arrivals already on the radar, or choose a scheduled scenario." +
@@ -795,6 +813,7 @@ namespace ATC.Presentation
             SetVisible(operationsMenuButton, true);
             SetVisible(alertPracticeMenuButton, true);
             SetVisible(approachMonitoringMenuButton, true);
+            SetVisible(degradedPracticeMenuButton, true);
         }
 
         private void ShowOperationsMenu()
@@ -806,6 +825,7 @@ namespace ATC.Presentation
             SetVisible(operationsMenuButton, false);
             SetVisible(alertPracticeMenuButton, false);
             SetVisible(approachMonitoringMenuButton, false);
+            SetVisible(degradedPracticeMenuButton, false);
         }
 
         private void StartOperations(OperationsMode mode, ControllerPositions? staffing = null) =>
@@ -832,7 +852,8 @@ namespace ATC.Presentation
 
         private void RestartShift()
         {
-            if (simulation.Facility != ApproachFacility.BayField) StartApproachMonitoring(simulation.Facility, simulation.StaffedPositions);
+            if (degradedPractice != null) StartDegradedPractice(degradedPractice.Kind);
+            else if (simulation.Facility != ApproachFacility.BayField) StartApproachMonitoring(simulation.Facility, simulation.StaffedPositions);
             else if (alertPractice != null) StartAlertPractice(alertPractice.Kind);
             else if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind, simulation.Closure, simulation.StaffedPositions);
             else if (operationsMode != OperationsMode.None) StartOperations(operationsMode, simulation.StaffedPositions);
@@ -1043,14 +1064,16 @@ namespace ATC.Presentation
 
         private void CycleTime() => timeScale = timeScale == 4 ? 1 : timeScale * 2;
 
-        private void CycleSurveillanceMode()
+        private void CycleSurveillanceMode() => SetSurveillanceMode(surveillanceMode switch
         {
-            surveillanceMode = surveillanceMode switch
-            {
-                SurveillanceMode.Fused => SurveillanceMode.Radar,
-                SurveillanceMode.Radar => SurveillanceMode.Adsb,
-                _ => SurveillanceMode.Fused
-            };
+            SurveillanceMode.Fused => SurveillanceMode.Radar,
+            SurveillanceMode.Radar => SurveillanceMode.Adsb,
+            _ => SurveillanceMode.Fused
+        });
+
+        private void SetSurveillanceMode(SurveillanceMode mode)
+        {
+            surveillanceMode = mode;
             scope.SetSurveillanceMode(surveillanceMode);
             surveillanceButton.text = surveillanceMode switch
             {

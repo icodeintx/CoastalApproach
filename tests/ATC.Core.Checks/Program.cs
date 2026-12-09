@@ -610,6 +610,52 @@ var checks = new (string Name, Action Run)[]
         sim.Advance(50);
         True(sim.GetRadarAlerts(left) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);
     }),
+    ("Degraded-mode drills verify fallback, coasting, and recovery with 40 aircraft", () =>
+    {
+        const SurveillanceMode fused = SurveillanceMode.Fused;
+        var radar = new DegradedPractice(DegradedPracticeKind.RadarOutage, addBackgroundTraffic: true);
+        True(radar.Model.Aircraft.Count == 40 && radar.Model.Paused && radar.Model.Coverage == SurveillanceCoverage.AdsbOnly);
+        True(radar.InitialMode == SurveillanceMode.Radar && !radar.Restore(SurveillanceSource.Radar).Accepted);
+        radar.Observe(fused, radar.AdsbTrack);
+        True(radar.Step == DegradedPracticeStep.UseFused);
+        radar.Observe(fused, radar.Primary);
+        True(radar.Step == DegradedPracticeStep.RestoreRadar &&
+            radar.Model.GetSurveillanceTrack(radar.AdsbTrack, fused)?.State == SurveillanceTrackState.Live);
+        True(radar.Restore(SurveillanceSource.Radar).Accepted && radar.Model.Coverage == SurveillanceCoverage.Full);
+        radar.Observe(fused, radar.Primary);
+        True(radar.Step == DegradedPracticeStep.Verify && radar.Model.Paused);
+        radar.Model.Paused = false;
+        radar.Model.Advance(2);
+        radar.Observe(fused, radar.Primary);
+        True(radar.Step == DegradedPracticeStep.Completed && radar.Model.Paused);
+
+        var dual = new DegradedPractice(DegradedPracticeKind.DualOutage, addBackgroundTraffic: true);
+        True(dual.Model.Aircraft.Count == 40 && dual.Model.Coverage == SurveillanceCoverage.NoLiveSources);
+        True(dual.InitialMode == fused && dual.Model.GetSurveillanceTrack(dual.Primary, fused, retainTrack: true)?.State ==
+            SurveillanceTrackState.Coasting);
+        dual.Model.Paused = false;
+        dual.Model.Advance(Simulation.MaximumTrackCoastSeconds);
+        dual.Observe(fused, dual.Primary);
+        True(dual.Step == DegradedPracticeStep.RestoreRadar &&
+            dual.Model.GetSurveillanceTrack(dual.Primary, fused, retainTrack: true)?.State == SurveillanceTrackState.LastKnown);
+        True(!dual.Restore(SurveillanceSource.Adsb).Accepted);
+        True(dual.Restore(SurveillanceSource.Radar).Accepted && dual.Model.Coverage == SurveillanceCoverage.RadarOnly);
+        True(dual.Model.Aircraft.All(flight => dual.Model.GetSurveillanceTrack(flight, fused)?.State == SurveillanceTrackState.Live));
+        True(dual.Restore(SurveillanceSource.Adsb).Accepted);
+        dual.Observe(fused, dual.Primary);
+        dual.Model.Advance(2);
+        dual.Observe(fused, dual.Primary);
+        True(dual.Step == DegradedPracticeStep.Completed && dual.Model.Coverage == SurveillanceCoverage.Full);
+
+        var replay = new DegradedPractice(DegradedPracticeKind.DualOutage, addBackgroundTraffic: true);
+        True(replay.Model.Aircraft.Count == 40 && replay.Step == DegradedPracticeStep.WatchCoast &&
+            replay.Model.Coverage == SurveillanceCoverage.NoLiveSources && replay.Model.Paused);
+        replay.Model.Paused = false;
+        replay.Model.Advance(60);
+        replay.Model.Advance(60);
+        replay.Observe(fused, replay.Primary);
+        True(replay.Step == DegradedPracticeStep.Retry && replay.Model.Paused);
+    }),
     ("All four alert exercises can be acknowledged, resolved, and replayed with 40 aircraft", () =>
     {
         foreach (var (kind, alert, heading, altitude, speed) in new[]

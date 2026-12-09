@@ -80,6 +80,7 @@ namespace ATC.Presentation
             SetVisible(operationsMenuButton, false);
             SetVisible(alertPracticeMenuButton, false);
             SetVisible(approachMonitoringMenuButton, false);
+            SetVisible(degradedPracticeMenuButton, false);
         }
     }
 }

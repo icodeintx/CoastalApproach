@@ -65,7 +65,9 @@ Flight plans can carry any combination of **Emergency**, **Radio failure**, **ME
 
 Click **Source** to cycle **Fused**, **Radar**, and **ADS-B**. The default intervals are 4.8 seconds for radar and one second for ADS-B. Fused uses the newest report from an online source, with ADS-B taking precedence when both arrive together. The selected-track readout shows the source and age of the report. COAST7 in Coastal Shift is radar-only. Custom scenario arrivals can set `"hasAdsb": false`.
 
-Open **Sensors** to set each interval from 0.1 to 30 seconds or start a 1–300 second outage for either source. The scope shows each sensor’s status and remaining outage time. An outage ends on its own or when you choose **Restore Now**. **R** and **A** mark live fallback reports for selected tracks, separation alerts, or ongoing coordination. Timing changes and outages are included in saved scheduled shifts.
+Open **Status** below the scope to see facility surveillance coverage, visible track counts, runway availability, and staffed positions. The panel also sets update intervals from 0.1 to 30 seconds and starts 1–300 second outages for either sensor. An outage ends on its own or when you choose **Restore Now**. **R** and **A** mark live fallback reports for selected tracks, separation alerts, or ongoing coordination. Timing changes and outages are included in saved scheduled shifts.
+
+**Degraded-Mode Practice** has two replayable exercises. **Radar Outage** starts in Radar mode. Switch to Fused to use live ADS-B while the radar-only track loses updates, then restore Radar. **Dual Outage** lets you watch a selected track change from **C** (coasting) to **L** (last known) before restoring Radar and then ADS-B. The exercise ends after both practice tracks stay live for two simulation seconds.
 
 When a track loses live reports, **C** marks its estimated position based on its last reported ground track and speed. The estimate lasts up to 15 simulation seconds from the interruption. After that, selected, alerted, and coordination tracks show their last measured position as **L**. A fresh report automatically restores the live plot.
 
