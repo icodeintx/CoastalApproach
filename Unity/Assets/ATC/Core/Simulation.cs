@@ -121,7 +121,8 @@ namespace ATC.Core
         public int PendingDepartures => pendingDepartures.Count;
         public bool Finished => pending.Count == 0 && pendingDepartures.Count == 0 && aircraft.All(a => !a.IsActive);
         public bool CleanShift => Finished && Landed + HandedOff == TotalFlights && SeparationEvents == 0;
-        public RunwayEnd ActiveRunway { get; private set; } = RunwayEnd.Runway18;
+        public FacilityProfile Profile { get; }
+        public RunwayEnd ActiveRunway { get; private set; }
         public RunwayClosure Closure { get; }
         private bool RunwayClosed => IsClosureTick(ticks);
         public double? SecondsUntilRunwayClosure => ticks < closureStartsAt ? (closureStartsAt - ticks) * StepSeconds : (double?)null;
@@ -141,8 +142,10 @@ namespace ATC.Core
             }
         }
 
-        private Simulation(Wind wind, RunwayClosure closure)
+        private Simulation(Wind wind, RunwayClosure closure, FacilityProfile profile)
         {
+            Profile = profile;
+            ActiveRunway = profile.DefaultRunway;
             Wind = wind;
             Closure = closure;
             closureStartsAt = ToTicks(closure.StartSeconds);
@@ -153,15 +156,13 @@ namespace ATC.Core
         }
 
         public Simulation(IEnumerable<Aircraft> flights, Wind wind = default, RunwayClosure closure = default)
-            : this(flights, wind, closure, ApproachFacility.BayField)
+            : this(flights, wind, closure, FacilityProfile.BayField)
         {
         }
 
-        private Simulation(IEnumerable<Aircraft> flights, Wind wind, RunwayClosure closure, ApproachFacility facility)
-            : this(wind, closure)
+        private Simulation(IEnumerable<Aircraft> flights, Wind wind, RunwayClosure closure, FacilityProfile profile)
+            : this(wind, closure, profile)
         {
-            Facility = facility;
-            if (facility == ApproachFacility.Parallel) ActiveRunway = RunwayEnd.Runway18Left;
             if (flights == null) throw new ArgumentNullException(nameof(flights));
             aircraft = flights.ToList();
             if (aircraft.Count == 0 || aircraft.Any(a => a == null) ||
@@ -172,6 +173,7 @@ namespace ATC.Core
             foreach (Aircraft flight in aircraft)
             {
                 flight.SetWind(Wind);
+                flight.SetAirspace(Profile.Airspace);
                 InitializeBeacon(flight);
                 InitializeSurveillance(flight);
             }
@@ -181,7 +183,7 @@ namespace ATC.Core
         }
 
         internal Simulation(IEnumerable<ScheduledEntry> schedule, int advanceNoticeSeconds,
-            IEnumerable<ScheduledEntry> departures, Wind wind, RunwayClosure closure) : this(wind, closure)
+            IEnumerable<ScheduledEntry> departures, Wind wind, RunwayClosure closure) : this(wind, closure, FacilityProfile.BayField)
         {
             recordsCommands = true;
             aircraft = new List<Aircraft>();
@@ -209,9 +211,6 @@ namespace ATC.Core
             notice = new ArrivalNotice(pending[0]);
             return true;
         }
-
-        internal static bool IsInSector(Position position) => Math.Abs(position.East) <= SectorHalfWidthNm &&
-            Math.Abs(position.North) <= SectorHalfWidthNm;
 
         public static Simulation CoastalArrival(int? seed = null)
         {
@@ -288,8 +287,8 @@ namespace ATC.Core
 
         public CommandResult ChangeRunway(RunwayEnd runway)
         {
-            if (Facility != ApproachFacility.BayField) return Result(false, "The monitoring facility has a fixed runway configuration.");
-            if (runway != RunwayEnd.Runway18 && runway != RunwayEnd.Runway36)
+            if (!Profile.AllowsRunwayChanges) return Result(false, "The monitoring facility has a fixed runway configuration.");
+            if (!Profile.Runways.Contains(runway))
                 return Result(false, "Choose runway 18 or 36.");
             if (Finished) return Result(false, "The shift has ended.");
             if (RunwayClosed) return RejectClosedRunway();
@@ -389,7 +388,7 @@ namespace ATC.Core
             if (flight == null || !flight.IsActive) return Result(false, "Select an active aircraft.");
             if (flight.DepartureGate != null) return Result(false, "Arrival fixes are for inbound aircraft. Vector the departure or resume its exit route.");
             RunwayEnd runway = ArrivalRunway(flight);
-            ApproachFix fix = runway.ArrivalFixes().FirstOrDefault(candidate =>
+            ApproachFix fix = Profile.ArrivalFixes(runway).FirstOrDefault(candidate =>
                 string.Equals(candidate.Name, fixName, StringComparison.OrdinalIgnoreCase));
             if (fix == null) return Result(false, $"Select an arrival fix for runway {runway.Designator()}.");
             if (flight.DirectFix == fix) return Result(true, $"{flight.Callsign}: already cleared direct {fix.Name}.");
@@ -408,7 +407,7 @@ namespace ATC.Core
                 return Result(false, "Select an airborne arrival to issue a hold.");
             if (flight.Status == FlightStatus.Approach)
                 return Result(false, "Send the aircraft around before assigning a hold.");
-            HoldingPattern pattern = HoldingPattern.Published.FirstOrDefault(candidate =>
+            HoldingPattern pattern = Profile.Map.Holds.FirstOrDefault(candidate =>
                 string.Equals(candidate.Name, fixName, StringComparison.OrdinalIgnoreCase));
             if (pattern == null) return Result(false, "Choose published hold ANCHR or BUOYS.");
             if (!Navigation.IsFinite(altitude) || altitude < HoldingPattern.MinimumAltitudeFeet ||
@@ -696,6 +695,7 @@ namespace ATC.Core
                 }
 
                 entry.Flight.CheckInSeconds = ElapsedSeconds;
+                entry.Flight.SetAirspace(Profile.Airspace);
                 InitializeBeacon(entry.Flight);
                 InitializeSurveillance(entry.Flight);
                 aircraft.Add(entry.Flight);
@@ -712,6 +712,7 @@ namespace ATC.Core
                 ScheduledEntry entry = pendingDepartures[0];
                 pendingDepartures.RemoveAt(0);
                 entry.Flight.CheckInSeconds = ElapsedSeconds;
+                entry.Flight.SetAirspace(Profile.Airspace);
                 entry.Flight.SetHoldingRunway(ActiveRunway);
                 InitializeBeacon(entry.Flight);
                 InitializeSurveillance(entry.Flight);

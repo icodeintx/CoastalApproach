@@ -23,7 +23,7 @@ namespace ATC.Core
         private ExitGate(string name, double east)
         {
             Name = name;
-            Position = new Position(east, -Simulation.SectorHalfWidthNm);
+            Position = new Position(east, SectorBounds.Standard.South);
         }
 
         public static ExitGate Find(string name) =>

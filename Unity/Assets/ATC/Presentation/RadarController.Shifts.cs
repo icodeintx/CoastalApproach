@@ -313,7 +313,7 @@ namespace ATC.Presentation
             };
             if (simulation.Facility != ApproachFacility.BayField)
             {
-                id = simulation.Facility == ApproachFacility.Parallel ? "parallel-monitoring" : "converging-monitoring";
+                id = simulation.Profile.Id;
                 name = $"{simulation.FacilityName} Approach Monitoring";
             }
             ShiftProgress record = progress.GetOrCreate(id, scheduledSeed.HasValue ? difficulty : ShiftDifficulty.Standard);

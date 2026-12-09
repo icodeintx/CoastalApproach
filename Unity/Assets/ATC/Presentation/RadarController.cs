@@ -223,7 +223,7 @@ namespace ATC.Presentation
             {
                 int fixIndex = i;
                 directButtons[i] = AddButton(sidebar, "", 111 + 131 * i, 405, 127, 31,
-                    () => IssueDirect(simulation.ArrivalRunway(selection.Flight).ArrivalFixes()[fixIndex].Name), 13);
+                    () => IssueDirect(simulation.Profile.ArrivalFixes(simulation.ArrivalRunway(selection.Flight))[fixIndex].Name), 13);
             }
 
             resumeDepartureButton = AddButton(sidebar, "RESUME EXIT ROUTE", 111, 405, 258, 31,
@@ -401,8 +401,7 @@ namespace ATC.Presentation
             else if (Time.unscaledTime >= nextCheckpointTime) SaveActiveCheckpoint();
         }
 
-        private RunwayEnd OtherRunway => simulation.ActiveRunway == RunwayEnd.Runway18
-            ? RunwayEnd.Runway36 : RunwayEnd.Runway18;
+        private RunwayEnd OtherRunway => simulation.Profile.OtherRunway(simulation.ActiveRunway);
 
         private void Refresh()
         {
@@ -504,7 +503,7 @@ namespace ATC.Presentation
             SetVisible(runwayChangeButton, !monitoring && lesson == null && operationsLesson == null &&
                 alertPractice?.Kind != AlertPracticeKind.WrongRunway);
             runwayChangeButton.SetEnabled(!simulation.Finished && !runwayClosed);
-            IReadOnlyList<ApproachFix> fixes = runway.ArrivalFixes();
+            IReadOnlyList<ApproachFix> fixes = simulation.Profile.ArrivalFixes(runway);
             for (int i = 0; i < directButtons.Length; i++)
             {
                 Button button = directButtons[i];
@@ -729,12 +728,12 @@ namespace ATC.Presentation
             ClearDwell();
             ShowScopeFilters(false);
             ShowScopeDisplay(false);
-            ResetScopeFilters(false, false);
             lesson = tutorial;
             operationsMode = operations;
             operationsLesson = operations == OperationsMode.Guided ? new OperationsLesson(model) : null;
             alertPractice = practice;
             simulation = model;
+            ResetScopeFilters(false, false);
             windLabel.text = DescribeWind(model.Wind).ToUpperInvariant();
             simulation.LookAheadSeconds = practice?.Kind == AlertPracticeKind.Traffic
                 ? Simulation.DefaultLookAheadSeconds : lookAheadSeconds;

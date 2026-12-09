@@ -53,32 +53,6 @@ namespace ATC.Presentation
         private static readonly Rect RightHud = new Rect(620, 0, 230, 79);
         private static readonly Vector2 HomeCenter = new Vector2(425, 357);
         private static readonly Position RunwayThreshold = new Position(0, 0);
-        // Fictional shoreline and field geometry, in nautical miles from runway 18.
-        private static readonly Position[] Coastline =
-        {
-            new Position(3, 31), new Position(4.1, 27), new Position(6.2, 23),
-            new Position(7.1, 20.6), new Position(6.4, 18.1), new Position(4.7, 15.6),
-            new Position(4.2, 13.4), new Position(5.1, 10.8), new Position(4.2, 8.1),
-            new Position(2.7, 6.6), new Position(2.3, 4.3), new Position(1.4, 1.6),
-            new Position(1.7, -0.8), new Position(2.3, -2.4), new Position(1.7, -3.8),
-            new Position(-0.2, -4.7), new Position(-0.8, -6.1), new Position(0.3, -7.6),
-            new Position(2.4, -7.1), new Position(3.3, -8.7), new Position(2.7, -10.6),
-            new Position(4.8, -13.3), new Position(5.8, -17.4), new Position(8.2, -20.5),
-            new Position(8.7, -23.4), new Position(9.9, -25.1), new Position(12.2, -27.7),
-            new Position(12.7, -31)
-        };
-        private static readonly Position[] BarrierIsland =
-        {
-            new Position(4.2, -5.5), new Position(5.2, -5.8), new Position(6.4, -7.1),
-            new Position(7.1, -9.6), new Position(6.6, -10), new Position(5.8, -8.5),
-            new Position(4.3, -6.7), new Position(4.2, -5.5)
-        };
-        private static readonly Position[] AirportBoundary =
-        {
-            new Position(0.74, 0.37), new Position(-1.52, 0.43), new Position(-2.22, 0.03),
-            new Position(-2.22, -1.32), new Position(-1.69, -1.76), new Position(0.75, -1.76),
-            new Position(0.74, 0.37)
-        };
         private const float DetailZoom = 1.45f;
         private const int RangeRingNm = 30;
         private const float BasePixelsPerNm = 10.2f;
@@ -211,7 +185,8 @@ namespace ATC.Presentation
 
         private bool TrafficFilterActive => altitudeFloor.HasValue || altitudeCeiling.HasValue ||
             trafficFilter != ScopeTraffic.All || beaconBanks != 0;
-        private bool LayerOn(ScopeLayer layer) => (layers & layer) != 0 && display.Brightness(layer) > 0;
+        private bool LayerOn(ScopeLayer layer) =>
+            (simulation.Profile.Map.Layers & layers & layer) != 0 && display.Brightness(layer) > 0;
         private float LeaderGapAdjustment => display.LeaderLength == 0 ? -5 : display.LeaderLength == 2 ? 22 : 0;
 
         public void SetQuickLook(Action<Aircraft> inspection) => inspect = inspection;
@@ -304,14 +279,13 @@ namespace ATC.Presentation
             mapOpacity = 1;
             DrawPrecipitation();
             DrawTerrainContours();
-            bool bayField = simulation.Facility == ApproachFacility.BayField;
-            if (bayField && LayerOn(ScopeLayer.Coastline))
+            bool reciprocal = simulation.Profile.AllowsRunwayChanges;
+            if (LayerOn(ScopeLayer.Coastline))
             {
                 mapOpacity = display.CoastlineBrightness / 100f;
-                DrawMapPath(Coastline, coastLine);
-                DrawMapPath(BarrierIsland, coastLine);
+                foreach (var shoreline in simulation.Profile.Map.Shorelines) DrawMapPath(shoreline, coastLine);
             }
-            if (bayField && LayerOn(ScopeLayer.AirportDetail))
+            if (LayerOn(ScopeLayer.AirportDetail))
             {
                 mapOpacity = display.AirportBrightness / 100f;
                 DrawAirportDetail();
@@ -323,14 +297,14 @@ namespace ATC.Presentation
             }
             mapOpacity = 1;
             DrawSectorBoundary();
-            if (bayField) DrawRunway();
+            if (reciprocal) DrawRunway();
             else DrawMonitoringRunways();
             if (LayerOn(ScopeLayer.ApproachFixes))
             {
                 mapOpacity = display.FixesBrightness / 100f;
-                if (bayField) DrawApproachReferences(simulation.ActiveRunway, selection);
+                if (reciprocal) DrawApproachReferences(simulation.ActiveRunway, selection);
                 else foreach (RunwayEnd runway in simulation.FacilityRunways) DrawApproachReferences(runway, selection);
-                foreach (HoldingPattern hold in HoldingPattern.Published)
+                foreach (HoldingPattern hold in simulation.Profile.Map.Holds)
                 {
                     Vector2 fixPoint = Map(hold.Fix);
                     DrawFixSymbol(fixPoint, graduation);
@@ -392,7 +366,7 @@ namespace ATC.Presentation
                 selectedFlight?.IsAirborne == true && selectedFlight.OwnedByApproach && selectedFlight.DepartureGate == null)
             {
                 RunwayEnd runway = simulation.ArrivalRunway(selectedFlight);
-                foreach (ApproachFix fix in runway.ArrivalFixes())
+                foreach (ApproachFix fix in simulation.Profile.ArrivalFixes(runway))
                 {
                     if (!FixHitArea(Map(fix.Position), runway == RunwayEnd.Runway18Right).Contains(point)) continue;
                     direct(fix);
@@ -481,11 +455,11 @@ namespace ATC.Presentation
 
         private void DrawSectorBoundary()
         {
-            // The square is the control boundary. Range rings remain centered on the field.
-            Vector2 northwest = Map(new Position(-30, 30));
-            Vector2 northeast = Map(new Position(30, 30));
-            Vector2 southeast = Map(new Position(30, -30));
-            Vector2 southwest = Map(new Position(-30, -30));
+            SectorBounds sector = simulation.Profile.Airspace;
+            Vector2 northwest = Map(new Position(sector.West, sector.North));
+            Vector2 northeast = Map(new Position(sector.East, sector.North));
+            Vector2 southeast = Map(new Position(sector.East, sector.South));
+            Vector2 southwest = Map(new Position(sector.West, sector.South));
             Color boundary = new Color(graduation.r, graduation.g, graduation.b, 0.55f);
             Line(northwest, northeast, boundary);
             Line(northeast, southeast, boundary);
@@ -504,7 +478,7 @@ namespace ATC.Presentation
             bool drawLeft = runway == RunwayEnd.Runway18Right;
             for (int nm = 1; nm <= ApproachFix.OuterGateNm; nm++)
                 Line(Map(runway.AtDistance(nm)), Map(runway.AtDistance(nm + 0.45)), graduation);
-            foreach (ApproachFix fix in runway.ArrivalFixes())
+            foreach (ApproachFix fix in simulation.Profile.ArrivalFixes(runway))
             {
                 Vector2 point = Map(fix.Position);
                 double miles = Math.Round(runway.DistanceToThreshold(fix.Position));
@@ -565,7 +539,7 @@ namespace ATC.Presentation
         private void DrawExitGates(Aircraft flight)
         {
             if (simulation.DepartureCount == 0) return;
-            foreach (ExitGate gate in ExitGate.All)
+            foreach (ExitGate gate in simulation.Profile.DepartureGates)
             {
                 Vector2 point = Map(gate.Position);
                 Color color = flight?.DepartureGate == gate && flight.IsActive ? outboundRoute : muted;
@@ -580,28 +554,16 @@ namespace ATC.Presentation
 
         private void DrawAirportDetail()
         {
-            Vector2 taxiNorth = Map(new Position(-0.75, 0));
-            Vector2 taxiSouth = Map(RunwayEnd.Runway36.AtDistance(0, -0.75));
-            MapFootprint(new Position(-1.72, -0.36), new Position(-1.02, -1.03), airfieldFill);
-            Line(taxiNorth, taxiSouth, airfieldEdge, 1.25f);
-            Line(taxiNorth, Map(RunwayThreshold), airfieldEdge);
-            Line(taxiSouth, Map(RunwayEnd.Runway36.Threshold()), airfieldEdge);
-            Line(Map(new Position(-1.04, -0.65)), Map(new Position(-0.75, -0.65)), airfieldEdge);
+            FacilityMap map = simulation.Profile.Map;
+            var apron = map.AirportApron;
+            if (apron.HasValue)
+                MapFootprint(apron.Value.Northwest, apron.Value.Southeast, airfieldFill);
+            foreach (var path in map.AirportPaths) DrawMapPath(path.Points, airfieldEdge, path.Width);
 
             if (zoom < DetailZoom) return;
-            DrawMapPath(AirportBoundary, airfieldEdge);
-            // An angled exit joins the parallel taxiway. Short bars mark the runway-side holds.
-            Vector2 exitCorner = Map(new Position(-0.35, -0.9));
-            Line(Map(new Position(0, -0.72)), exitCorner, airfieldEdge);
-            Line(exitCorner, Map(new Position(-0.75, -0.9)), airfieldEdge);
-            Line(Map(new Position(-0.25, 0.08)), Map(new Position(-0.25, -0.08)), airfieldEdge);
-            Line(Map(RunwayEnd.Runway36.AtDistance(-0.08, -0.25)), Map(RunwayEnd.Runway36.AtDistance(0.08, -0.25)), airfieldEdge);
-            // The terminal and hangars sit west of the apron, away from the approach paths.
-            MapFootprint(new Position(-1.98, -0.43), new Position(-1.72, -0.95), airfieldEdge);
-            MapFootprint(new Position(-1.74, -0.04), new Position(-1.39, -0.26), airfieldFill);
-            MapFootprint(new Position(-1.69, -1.22), new Position(-1.32, -1.56), airfieldFill);
-            Line(Map(new Position(-1.72, -0.52)), Map(new Position(-1.48, -0.52)), airfieldEdge);
-            Line(Map(new Position(-1.72, -0.81)), Map(new Position(-1.48, -0.81)), airfieldEdge);
+            foreach (var footprint in map.AirportDetailFootprints)
+                MapFootprint(footprint.Northwest, footprint.Southeast, footprint.Accent ? airfieldEdge : airfieldFill);
+            foreach (var path in map.AirportDetailPaths) DrawMapPath(path, airfieldEdge);
         }
 
         private void MapFootprint(Position northwest, Position southeast, Color color)
@@ -611,10 +573,10 @@ namespace ATC.Presentation
             Fill(Rect.MinMaxRect(topLeft.x, topLeft.y, bottomRight.x, bottomRight.y), color);
         }
 
-        private void DrawMapPath(Position[] path, Color color)
+        private void DrawMapPath(IReadOnlyList<Position> path, Color color, float width = 1)
         {
-            for (int i = 1; i < path.Length; i++)
-                Line(Map(path[i - 1]), Map(path[i]), color);
+            for (int i = 1; i < path.Count; i++)
+                Line(Map(path[i - 1]), Map(path[i]), color, width);
         }
 
         private void DrawFixSymbol(Vector2 point, Color color, float radius = 4, bool dashed = false, float width = 1)
@@ -823,22 +785,22 @@ namespace ATC.Presentation
             if (LayerOn(ScopeLayer.RangeRings))
                 for (int bearing = 0; bearing < 360; bearing += 30)
                     tagObstacles.Add(BearingLabel(bearing));
-            if (simulation.Facility == ApproachFacility.BayField) tagObstacles.Add(FieldCaption());
+            if (simulation.Profile.AllowsRunwayChanges) tagObstacles.Add(FieldCaption());
             else AddMonitoringRunwayObstacles();
             if (LayerOn(ScopeLayer.ApproachFixes))
             {
-                if (simulation.Facility == ApproachFacility.BayField)
+                if (simulation.Profile.AllowsRunwayChanges)
                 {
-                    foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes()) tagObstacles.Add(FixHitArea(Map(fix.Position)));
+                    foreach (ApproachFix fix in simulation.Profile.ArrivalFixes(simulation.ActiveRunway)) tagObstacles.Add(FixHitArea(Map(fix.Position)));
                 }
                 else foreach (RunwayEnd runway in simulation.FacilityRunways)
-                    foreach (ApproachFix fix in runway.ArrivalFixes())
+                    foreach (ApproachFix fix in simulation.Profile.ArrivalFixes(runway))
                         tagObstacles.Add(FixHitArea(Map(fix.Position), runway == RunwayEnd.Runway18Right));
-                foreach (HoldingPattern hold in HoldingPattern.Published)
+                foreach (HoldingPattern hold in simulation.Profile.Map.Holds)
                     tagObstacles.Add(FixHitArea(Map(hold.Fix)));
             }
             if (LayerOn(ScopeLayer.ExitGates) && simulation.DepartureCount > 0)
-                foreach (ExitGate gate in ExitGate.All)
+                foreach (ExitGate gate in simulation.Profile.DepartureGates)
                     tagObstacles.Add(ExitGateLabel(gate, Map(gate.Position)));
             firstTargetObstacle = tagObstacles.Count;
             radarTargetCount = 0;

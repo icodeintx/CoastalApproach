@@ -25,6 +25,7 @@ namespace ATC.Core
         public RunwayEnd AssignedRunway { get; private set; } = RunwayEnd.Runway18;
         public string Callsign { get; }
         public AircraftPerformance Performance { get; }
+        internal SectorBounds Airspace { get; private set; } = SectorBounds.Standard;
         public Position Position { get; private set; }
         public double Heading { get; private set; }
         public double Altitude { get; private set; }
@@ -229,6 +230,7 @@ namespace ATC.Core
         }
 
         internal void AssignArrivalRunway(RunwayEnd runway) => AssignedRunway = runway;
+        internal void SetAirspace(SectorBounds airspace) => Airspace = airspace;
 
         internal void Land() => Status = FlightStatus.Landed;
 
@@ -243,7 +245,7 @@ namespace ATC.Core
                 ApproachOutcome outcome = AssessFinal(previousPosition, motion, runway);
                 if (outcome != ApproachOutcome.Continuing)
                     return outcome == ApproachOutcome.Touchdown ? step : 0;
-                if (!Simulation.IsInSector(motion.Position)) return 0;
+                if (!Airspace.Contains(motion.Position)) return 0;
             }
             return 0;
         }
@@ -267,7 +269,7 @@ namespace ATC.Core
                 ApproachOutcome outcome = preview.AdvanceFlight(1, null);
                 samples[second] = new SeparationSample(preview.Position, preview.Altitude);
                 if (preview.Status == FlightStatus.Exited)
-                    return second - 1 + SeparationProjection.TimeToSectorEdge(previous, preview.Position.East - previous.East,
+                    return second - 1 + Airspace.SecondsToExit(previous, preview.Position.East - previous.East,
                         preview.Position.North - previous.North);
                 if (outcome == ApproachOutcome.Touchdown)
                 {
@@ -346,7 +348,7 @@ namespace ATC.Core
                     }
                 }
             }
-            if (!Simulation.IsInSector(Position))
+            if (!Airspace.Contains(Position))
             {
                 Status = FlightStatus.Exited;
                 DirectFix = null;

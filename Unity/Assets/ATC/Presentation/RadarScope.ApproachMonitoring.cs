@@ -11,11 +11,10 @@ namespace ATC.Presentation
 
         private void DrawMonitoringRunways()
         {
-            if (simulation.Facility == ApproachFacility.Parallel)
+            if (simulation.Profile.ProtectedFinalZone is SectorBounds zone)
             {
-                float halfWidth = (float)Simulation.ParallelZoneHalfWidthNm;
-                Vector2 northWest = Map(new Position(-halfWidth, ApproachFix.OuterGateNm));
-                Vector2 southEast = Map(new Position(halfWidth, 0));
+                Vector2 northWest = Map(new Position(zone.West, zone.North));
+                Vector2 southEast = Map(new Position(zone.East, zone.South));
                 Fill(Rect.MinMaxRect(northWest.x, northWest.y, southEast.x, southEast.y), MonitorZoneColor);
                 Line(northWest, new Vector2(northWest.x, southEast.y), graduation);
                 Line(new Vector2(southEast.x, northWest.y), southEast, graduation);
@@ -33,12 +32,8 @@ namespace ATC.Presentation
                 Rect caption = MonitoringRunwayCaption(runway);
                 Text(caption.x, caption.y, caption.width, caption.height, $"RWY {runway.Designator()}", mapLabel, color);
             }
-            if (simulation.Facility == ApproachFacility.Converging)
-            {
-                Position start = RunwayEnd.Runway23.Threshold(), next = RunwayEnd.Runway23.AtDistance(-1);
-                Position crossing = RunwayEnd.Runway23.AtDistance(start.East / (next.East - start.East));
+            if (simulation.Profile.RunwayIntersection is Position crossing)
                 DrawFixSymbol(Map(crossing), MonitorColor, 5);
-            }
         }
 
         private Rect MonitoringRunwayCaption(RunwayEnd runway)

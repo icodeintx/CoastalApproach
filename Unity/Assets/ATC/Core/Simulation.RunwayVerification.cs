@@ -39,9 +39,7 @@ namespace ATC.Core
                     (flight.Status != FlightStatus.Controlled && flight.Status != FlightStatus.Approach)) continue;
 
                 RunwayEnd expected = flight.Status == FlightStatus.Approach ? flight.AssignedRunway : ArrivalRunway(flight);
-                RunwayEnd other = Facility == ApproachFacility.BayField
-                    ? (expected == RunwayEnd.Runway18 ? RunwayEnd.Runway36 : RunwayEnd.Runway18)
-                    : (expected == FacilityRunways[0] ? FacilityRunways[1] : FacilityRunways[0]);
+                RunwayEnd other = Profile.OtherRunway(expected);
                 if (!IsLinedUp(flight, other)) continue;
 
                 runwayAlerts.Add(flight, new RunwayVerificationAlert(expected, other));

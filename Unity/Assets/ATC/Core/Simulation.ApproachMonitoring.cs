@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace ATC.Core
 {
-    public enum ApproachFacility { BayField, Parallel, Converging }
     public enum ApproachMonitorKind { ParallelDrift, ParallelZone, ConvergingGap }
 
     public readonly struct ApproachMonitorAlert
@@ -22,14 +21,8 @@ namespace ATC.Core
 
     public sealed partial class Simulation
     {
-        public const double ParallelZoneHalfWidthNm = 0.45;
+        public const double ParallelZoneHalfWidthNm = FacilityProfile.TwinBayZoneHalfWidthNm;
         private const int ParallelDriftLookAheadSeconds = 20;
-        private static readonly IReadOnlyList<RunwayEnd> ParallelRunways =
-            Array.AsReadOnly(new[] { RunwayEnd.Runway18Left, RunwayEnd.Runway18Right });
-        private static readonly IReadOnlyList<RunwayEnd> ConvergingRunways =
-            Array.AsReadOnly(new[] { RunwayEnd.Runway18, RunwayEnd.Runway23 });
-        private static readonly IReadOnlyList<RunwayEnd> BayRunways =
-            Array.AsReadOnly(new[] { RunwayEnd.Runway18, RunwayEnd.Runway36 });
         private readonly Dictionary<Aircraft, ApproachMonitorAlert> approachMonitorAlerts =
             new Dictionary<Aircraft, ApproachMonitorAlert>();
         private readonly RunwayWindow sharedRunwayWindow = new RunwayWindow();
@@ -41,26 +34,16 @@ namespace ATC.Core
             public Aircraft Occupant, LandingBlocker;
         }
 
-        public ApproachFacility Facility { get; }
-        public string FacilityName => Facility switch
-        {
-            ApproachFacility.Parallel => "Twin Bay",
-            ApproachFacility.Converging => "Cape Junction",
-            _ => "Bay Field"
-        };
-        public IReadOnlyList<RunwayEnd> FacilityRunways => Facility switch
-        {
-            ApproachFacility.Parallel => ParallelRunways,
-            ApproachFacility.Converging => ConvergingRunways,
-            _ => BayRunways
-        };
+        public ApproachFacility Facility => Profile.Kind;
+        public string FacilityName => Profile.Name;
+        public IReadOnlyList<RunwayEnd> FacilityRunways => Profile.Runways;
         public int ApproachMonitorAlertCount => approachMonitorAlerts.Count;
 
         public RunwayEnd ArrivalRunway(Aircraft flight) =>
-            Facility != ApproachFacility.BayField && flight != null ? flight.AssignedRunway : ActiveRunway;
+            !Profile.AllowsRunwayChanges && flight != null ? flight.AssignedRunway : ActiveRunway;
 
         private RunwayWindow LandingWindowFor(RunwayEnd runway) =>
-            Facility == ApproachFacility.Parallel && runway == RunwayEnd.Runway18Right ? rightRunwayWindow : sharedRunwayWindow;
+            Profile.IndependentRunways && runway == Profile.Runways[1] ? rightRunwayWindow : sharedRunwayWindow;
 
         public RunwayStatus GetRunwayStatus(RunwayEnd runway)
         {
@@ -91,8 +74,9 @@ namespace ATC.Core
             if (facility != ApproachFacility.Parallel && facility != ApproachFacility.Converging)
                 throw new ArgumentOutOfRangeException(nameof(facility));
             bool parallel = facility == ApproachFacility.Parallel;
-            RunwayEnd first = parallel ? RunwayEnd.Runway18Right : RunwayEnd.Runway18;
-            RunwayEnd second = parallel ? RunwayEnd.Runway18Left : RunwayEnd.Runway23;
+            FacilityProfile profile = FacilityProfile.For(facility);
+            RunwayEnd first = parallel ? profile.Runways[1] : profile.Runways[0];
+            RunwayEnd second = profile.OtherRunway(first);
             var flights = new List<Aircraft>
             {
                 Arrival(parallel ? "PINE21" : "CAPE21", first, parallel ? 8 : 6, parallel ? 1.18 : 0, parallel ? 155 : first.Course()),
@@ -106,7 +90,7 @@ namespace ATC.Core
                     flight.AssignArrivalRunway(i % 2 == 0 ? first : second);
                     flights.Add(flight);
                 }
-            return new Simulation(flights, default, default, facility) { Paused = true };
+            return new Simulation(flights, default, default, profile) { Paused = true };
         }
 
         private static Aircraft Arrival(string callsign, RunwayEnd runway, double distance, double offset, double heading)
@@ -120,20 +104,20 @@ namespace ATC.Core
         {
             if (Facility == ApproachFacility.BayField) return;
             approachMonitorAlerts.Clear();
-            if (Facility == ApproachFacility.Parallel)
+            if (Profile.ProtectedFinalZone is SectorBounds zone)
             {
-                foreach (SeparationProjection projection in projections) MonitorParallel(projection.Flight);
+                foreach (SeparationProjection projection in projections) MonitorParallel(projection.Flight, zone);
                 return;
             }
 
             foreach (SeparationProjection projection in projections)
             {
                 Aircraft lead = projection.Flight;
-                if (lead.AssignedRunway != RunwayEnd.Runway18 || !IsSequencedOnFinal(lead, out double leadDistance)) continue;
+                if (lead.AssignedRunway != Profile.Runways[0] || !IsSequencedOnFinal(lead, out double leadDistance)) continue;
                 foreach (SeparationProjection other in projections)
                 {
                     Aircraft follow = other.Flight;
-                    if (follow.AssignedRunway != RunwayEnd.Runway23 || !IsSequencedOnFinal(follow, out double followDistance)) continue;
+                    if (follow.AssignedRunway != Profile.Runways[1] || !IsSequencedOnFinal(follow, out double followDistance)) continue;
                     double gap = Math.Abs(SecondsToThreshold(lead, leadDistance) - SecondsToThreshold(follow, followDistance));
                     if (gap >= MinimumLandingIntervalSeconds) continue;
                     AddConvergingAlert(lead, follow, gap);
@@ -148,26 +132,27 @@ namespace ATC.Core
                 approachMonitorAlerts[flight] = new ApproachMonitorAlert(ApproachMonitorKind.ConvergingGap, gap, other);
         }
 
-        private void MonitorParallel(Aircraft flight)
+        private void MonitorParallel(Aircraft flight, SectorBounds zone)
         {
             if (flight.DepartureGate != null || flight.Hold != null ||
                 (flight.Status != FlightStatus.Approach && flight.Status != FlightStatus.Controlled)) return;
             double north = flight.Position.North;
-            if (north <= 0 || north > ApproachFix.OuterGateNm ||
+            if (north <= zone.South || north > zone.North ||
                 Math.Abs(flight.Altitude - north * 300) > 900) return;
-            double direction = flight.AssignedRunway == RunwayEnd.Runway18Left ? 1 : -1;
+            double direction = flight.AssignedRunway == Profile.DefaultRunway ? 1 : -1;
             double side = direction * flight.Position.East;
+            double boundary = direction > 0 ? zone.East : -zone.West;
             if (side < -2.55) return;
-            if (side <= ParallelZoneHalfWidthNm)
+            if (side <= boundary)
             {
                 approachMonitorAlerts[flight] = new ApproachMonitorAlert(ApproachMonitorKind.ParallelZone, 0);
                 return;
             }
             double closingKnots = -direction * flight.GroundVelocity.East;
             if (closingKnots <= 0) return;
-            double seconds = (side - ParallelZoneHalfWidthNm) * 3600 / closingKnots;
+            double seconds = (side - boundary) * 3600 / closingKnots;
             double entryNorth = north + flight.GroundVelocity.North * seconds / 3600;
-            if (seconds <= ParallelDriftLookAheadSeconds && entryNorth > 0 && entryNorth <= ApproachFix.OuterGateNm)
+            if (seconds <= ParallelDriftLookAheadSeconds && entryNorth > zone.South && entryNorth <= zone.North)
                 approachMonitorAlerts[flight] = new ApproachMonitorAlert(ApproachMonitorKind.ParallelDrift, seconds);
         }
     }

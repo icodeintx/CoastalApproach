@@ -49,10 +49,11 @@ namespace ATC.Core
             }
         }
 
-        private static bool CanReachTerrain(Position position, double reach)
+        private bool CanReachTerrain(Position position, double reach)
         {
-            for (int i = 0; i < TerrainMap.Features.Count; i++)
-                if (TerrainMap.Features[i].WithinReach(position, reach)) return true;
+            var terrain = Profile.Map.Terrain;
+            for (int i = 0; i < terrain.Count; i++)
+                if (terrain[i].WithinReach(position, reach)) return true;
             return false;
         }
 
@@ -65,12 +66,13 @@ namespace ATC.Core
             return null;
         }
 
-        private static TerrainAlert? CheckTerrain(SeparationSample sample, int secondsAhead)
+        private TerrainAlert? CheckTerrain(SeparationSample sample, int secondsAhead)
         {
             TerrainAlert? alert = null;
-            for (int i = 0; i < TerrainMap.Features.Count; i++)
+            var terrain = Profile.Map.Terrain;
+            for (int i = 0; i < terrain.Count; i++)
             {
-                TerrainFeature feature = TerrainMap.Features[i];
+                TerrainFeature feature = terrain[i];
                 double surface = feature.ElevationAt(sample.Position);
                 double floor = surface + TerrainClearanceFeet;
                 if (surface > 0 && sample.Altitude < floor &&

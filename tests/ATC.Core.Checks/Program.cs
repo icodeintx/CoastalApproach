@@ -670,6 +670,10 @@ var checks = new (string Name, Action Run)[]
             for (int i = 0; i < 37; i++)
                 traffic.Add(new Aircraft($"BG{i:00}", new Position(-24 + i % 7 * 7, -27 + i / 7 * 5), 90, 12000, 160));
             var sim = new Simulation(traffic, wind);
+            True(sim.Profile == FacilityProfile.BayField && sim.Profile.Map.Layers == ScopeLayer.All &&
+                sim.Profile.Map.Shorelines.Count == 2 && sim.Profile.ArrivalFixes(RunwayEnd.Runway18)[0].Name == "HARBX");
+            True(sim.Profile.Airspace.Contains(new Position(30, -30)) &&
+                !sim.Profile.Airspace.Contains(new Position(30.01, -30)));
             if (runway == RunwayEnd.Runway36) True(sim.ChangeRunway(runway).Accepted);
             var lead = sim.Find("HEAVY");
             var follow = sim.Find("LIGHT");
@@ -693,6 +697,9 @@ var checks = new (string Name, Action Run)[]
         var crossing = Simulation.CreateApproachPractice(ApproachFacility.Parallel, addBackgroundTraffic: true);
         var drift = crossing.Find("PINE21");
         True(crossing.Aircraft.Count == 40 && crossing.Paused && crossing.SeparationEvents == 0);
+        True(crossing.Profile == FacilityProfile.TwinBay && crossing.Profile.ProtectedFinalZone.HasValue &&
+            crossing.Profile.IndependentRunways && crossing.Profile.ArrivalFixes(drift.AssignedRunway)[0].Name == "PINEW");
+        True((crossing.Profile.Map.Layers & ScopeLayer.Coastline) == 0 && crossing.Profile.DepartureGates.Count == 0);
         True(crossing.GetApproachMonitorAlert(drift) is { Kind: ApproachMonitorKind.ParallelDrift, Seconds: > 0 });
         True(crossing.GetArrivalSpacing(drift) == null);
         crossing.Paused = false;
@@ -718,6 +725,8 @@ var checks = new (string Name, Action Run)[]
         var sim = Simulation.CreateApproachPractice(ApproachFacility.Converging, addBackgroundTraffic: true);
         var cape = sim.Find("CAPE21");
         var marsh = sim.Find("MARSH42");
+        True(sim.Profile == FacilityProfile.CapeJunction && sim.Profile.RunwayIntersection.HasValue &&
+            !sim.Profile.IndependentRunways && sim.Profile.ArrivalFixes(marsh.AssignedRunway)[0].Name == "CROSS");
         True(sim.Aircraft.Count == 40 && sim.GetApproachMonitorAlert(cape) is
             { Kind: ApproachMonitorKind.ConvergingGap, Other: var other } && other == marsh);
         True(sim.GetApproachMonitorAlert(marsh)?.Other == cape);
