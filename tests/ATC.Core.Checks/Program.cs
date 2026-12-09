@@ -688,6 +688,48 @@ var checks = new (string Name, Action Run)[]
             True(sim.GetArrivalSpacing(follow) == null);
         }
     }),
+    ("Parallel monitoring warns of drift and keeps each runway's reservations separate with 40 tracks", () =>
+    {
+        var crossing = Simulation.CreateApproachPractice(ApproachFacility.Parallel, addBackgroundTraffic: true);
+        var drift = crossing.Find("PINE21");
+        True(crossing.Aircraft.Count == 40 && crossing.Paused && crossing.SeparationEvents == 0);
+        True(crossing.GetApproachMonitorAlert(drift) is { Kind: ApproachMonitorKind.ParallelDrift, Seconds: > 0 });
+        True(crossing.GetArrivalSpacing(drift) == null);
+        crossing.Paused = false;
+        crossing.Advance(15);
+        True(crossing.GetApproachMonitorAlert(drift) is { Kind: ApproachMonitorKind.ParallelZone });
+        True(crossing.IssueVector("PINE21", 225, 2400, 160).Accepted);
+        crossing.Advance(45);
+        True(crossing.GetApproachMonitorAlert(drift) == null);
+
+        var parallel = Simulation.CreateApproachPractice(ApproachFacility.Parallel, addBackgroundTraffic: true);
+        True(!parallel.ChangeRunway(RunwayEnd.Runway36).Accepted);
+        True(!parallel.ClearDirect("PINE21", "PINEE").Accepted);
+        True(parallel.ClearApproach("PINE21").Accepted && parallel.ClearApproach("ELM42").Accepted);
+        True(parallel.Find("PINE21").AssignedRunway == RunwayEnd.Runway18Right);
+        True(parallel.Find("ELM42").AssignedRunway == RunwayEnd.Runway18Left);
+        parallel.Paused = false;
+        for (int i = 0; i < 290 && parallel.Landed < 2; i++) parallel.Advance(1);
+        True(parallel.Landed == 2 && parallel.SeparationEvents == 0 &&
+            parallel.GetRunwayOccupant(RunwayEnd.Runway18Left) == parallel.Find("ELM42"));
+    }),
+    ("Converging approaches monitor both tracks and share crossing runway occupancy with 40 tracks", () =>
+    {
+        var sim = Simulation.CreateApproachPractice(ApproachFacility.Converging, addBackgroundTraffic: true);
+        var cape = sim.Find("CAPE21");
+        var marsh = sim.Find("MARSH42");
+        True(sim.Aircraft.Count == 40 && sim.GetApproachMonitorAlert(cape) is
+            { Kind: ApproachMonitorKind.ConvergingGap, Other: var other } && other == marsh);
+        True(sim.GetApproachMonitorAlert(marsh)?.Other == cape);
+        True(sim.ClearApproach("CAPE21").Accepted && !sim.ClearApproach("MARSH42").Accepted);
+        True(sim.IssueVector("CAPE21", 270, 2800, 160).Accepted && sim.ClearApproach("MARSH42").Accepted);
+        sim.Paused = false;
+        sim.Advance(40);
+        True(sim.GetApproachMonitorAlert(marsh) == null && sim.GetApproachMonitorAlert(cape) == null);
+        for (int i = 0; i < 160 && marsh.Status == FlightStatus.Approach; i++) sim.Advance(1);
+        True(marsh.Status == FlightStatus.Landed && marsh.AssignedRunway == RunwayEnd.Runway23);
+        True(sim.GetRunwayOccupant(RunwayEnd.Runway18) == marsh && sim.GetRunwayStatus(RunwayEnd.Runway23) == RunwayStatus.Occupied);
+    }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
         var diverging = new Simulation(new[]

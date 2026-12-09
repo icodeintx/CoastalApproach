@@ -228,6 +228,8 @@ namespace ATC.Core
             Status = FlightStatus.Approach;
         }
 
+        internal void AssignArrivalRunway(RunwayEnd runway) => AssignedRunway = runway;
+
         internal void Land() => Status = FlightStatus.Landed;
 
         internal int PredictLandingStep(RunwayEnd runway)
@@ -236,9 +238,9 @@ namespace ATC.Core
             const int maximumSteps = (int)(FinalTimeLimitSeconds / Simulation.StepSeconds);
             for (int step = 1; step <= maximumSteps; step++)
             {
-                double previousNorth = motion.Position.North;
+                Position previousPosition = motion.Position;
                 AdvanceOnFinal(ref motion, runway, Simulation.StepSeconds);
-                ApproachOutcome outcome = AssessFinal(previousNorth, motion, runway);
+                ApproachOutcome outcome = AssessFinal(previousPosition, motion, runway);
                 if (outcome != ApproachOutcome.Continuing)
                     return outcome == ApproachOutcome.Touchdown ? step : 0;
                 if (!Simulation.IsInSector(motion.Position)) return 0;
@@ -249,7 +251,7 @@ namespace ATC.Core
         internal ApproachOutcome Tick(double seconds, long tick) => AdvanceFlight(seconds, tick);
 
         internal bool NeedsManeuverForecast => Status == FlightStatus.Approach
-            ? Math.Abs(Position.East) > 0.05 || Math.Abs(Navigation.HeadingDelta(GroundTrack, AssignedRunway.Course())) > 0.2 ||
+            ? Math.Abs(AssignedRunway.LateralOffset(Position)) > 0.05 || Math.Abs(Navigation.HeadingDelta(GroundTrack, AssignedRunway.Course())) > 0.2 ||
                 Math.Abs(Airspeed - FinalSpeedKnots) > 0.01 || GroundSpeed > 160
             : DirectFix != null || Hold != null || followsExitRoute ||
                 Math.Abs(Navigation.HeadingDelta(Heading, TargetHeading)) > 0.01 || Math.Abs(Speed - TargetSpeed) > 0.01;
@@ -269,8 +271,8 @@ namespace ATC.Core
                         preview.Position.North - previous.North);
                 if (outcome == ApproachOutcome.Touchdown)
                 {
-                    double before = preview.AssignedRunway.DistanceToThreshold(previous.North);
-                    double after = preview.AssignedRunway.DistanceToThreshold(preview.Position.North);
+                    double before = preview.AssignedRunway.DistanceToThreshold(previous);
+                    double after = preview.AssignedRunway.DistanceToThreshold(preview.Position);
                     return second - 1 + before / (before - after);
                 }
                 if (outcome == ApproachOutcome.Unstable || outcome == ApproachOutcome.Missed)
@@ -299,7 +301,7 @@ namespace ATC.Core
                 return ApproachOutcome.Continuing;
             }
             var motion = new Motion(this);
-            double previousNorth = Position.North;
+            Position previousPosition = Position;
             CaptureRouteWaypoint();
             if (Status == FlightStatus.Approach)
             {
@@ -309,7 +311,7 @@ namespace ATC.Core
             }
             else
             {
-                if (DepartureGate != null && AssignedRunway.DistanceToThreshold(Position.North) <= -ExitGate.InitialClimbNm)
+                if (DepartureGate != null && AssignedRunway.DistanceToThreshold(Position) <= -ExitGate.InitialClimbNm)
                     InitialClimbComplete = true;
                 if (followsExitRoute)
                     TargetHeading = InitialClimbComplete ? HeadingTo(DepartureGate.Position) :
@@ -353,7 +355,7 @@ namespace ATC.Core
                 EstablishedInHold = false;
             }
             if (Status != FlightStatus.Approach) return ApproachOutcome.Continuing;
-            ApproachOutcome outcome = AssessFinal(previousNorth, motion, AssignedRunway);
+            ApproachOutcome outcome = AssessFinal(previousPosition, motion, AssignedRunway);
             return outcome == ApproachOutcome.Continuing && finalElapsed + 1e-8 >= FinalTimeLimitSeconds
                 ? ApproachOutcome.Missed : outcome;
         }
@@ -367,7 +369,7 @@ namespace ATC.Core
 
         private (double Heading, double Altitude) AdvanceOnFinal(ref Motion motion, RunwayEnd runway, double seconds)
         {
-            double distance = runway.DistanceToThreshold(motion.Position.North);
+            double distance = runway.DistanceToThreshold(motion.Position);
             double track = Navigation.Bearing(motion.Position, runway.AtDistance(distance - 1.5));
             double nextAirspeed = Navigation.MoveTowards(motion.Speed, FinalSpeedKnots, Performance.AccelerationKnotsPerSecond * seconds);
             double heading = Wind.HeadingForTrack(track, nextAirspeed);
@@ -392,16 +394,16 @@ namespace ATC.Core
                 Navigation.AdvanceWithVelocity(motion.Position, motion.GroundVelocity, seconds);
         }
 
-        private ApproachOutcome AssessFinal(double previousNorth, Motion motion, RunwayEnd runway)
+        private ApproachOutcome AssessFinal(Position previousPosition, Motion motion, RunwayEnd runway)
         {
-            double lateral = Math.Abs(motion.Position.East);
+            double lateral = Math.Abs(runway.LateralOffset(motion.Position));
             double track = Wind.IsCalm ? motion.Heading : Navigation.Bearing(default, motion.GroundVelocity);
             double groundSpeed = Wind.IsCalm ? motion.Speed : motion.GroundVelocity.DistanceTo(default);
             double alignment = Math.Abs(Navigation.HeadingDelta(track, runway.Course()));
-            double distance = runway.DistanceToThreshold(motion.Position.North);
+            double distance = runway.DistanceToThreshold(motion.Position);
             if (distance <= 0)
             {
-                return runway.DistanceToThreshold(previousNorth) > 0 && lateral <= 0.3 && alignment <= 15 &&
+                return runway.DistanceToThreshold(previousPosition) > 0 && lateral <= 0.3 && alignment <= 15 &&
                     motion.Altitude <= 200 && motion.Speed <= 160 && groundSpeed <= 160 ? ApproachOutcome.Touchdown : ApproachOutcome.Missed;
             }
             if (distance <= StabilityGateNm && (lateral > 0.35 || alignment > 15 || motion.Speed > 165 || groundSpeed > 165 ||

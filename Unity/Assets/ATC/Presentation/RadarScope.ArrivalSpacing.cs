@@ -22,9 +22,9 @@ namespace ATC.Presentation
 
         private void DrawArrivalSpacingRuler(ArrivalSpacing spacing)
         {
-            RunwayEnd runway = simulation.ActiveRunway;
-            double leadDistance = runway.DistanceToThreshold(spacing.Leader.Position.North);
-            double followDistance = runway.DistanceToThreshold(spacing.Follower.Position.North);
+            RunwayEnd runway = simulation.ArrivalRunway(spacing.Leader);
+            double leadDistance = runway.DistanceToThreshold(spacing.Leader.Position);
+            double followDistance = runway.DistanceToThreshold(spacing.Follower.Position);
             const double rulerOffset = -1.6;
             Vector2 lead = Map(runway.AtDistance(leadDistance, rulerOffset));
             Vector2 follow = Map(runway.AtDistance(followDistance, rulerOffset));

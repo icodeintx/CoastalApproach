@@ -38,7 +38,8 @@ namespace ATC.Core
             double aheadDistance = 0, behindDistance = double.PositiveInfinity;
             foreach (Aircraft flight in aircraft)
             {
-                if (flight == selected || !IsSequencedOnFinal(flight, out double distance)) continue;
+                if (flight == selected || ArrivalRunway(flight) != ArrivalRunway(selected) ||
+                    !IsSequencedOnFinal(flight, out double distance)) continue;
                 if (distance < selectedDistance ||
                     (distance == selectedDistance && string.CompareOrdinal(flight.Callsign, selected.Callsign) < 0))
                 {
@@ -60,27 +61,28 @@ namespace ATC.Core
 
         private bool IsSequencedOnFinal(Aircraft flight, out double distance)
         {
-            distance = ActiveRunway.DistanceToThreshold(flight.Position.North);
+            RunwayEnd runway = ArrivalRunway(flight);
+            distance = runway.DistanceToThreshold(flight.Position);
             return flight.DepartureGate == null && flight.Hold == null &&
-                (flight.Status == FlightStatus.Controlled || (flight.Status == FlightStatus.Approach && flight.AssignedRunway == ActiveRunway)) &&
+                (flight.Status == FlightStatus.Controlled || (flight.Status == FlightStatus.Approach && flight.AssignedRunway == runway)) &&
                 distance > 0 && distance <= ApproachFix.OuterGateNm &&
-                Math.Abs(flight.Position.East) <= 0.75 &&
+                Math.Abs(runway.LateralOffset(flight.Position)) <= 0.75 &&
                 Math.Abs(flight.Altitude - 300 * distance) <= 900 &&
-                Math.Abs(Navigation.HeadingDelta(flight.GroundTrack, ActiveRunway.Course())) <= 15;
+                Math.Abs(Navigation.HeadingDelta(flight.GroundTrack, runway.Course())) <= 15;
         }
 
         private ArrivalSpacing BuildArrivalSpacing(Aircraft lead, double leadDistance, Aircraft follow, double followDistance)
         {
             double leadEta = SecondsToThreshold(lead, leadDistance);
             double followEta = SecondsToThreshold(follow, followDistance);
-            double gapAtLeadTouchdown = Math.Max(0, followDistance - Math.Abs(follow.GroundVelocity.North) * leadEta / 3600);
+            double gapAtLeadTouchdown = Math.Max(0, followDistance - ArrivalRunway(follow).InboundComponent(follow.GroundVelocity) * leadEta / 3600);
             return new ArrivalSpacing(lead, follow, followDistance - leadDistance,
                 WakeSpacingNm(lead.Performance, follow.Performance), gapAtLeadTouchdown, followEta - leadEta);
         }
 
         private double SecondsToThreshold(Aircraft flight, double distance) =>
             scheduledTouchdowns.TryGetValue(flight, out long touchdown) ? Math.Max(0, touchdown - ticks) * StepSeconds :
-                distance * 3600 / Math.Abs(flight.GroundVelocity.North);
+                distance * 3600 / ArrivalRunway(flight).InboundComponent(flight.GroundVelocity);
 
         private static double WakeSpacingNm(AircraftPerformance lead, AircraftPerformance follow)
         {

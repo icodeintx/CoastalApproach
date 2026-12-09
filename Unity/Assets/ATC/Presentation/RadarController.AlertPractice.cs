@@ -79,6 +79,7 @@ namespace ATC.Presentation
                 () => StartAlertPractice(kind), "OTHER ALERTS", ShowAlertPracticeMenu, "MAIN MENU", ShowStart);
             SetVisible(operationsMenuButton, false);
             SetVisible(alertPracticeMenuButton, false);
+            SetVisible(approachMonitoringMenuButton, false);
         }
     }
 }

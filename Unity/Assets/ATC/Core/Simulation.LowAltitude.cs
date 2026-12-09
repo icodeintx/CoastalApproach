@@ -34,11 +34,11 @@ namespace ATC.Core
         private static double LowAltitudeFloor(Aircraft flight)
         {
             RunwayEnd runway = flight.AssignedRunway;
-            if (Math.Abs(flight.Position.East) > RunwayCorridorHalfWidthNm ||
+            if (Math.Abs(runway.LateralOffset(flight.Position)) > RunwayCorridorHalfWidthNm ||
                 Math.Abs(Navigation.HeadingDelta(flight.GroundTrack, runway.Course())) > RunwayTrackToleranceDegrees)
                 return SectorMinimumAltitudeFeet;
 
-            double distance = runway.DistanceToThreshold(flight.Position.North);
+            double distance = runway.DistanceToThreshold(flight.Position);
             if (flight.Status == FlightStatus.Approach && distance >= 0 && distance <= ApproachFix.OuterGateNm)
                 return Math.Max(0, Math.Min(SectorMinimumAltitudeFeet, 300 * distance - 300));
 

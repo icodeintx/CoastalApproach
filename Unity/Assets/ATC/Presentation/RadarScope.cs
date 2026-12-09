@@ -193,6 +193,7 @@ namespace ATC.Presentation
         }
 
         private bool RetainTrack(Aircraft flight) => simulation.GetSeparationStatus(flight) != SeparationStatus.Clear ||
+            simulation.GetApproachMonitorAlert(flight).HasValue ||
             simulation.GetRunwayVerificationAlert(flight).HasValue ||
             simulation.GetTerrainAlert(flight).HasValue || simulation.GetLowAltitudeAlertFloor(flight).HasValue || flight.TrackTerminated ||
             flight.Handoff != TrackHandoff.None || flight.PointOut != TrackPointOut.None;
@@ -303,13 +304,14 @@ namespace ATC.Presentation
             mapOpacity = 1;
             DrawPrecipitation();
             DrawTerrainContours();
-            if (LayerOn(ScopeLayer.Coastline))
+            bool bayField = simulation.Facility == ApproachFacility.BayField;
+            if (bayField && LayerOn(ScopeLayer.Coastline))
             {
                 mapOpacity = display.CoastlineBrightness / 100f;
                 DrawMapPath(Coastline, coastLine);
                 DrawMapPath(BarrierIsland, coastLine);
             }
-            if (LayerOn(ScopeLayer.AirportDetail))
+            if (bayField && LayerOn(ScopeLayer.AirportDetail))
             {
                 mapOpacity = display.AirportBrightness / 100f;
                 DrawAirportDetail();
@@ -321,11 +323,13 @@ namespace ATC.Presentation
             }
             mapOpacity = 1;
             DrawSectorBoundary();
-            DrawRunway();
+            if (bayField) DrawRunway();
+            else DrawMonitoringRunways();
             if (LayerOn(ScopeLayer.ApproachFixes))
             {
                 mapOpacity = display.FixesBrightness / 100f;
-                DrawApproachReferences(selection);
+                if (bayField) DrawApproachReferences(simulation.ActiveRunway, selection);
+                else foreach (RunwayEnd runway in simulation.FacilityRunways) DrawApproachReferences(runway, selection);
                 foreach (HoldingPattern hold in HoldingPattern.Published)
                 {
                     Vector2 fixPoint = Map(hold.Fix);
@@ -387,9 +391,10 @@ namespace ATC.Presentation
             if (hits.Count == 0 && LayerOn(ScopeLayer.ApproachFixes) &&
                 selectedFlight?.IsAirborne == true && selectedFlight.OwnedByApproach && selectedFlight.DepartureGate == null)
             {
-                foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes())
+                RunwayEnd runway = simulation.ArrivalRunway(selectedFlight);
+                foreach (ApproachFix fix in runway.ArrivalFixes())
                 {
-                    if (!FixHitArea(Map(fix.Position)).Contains(point)) continue;
+                    if (!FixHitArea(Map(fix.Position), runway == RunwayEnd.Runway18Right).Contains(point)) continue;
                     direct(fix);
                     input.StopPropagation();
                     return;
@@ -488,27 +493,29 @@ namespace ATC.Presentation
             Line(southwest, northwest, boundary);
         }
 
-        private void DrawApproachReferences(Aircraft flight)
+        private void DrawApproachReferences(RunwayEnd runway, Aircraft flight)
         {
-            RunwayEnd runway = simulation.ActiveRunway;
             float halfWidth = (float)ApproachFix.GateHalfWidthNm;
-            Vector2 outerGate = Map(runway.AtDistance(ApproachFix.OuterGateNm, -halfWidth));
-            Vector2 innerGate = Map(runway.AtDistance(ApproachFix.InnerGateNm, halfWidth));
-            Fill(new Rect(outerGate.x, Mathf.Min(outerGate.y, innerGate.y), innerGate.x - outerGate.x,
-                Mathf.Abs(outerGate.y - innerGate.y)), new Color(0.20f, 0.60f, 0.50f, 0.13f));
+            double firstDistance = runway == RunwayEnd.Runway36 ? ApproachFix.InnerGateNm : ApproachFix.OuterGateNm;
+            double secondDistance = runway == RunwayEnd.Runway36 ? ApproachFix.OuterGateNm : ApproachFix.InnerGateNm;
+            Quad(Map(runway.AtDistance(firstDistance, -halfWidth)), Map(runway.AtDistance(firstDistance, halfWidth)),
+                Map(runway.AtDistance(secondDistance, halfWidth)), Map(runway.AtDistance(secondDistance, -halfWidth)),
+                new Color(0.20f, 0.60f, 0.50f, 0.13f));
+            bool drawLeft = runway == RunwayEnd.Runway18Right;
             for (int nm = 1; nm <= ApproachFix.OuterGateNm; nm++)
                 Line(Map(runway.AtDistance(nm)), Map(runway.AtDistance(nm + 0.45)), graduation);
             foreach (ApproachFix fix in runway.ArrivalFixes())
             {
                 Vector2 point = Map(fix.Position);
-                double miles = Math.Round(runway.DistanceToThreshold(fix.Position.North));
+                double miles = Math.Round(runway.DistanceToThreshold(fix.Position));
                 if (miles == ApproachFix.InnerGateNm || miles == ApproachFix.OuterGateNm)
                     Line(Map(runway.AtDistance(miles, -halfWidth)), Map(runway.AtDistance(miles, halfWidth)), airportLine);
                 bool highlighted = flight != null && flight.IsActive &&
-                    flight.DepartureGate == null &&
-                    (flight.DirectFix == fix || FixHitArea(point).Contains(pointer));
+                    flight.DepartureGate == null && simulation.ArrivalRunway(flight) == runway &&
+                    (flight.DirectFix == fix || FixHitArea(point, drawLeft).Contains(pointer));
                 DrawFixSymbol(point, highlighted ? amber : graduation);
-                Text(point.x + 19, point.y - 9, 100, 18, $"{fix.Name}  {miles:0} NM", mapLabel, highlighted ? amber : muted);
+                Text(point.x + (drawLeft ? -93 : 19), point.y - 9, drawLeft ? 84 : 100, 18,
+                    $"{fix.Name}  {miles:0} NM", mapLabel, highlighted ? amber : muted);
             }
         }
 
@@ -628,7 +635,8 @@ namespace ATC.Presentation
             }
         }
 
-        private static Rect FixHitArea(Vector2 point) => new Rect(point.x - 9, point.y - 10, 114, 20);
+        private static Rect FixHitArea(Vector2 point, bool drawLeft = false) =>
+            new Rect(point.x - (drawLeft ? 93 : 9), point.y - 10, drawLeft ? 102 : 114, 20);
 
         private void DrawWarningLink(SeparationWarning warning)
         {
@@ -685,6 +693,9 @@ namespace ATC.Presentation
             }
             DrawSensorStatus(SurveillanceSource.Radar, "RADAR", 267);
             DrawSensorStatus(SurveillanceSource.Adsb, "ADS-B", 476);
+            if (simulation.Facility != ApproachFacility.BayField)
+                Text(476, 17, 142, 18, $"MONITOR  {simulation.ApproachMonitorAlertCount:00}", tagData,
+                    simulation.ApproachMonitorAlertCount > 0 ? MonitorColor : muted);
             if (simulation.RunwayVerificationAlertCount > 0)
                 Text(267, 17, 145, 18, $"WRONG RWY  {simulation.RunwayVerificationAlertCount:00}", tagData, RunwayVerificationColor);
             if (simulation.LowAltitudeAlertCount > 0)
@@ -706,7 +717,8 @@ namespace ATC.Presentation
             Fill(new Rect(0, 701, ScopeBounds.width, 39), new Color(0.037f, 0.091f, 0.102f));
             Fill(new Rect(0, 701, ScopeBounds.width, 1), grid);
             Aircraft flight = simulation.Find(selected);
-            string activeRunway = simulation.ActiveRunway.Designator();
+            RunwayEnd selectedRunway = simulation.ArrivalRunway(flight);
+            string activeRunway = selectedRunway.Designator();
             if (flight != null && flight.IsActive && DisplayTrack(flight) is SurveillanceTrack track)
             {
                 if (HasSpecialCondition(flight))
@@ -715,7 +727,7 @@ namespace ATC.Presentation
                     Text(267, 57, 350, 22, SpecialConditionCaption(flight.Plan.Conditions), tagData, outboundRoute);
                 }
                 SurveillanceReport report = track.Report;
-                Position threshold = simulation.ActiveRunway.Threshold();
+                Position threshold = selectedRunway.Threshold();
                 double range = threshold.DistanceTo(track.Position);
                 string bearing = range < 0.05 ? "—" : FormatBearing(Navigation.Bearing(threshold, track.Position));
                 string source = report.Source == SurveillanceSource.Adsb ? "ADS-B" : "RADAR";
@@ -745,6 +757,11 @@ namespace ATC.Presentation
                 Text(15, 708, 547, 24, $"{flight.Callsign}    " +
                     (flight.IsActive ? "NO SENSOR REPORT" :
                      flight.Status == FlightStatus.HandedOff ? "HANDED OFF" : flight.Status.ToString().ToUpperInvariant()), tagData, amber);
+            if (simulation.Facility != ApproachFacility.BayField)
+            {
+                DrawMonitoringRunwayStatus();
+                return;
+            }
             double remaining = Math.Ceiling(simulation.ActiveRunwayStatusSecondsRemaining);
             string runway = simulation.ActiveRunwayStatus switch
             {
@@ -772,7 +789,9 @@ namespace ATC.Presentation
             Text(x, 0, 141, 20, caption, tagData, status.Online ? muted : amber);
         }
 
-        private Color RunwayColor() => simulation.ActiveRunwayStatus switch
+        private Color RunwayColor() => RunwayColor(simulation.ActiveRunwayStatus);
+
+        private Color RunwayColor(RunwayStatus status) => status switch
         {
             RunwayStatus.Occupied => red,
             RunwayStatus.Closed => red,
@@ -804,11 +823,17 @@ namespace ATC.Presentation
             if (LayerOn(ScopeLayer.RangeRings))
                 for (int bearing = 0; bearing < 360; bearing += 30)
                     tagObstacles.Add(BearingLabel(bearing));
-            tagObstacles.Add(FieldCaption());
+            if (simulation.Facility == ApproachFacility.BayField) tagObstacles.Add(FieldCaption());
+            else AddMonitoringRunwayObstacles();
             if (LayerOn(ScopeLayer.ApproachFixes))
             {
-                foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes())
-                    tagObstacles.Add(FixHitArea(Map(fix.Position)));
+                if (simulation.Facility == ApproachFacility.BayField)
+                {
+                    foreach (ApproachFix fix in simulation.ActiveRunway.ArrivalFixes()) tagObstacles.Add(FixHitArea(Map(fix.Position)));
+                }
+                else foreach (RunwayEnd runway in simulation.FacilityRunways)
+                    foreach (ApproachFix fix in runway.ArrivalFixes())
+                        tagObstacles.Add(FixHitArea(Map(fix.Position), runway == RunwayEnd.Runway18Right));
                 foreach (HoldingPattern hold in HoldingPattern.Published)
                     tagObstacles.Add(FixHitArea(Map(hold.Fix)));
             }
@@ -834,6 +859,7 @@ namespace ATC.Presentation
 
                 Vector2 point = Map(track.Position);
                 tagObstacles.Add(new Rect(point.x - 13, point.y - 13, 26, 26));
+                if (simulation.GetApproachMonitorAlert(flight).HasValue) tagObstacles.Add(MonitorMarkerBounds(point));
                 if (simulation.GetLowAltitudeAlertFloor(flight).HasValue) tagObstacles.Add(LowAltitudeMarkerBounds(point));
                 if (simulation.GetTerrainAlert(flight).HasValue) tagObstacles.Add(TerrainMarkerBounds(point));
                 if (simulation.GetRunwayVerificationAlert(flight).HasValue)
@@ -1389,6 +1415,8 @@ namespace ATC.Presentation
                 DrawFixSymbol(point, color, 8, dashed: separation == SeparationStatus.Warning, width: width);
             }
             DrawBeaconSymbol(point, color, flight.FlightPlanMatched);
+            if (simulation.GetApproachMonitorAlert(flight) is ApproachMonitorAlert monitor)
+                DrawApproachMonitorMarker(point, monitor);
             if (simulation.GetTerrainAlert(flight).HasValue)
                 DrawTerrainMarker(point, (acknowledged & RadarAlert.Terrain) != 0);
             if (simulation.GetRunwayVerificationAlert(flight).HasValue)

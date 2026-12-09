@@ -311,6 +311,11 @@ namespace ATC.Presentation
                 OperationsMode.Practice => "Operations Practice",
                 _ => scheduledSeed.HasValue ? scheduledScenario.Name : lesson == null ? "Coastal Shift" : "Tutorial"
             };
+            if (simulation.Facility != ApproachFacility.BayField)
+            {
+                id = simulation.Facility == ApproachFacility.Parallel ? "parallel-monitoring" : "converging-monitoring";
+                name = $"{simulation.FacilityName} Approach Monitoring";
+            }
             ShiftProgress record = progress.GetOrCreate(id, scheduledSeed.HasValue ? difficulty : ShiftDifficulty.Standard);
             record.RecordResult(simulation);
             SaveProgress();

@@ -48,9 +48,9 @@ namespace ATC.Core
             if (flight.Status == FlightStatus.Approach)
             {
                 // Project the glide slope along the assigned runway's inbound direction.
-                double distanceRate = flight.AssignedRunway == RunwayEnd.Runway18 ? velocity.North : -velocity.North;
+                double distanceRate = -flight.AssignedRunway.InboundComponent(velocity);
                 if (distanceRate < 0)
-                    sectorExitSeconds = Math.Min(sectorExitSeconds, -flight.AssignedRunway.DistanceToThreshold(flight.Position.North) / distanceRate);
+                    sectorExitSeconds = Math.Min(sectorExitSeconds, -flight.AssignedRunway.DistanceToThreshold(flight.Position) / distanceRate);
                 verticalSpeed = Math.Max(-flight.Performance.DescentFeetPerMinute / 60, Math.Min(0, distanceRate * 300));
                 levelOffSeconds = verticalSpeed < 0 ? -flight.Altitude / verticalSpeed : 0;
             }
