@@ -44,6 +44,19 @@ Select an alerted aircraft and click **ACK ALERTS** above the event log. A check
 
 Separation breaches draw above other alerts. Unacknowledged alerts use stronger outlines and symbols. Acknowledged alerts keep their colors and check marks, with quieter outlines.
 
+Open **Alert Practice** from the main menu for four short exercises covering traffic, low altitude, terrain, and wrong-runway alerts. Each starts paused with a target alert. Acknowledge it, issue a corrective vector, then resume to watch the alert clear. The exercise ends once the alert has stayed clear for three simulation seconds. **Replay Exercise** restores the same starting traffic.
+
+Select an arrival lined up with the active runway to see its in-trail spacing when the adjacent arrival in sequence is also visible and reporting live. A blue ruler shows the gap and marks the target distance behind the leader. The scope footer compares the current and projected gap at the leader's touchdown, and shows the estimated touchdown interval against the runway's 90-second minimum. The estimate uses wind-adjusted ground speed and any reserved touchdown time. Wake distances use the simulator's three training profiles. These cues are advisory and do not change scoring or approach clearance rules.
+
+Open **Approach Monitoring** from the main menu to practice at two fictional facilities. Both exercises start paused with two assigned arrivals. **Restart** restores the same traffic and runway configuration.
+
+- **Twin Bay** has parallel runways **18L** and **18R**. **DRIFT** predicts entry into the protected center zone within 20 seconds. **ZONE** marks an arrival that has already crossed the boundary. Correct the drifting aircraft and clear each arrival to its assigned runway. Occupancy and landing intervals are tracked independently.
+- **Cape Junction** has intersecting runways **18** and **23**. **XING** marks pairs with projected touchdowns less than 90 seconds apart. Select either aircraft to see the estimated gap and the other callsign. Stagger the arrivals so they share the intersection safely.
+
+Each facility loads a named profile for its runway configuration, approach fixes, map layers, and airspace. Scope Filters shows which layers are available at the current facility. Bay Field includes the coast and airport detail. The monitoring facilities include both final courses and their own protected zone or runway crossing.
+
+Use **Options → Controller Positions** to staff **Adjacent**, **Tower**, and **Departure** separately or combine them into **Approach**, the position you always play. A combined Adjacent checks in its arrivals directly with you and disables point-outs. A combined Tower leaves final arrivals under your control. A combined Departure lets you use **Hand Off** directly at the exit gate. Settings apply to new shifts at the selected facility. Saved shifts and replays keep their original staffing, and scripted tutorials keep their standard staffing.
+
 Approach-owned tracks use full data blocks with callsign, altitude in hundreds of feet, altitude trend, ground track, ground speed, and clearance status. Limited blocks show callsign, altitude, and trend. All blocks show their owner as **APP** (Approach), **TWR** (Tower), **DEP** (Departure), **ADJ** (Adjacent), or **UN** (unowned), alongside any separation alerts.
 
 Select an active track and use **File Plan** or **Edit Plan** to enter the origin, destination, route, and requested altitude. Plans on tracks owned by other controllers are available under **View Plan**. If the flight has no assigned discrete beacon code, filing assigns one and the track matches after its simulated reply. Use the clearance panel for tactical routing and altitude changes. Filed details are included in saved scheduled shifts.
@@ -52,7 +65,11 @@ Flight plans can carry any combination of **Emergency**, **Radio failure**, **ME
 
 Click **Source** to cycle **Fused**, **Radar**, and **ADS-B**. The default intervals are 4.8 seconds for radar and one second for ADS-B. Fused uses the newest report from an online source, with ADS-B taking precedence when both arrive together. The selected-track readout shows the source and age of the report. COAST7 in Coastal Shift is radar-only. Custom scenario arrivals can set `"hasAdsb": false`.
 
-Open **Sensors** to set each interval from 0.1 to 30 seconds or start a 1–300 second outage for either source. The scope shows each sensor’s status and remaining outage time. An outage ends on its own or when you choose **Restore Now**. **R** and **A** mark live fallback reports for selected tracks, separation alerts, or ongoing coordination. Timing changes and outages are included in saved scheduled shifts.
+Open **Status** below the scope to see facility surveillance coverage, visible track counts, runway availability, and staffed positions. The panel also sets update intervals from 0.1 to 30 seconds and starts 1–300 second outages for either sensor. An outage ends on its own or when you choose **Restore Now**. **R** and **A** mark live fallback reports for selected tracks, separation alerts, or ongoing coordination. Timing changes and outages are included in saved scheduled shifts.
+
+**Degraded-Mode Practice** has two replayable exercises. **Radar Outage** starts in Radar mode. Switch to Fused to use live ADS-B while the radar-only track loses updates, then restore Radar. **Dual Outage** lets you watch a selected track change from **C** (coasting) to **L** (last known) before restoring Radar and then ADS-B. The exercise ends after both practice tracks stay live for two simulation seconds.
+
+**Save Replay** keeps the current session from its starting point through the time you save. The recording includes radar and ADS-B reports, source outages, display and filter changes, selection and map view, and controller actions with their results. From **Main Menu → Session Replay**, play the latest saved recording, change playback speed, or pause to seek. Replay uses simulation time, so time spent paused does not add dead time. Each save replaces the previous local recording. For a resumed shift, recording starts at the resumed checkpoint.
 
 When a track loses live reports, **C** marks its estimated position based on its last reported ground track and speed. The estimate lasts up to 15 simulation seconds from the interruption. After that, selected, alerted, and coordination tracks show their last measured position as **L**. A fresh report automatically restores the live plot.
 

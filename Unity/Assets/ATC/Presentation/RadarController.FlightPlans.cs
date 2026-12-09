@@ -134,6 +134,7 @@ namespace ATC.Presentation
                 altitude = -1;
             CommandResult result = simulation.SaveFlightPlan(flightPlanSubject.Callsign, planOrigin.value,
                 planDestination.value, planRoute.value, altitude, planConditions);
+            CaptureReplayAction(result);
             planMessage.text = result.Message;
             planMessage.style.color = result.Accepted ? Cyan : Alert;
             if (result.Accepted)

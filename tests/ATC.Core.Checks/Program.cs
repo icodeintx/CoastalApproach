@@ -610,6 +610,224 @@ var checks = new (string Name, Action Run)[]
         sim.Advance(50);
         True(sim.GetRadarAlerts(left) == RadarAlert.None && sim.GetAcknowledgedRadarAlerts(left) == RadarAlert.None);
     }),
+    ("A saved 40-aircraft session replays actual reports, view changes, and controller actions", () =>
+    {
+        var exercise = new DegradedPractice(DegradedPracticeKind.DualOutage, addBackgroundTraffic: true);
+        Simulation model = exercise.Model;
+        var capture = model.StartSessionRecording();
+        capture.View(model.ElapsedTicks, "fused and coasting");
+        model.Paused = false;
+        model.Advance(16);
+        capture.View(model.ElapsedTicks, "fused and last known");
+        model.Advance(2);
+        var restored = model.SetSurveillanceOutage(SurveillanceSource.Radar, 0);
+        capture.Note(model.ElapsedTicks, restored.Message, restored.Accepted);
+        var vector = model.IssueVector("RAD21", 160, 4200, 170);
+        True(vector.Accepted);
+        capture.Note(model.ElapsedTicks, vector.Message, vector.Accepted);
+        model.LookAheadSeconds = 45;
+        capture.View(model.ElapsedTicks, "radar, new leader length");
+        model.Advance(8);
+        var source = model.GetSurveillanceReport(exercise.Primary, SurveillanceMode.Fused) ??
+            throw new Exception("Missing original radar report.");
+        string path = Path.Combine(Path.GetTempPath(), $"coastal-replay-{Guid.NewGuid():N}.atcr");
+        try
+        {
+            capture.Snapshot("dual-outage", null, model.ElapsedTicks).Save(path);
+            var replay = new SessionPlayer(SessionRecording.Load(path),
+                new DegradedPractice(DegradedPracticeKind.DualOutage, addBackgroundTraffic: true).Model);
+            True(replay.Model.Aircraft.Count == 40 && replay.View == "fused and coasting");
+            replay.Advance(160);
+            True(replay.View == "fused and last known" && replay.Model.Coverage == SurveillanceCoverage.NoLiveSources);
+            True(replay.Model.GetSurveillanceTrack(replay.Model.Find("RAD21"), SurveillanceMode.Fused, true)?.State ==
+                SurveillanceTrackState.LastKnown);
+            replay.Advance(20);
+            True(replay.View == "radar, new leader length" && replay.Model.Coverage == SurveillanceCoverage.RadarOnly);
+            True(replay.Model.LookAheadSeconds == 45 && replay.Model.Find("RAD21").TargetHeading == 160 &&
+                replay.RecentActions.Count == 2 && replay.RecentActions[0].Text == vector.Message);
+            replay.Advance(80);
+            var recorded = replay.Model.GetSurveillanceReport(replay.Model.Find("RAD21"), SurveillanceMode.Fused) ??
+                throw new Exception("Missing recorded radar report.");
+            True(recorded.Source == source.Source && recorded.Tick == source.Tick && recorded.Position.DistanceTo(source.Position) == 0);
+            True(recorded.Altitude == source.Altitude && recorded.GroundSpeed == source.GroundSpeed && replay.RemainingTicks == 0);
+        }
+        finally { File.Delete(path); }
+    }),
+    ("Degraded-mode drills verify fallback, coasting, and recovery with 40 aircraft", () =>
+    {
+        const SurveillanceMode fused = SurveillanceMode.Fused;
+        var radar = new DegradedPractice(DegradedPracticeKind.RadarOutage, addBackgroundTraffic: true);
+        True(radar.Model.Aircraft.Count == 40 && radar.Model.Paused && radar.Model.Coverage == SurveillanceCoverage.AdsbOnly);
+        True(radar.InitialMode == SurveillanceMode.Radar && !radar.Restore(SurveillanceSource.Radar).Accepted);
+        radar.Observe(fused, radar.AdsbTrack);
+        True(radar.Step == DegradedPracticeStep.UseFused);
+        radar.Observe(fused, radar.Primary);
+        True(radar.Step == DegradedPracticeStep.RestoreRadar &&
+            radar.Model.GetSurveillanceTrack(radar.AdsbTrack, fused)?.State == SurveillanceTrackState.Live);
+        True(radar.Restore(SurveillanceSource.Radar).Accepted && radar.Model.Coverage == SurveillanceCoverage.Full);
+        radar.Observe(fused, radar.Primary);
+        True(radar.Step == DegradedPracticeStep.Verify && radar.Model.Paused);
+        radar.Model.Paused = false;
+        radar.Model.Advance(2);
+        radar.Observe(fused, radar.Primary);
+        True(radar.Step == DegradedPracticeStep.Completed && radar.Model.Paused);
+
+        var dual = new DegradedPractice(DegradedPracticeKind.DualOutage, addBackgroundTraffic: true);
+        True(dual.Model.Aircraft.Count == 40 && dual.Model.Coverage == SurveillanceCoverage.NoLiveSources);
+        True(dual.InitialMode == fused && dual.Model.GetSurveillanceTrack(dual.Primary, fused, retainTrack: true)?.State ==
+            SurveillanceTrackState.Coasting);
+        dual.Model.Paused = false;
+        dual.Model.Advance(Simulation.MaximumTrackCoastSeconds);
+        dual.Observe(fused, dual.Primary);
+        True(dual.Step == DegradedPracticeStep.RestoreRadar &&
+            dual.Model.GetSurveillanceTrack(dual.Primary, fused, retainTrack: true)?.State == SurveillanceTrackState.LastKnown);
+        True(!dual.Restore(SurveillanceSource.Adsb).Accepted);
+        True(dual.Restore(SurveillanceSource.Radar).Accepted && dual.Model.Coverage == SurveillanceCoverage.RadarOnly);
+        True(dual.Model.Aircraft.All(flight => dual.Model.GetSurveillanceTrack(flight, fused)?.State == SurveillanceTrackState.Live));
+        True(dual.Restore(SurveillanceSource.Adsb).Accepted);
+        dual.Observe(fused, dual.Primary);
+        dual.Model.Advance(2);
+        dual.Observe(fused, dual.Primary);
+        True(dual.Step == DegradedPracticeStep.Completed && dual.Model.Coverage == SurveillanceCoverage.Full);
+
+        var replay = new DegradedPractice(DegradedPracticeKind.DualOutage, addBackgroundTraffic: true);
+        True(replay.Model.Aircraft.Count == 40 && replay.Step == DegradedPracticeStep.WatchCoast &&
+            replay.Model.Coverage == SurveillanceCoverage.NoLiveSources && replay.Model.Paused);
+        replay.Model.Paused = false;
+        replay.Model.Advance(60);
+        replay.Model.Advance(60);
+        replay.Observe(fused, replay.Primary);
+        True(replay.Step == DegradedPracticeStep.Retry && replay.Model.Paused);
+    }),
+    ("All four alert exercises can be acknowledged, resolved, and replayed with 40 aircraft", () =>
+    {
+        foreach (var (kind, alert, heading, altitude, speed) in new[]
+        {
+            (AlertPracticeKind.Traffic, RadarAlert.Traffic, 0, 4000, 240),
+            (AlertPracticeKind.LowAltitude, RadarAlert.LowAltitude, 180, 2600, 160),
+            (AlertPracticeKind.Terrain, RadarAlert.Terrain, 90, 4200, 180),
+            (AlertPracticeKind.WrongRunway, RadarAlert.RunwayVerification, 90, 2000, 160)
+        })
+        {
+            var practice = new AlertPractice(kind, addBackgroundTraffic: true);
+            var model = practice.Model;
+            var flight = practice.Primary;
+            var replay = new AlertPractice(kind, addBackgroundTraffic: true);
+            True(model.Aircraft.Count == 40 && model.Paused && practice.Step == AlertPracticeStep.Acknowledge);
+            True(flight.Position.DistanceTo(replay.Primary.Position) == 0 && flight.Altitude == replay.Primary.Altitude);
+            True(model.GetRadarAlerts(flight) == alert && model.GetAcknowledgedRadarAlerts(flight) == RadarAlert.None);
+            True(model.Aircraft.Skip(kind == AlertPracticeKind.Traffic ? 2 : 1)
+                .All(background => model.GetRadarAlerts(background) == RadarAlert.None));
+            string ackCallsign = kind == AlertPracticeKind.Traffic ? "CAPE12" : flight.Callsign;
+            True(model.AcknowledgeRadarAlerts(ackCallsign).Accepted);
+            practice.Observe();
+            True(practice.Step == AlertPracticeStep.Resolve && model.GetRadarAlerts(flight) == alert);
+            True(practice.IssueVector(flight, heading, altitude, speed).Accepted);
+            True(practice.Step != AlertPracticeStep.Completed);
+            model.Paused = false;
+            for (int second = 0; second < 50 && !model.Paused; second++)
+            {
+                model.Advance(1);
+                practice.Observe();
+            }
+            True(practice.Step == AlertPracticeStep.Completed && model.Paused &&
+                model.GetRadarAlerts(flight) == RadarAlert.None && model.SeparationEvents == 0);
+            True(replay.Step == AlertPracticeStep.Acknowledge && replay.Model.GetRadarAlerts(replay.Primary) == alert);
+            True(replay.IssueVector(replay.Primary, heading, altitude, speed).Accepted);
+            replay.Model.Paused = false;
+            for (int second = 0; second < 50 && !replay.Model.Paused; second++)
+            {
+                replay.Model.Advance(1);
+                replay.Observe();
+            }
+            True(replay.Step == AlertPracticeStep.Retry);
+        }
+    }),
+    ("Arrival spacing projects wake and touchdown gaps with 40 aircraft on either runway", () =>
+    {
+        foreach (RunwayEnd runway in new[] { RunwayEnd.Runway18, RunwayEnd.Runway36 })
+        {
+            var wind = new Wind(270, 20);
+            double leadHeading = wind.HeadingForTrack(runway.Course(), 150);
+            double followHeading = wind.HeadingForTrack(runway.Course(), 200);
+            var traffic = new List<Aircraft>
+            {
+                new("HEAVY", runway.AtDistance(5), leadHeading, 1500, 150, AircraftPerformance.Heavy),
+                new("LIGHT", runway.AtDistance(11.5), followHeading, 3450, 200, AircraftPerformance.Light),
+                new("OFFSET", runway.AtDistance(8, 2), followHeading, 2400, 200)
+            };
+            for (int i = 0; i < 37; i++)
+                traffic.Add(new Aircraft($"BG{i:00}", new Position(-24 + i % 7 * 7, -27 + i / 7 * 5), 90, 12000, 160));
+            var sim = new Simulation(traffic, wind);
+            True(sim.Profile == FacilityProfile.BayField && sim.Profile.Map.Layers == ScopeLayer.All &&
+                sim.Profile.Map.Shorelines.Count == 2 && sim.Profile.ArrivalFixes(RunwayEnd.Runway18)[0].Name == "HARBX");
+            True(sim.Profile.Airspace.Contains(new Position(30, -30)) &&
+                !sim.Profile.Airspace.Contains(new Position(30.01, -30)));
+            if (runway == RunwayEnd.Runway36) True(sim.ChangeRunway(runway).Accepted);
+            var lead = sim.Find("HEAVY");
+            var follow = sim.Find("LIGHT");
+            True(sim.Aircraft.Count == 40 && sim.GetArrivalSpacing(sim.Find("OFFSET")) == null);
+            ArrivalSpacing spacing = sim.GetArrivalSpacing(follow) ?? throw new Exception("Missing arrival pair.");
+            True(spacing.Leader == lead && spacing.Follower == follow && sim.GetArrivalSpacing(lead)?.Follower == follow);
+            True(spacing.UsesWakeSpacing && spacing.MinimumGapNm == 6 && Math.Abs(spacing.GapNm - 6.5) < 0.001);
+            True(!spacing.ShortNow && spacing.ShortAtLeadTouchdown && spacing.ShortTouchdownInterval);
+            True(spacing.GapAtLeadTouchdownNm > 4 && spacing.GapAtLeadTouchdownNm < 5);
+            True(sim.IssueVector("LIGHT", wind.HeadingForTrack(runway.Course(), 140), 3450, 140).Accepted);
+            sim.Advance(22);
+            spacing = sim.GetArrivalSpacing(follow) ?? throw new Exception("Arrival pair lost after speed adjustment.");
+            True(!spacing.ShortNow && !spacing.ShortAtLeadTouchdown && !spacing.ShortTouchdownInterval);
+            True(sim.Score == 0 && sim.SeparationEvents == 0);
+            True(sim.ChangeRunway(runway == RunwayEnd.Runway18 ? RunwayEnd.Runway36 : RunwayEnd.Runway18).Accepted);
+            True(sim.GetArrivalSpacing(follow) == null);
+        }
+    }),
+    ("Parallel monitoring warns of drift and keeps each runway's reservations separate with 40 tracks", () =>
+    {
+        var crossing = Simulation.CreateApproachPractice(ApproachFacility.Parallel, addBackgroundTraffic: true);
+        var drift = crossing.Find("PINE21");
+        True(crossing.Aircraft.Count == 40 && crossing.Paused && crossing.SeparationEvents == 0);
+        True(crossing.Profile == FacilityProfile.TwinBay && crossing.Profile.ProtectedFinalZone.HasValue &&
+            crossing.Profile.IndependentRunways && crossing.Profile.ArrivalFixes(drift.AssignedRunway)[0].Name == "PINEW");
+        True((crossing.Profile.Map.Layers & ScopeLayer.Coastline) == 0 && crossing.Profile.DepartureGates.Count == 0);
+        True(crossing.GetApproachMonitorAlert(drift) is { Kind: ApproachMonitorKind.ParallelDrift, Seconds: > 0 });
+        True(crossing.GetArrivalSpacing(drift) == null);
+        crossing.Paused = false;
+        crossing.Advance(15);
+        True(crossing.GetApproachMonitorAlert(drift) is { Kind: ApproachMonitorKind.ParallelZone });
+        True(crossing.IssueVector("PINE21", 225, 2400, 160).Accepted);
+        crossing.Advance(45);
+        True(crossing.GetApproachMonitorAlert(drift) == null);
+
+        var parallel = Simulation.CreateApproachPractice(ApproachFacility.Parallel, addBackgroundTraffic: true);
+        True(!parallel.ChangeRunway(RunwayEnd.Runway36).Accepted);
+        True(!parallel.ClearDirect("PINE21", "PINEE").Accepted);
+        True(parallel.ClearApproach("PINE21").Accepted && parallel.ClearApproach("ELM42").Accepted);
+        True(parallel.Find("PINE21").AssignedRunway == RunwayEnd.Runway18Right);
+        True(parallel.Find("ELM42").AssignedRunway == RunwayEnd.Runway18Left);
+        parallel.Paused = false;
+        for (int i = 0; i < 290 && parallel.Landed < 2; i++) parallel.Advance(1);
+        True(parallel.Landed == 2 && parallel.SeparationEvents == 0 &&
+            parallel.GetRunwayOccupant(RunwayEnd.Runway18Left) == parallel.Find("ELM42"));
+    }),
+    ("Converging approaches monitor both tracks and share crossing runway occupancy with 40 tracks", () =>
+    {
+        var sim = Simulation.CreateApproachPractice(ApproachFacility.Converging, addBackgroundTraffic: true);
+        var cape = sim.Find("CAPE21");
+        var marsh = sim.Find("MARSH42");
+        True(sim.Profile == FacilityProfile.CapeJunction && sim.Profile.RunwayIntersection.HasValue &&
+            !sim.Profile.IndependentRunways && sim.Profile.ArrivalFixes(marsh.AssignedRunway)[0].Name == "CROSS");
+        True(sim.Aircraft.Count == 40 && sim.GetApproachMonitorAlert(cape) is
+            { Kind: ApproachMonitorKind.ConvergingGap, Other: var other } && other == marsh);
+        True(sim.GetApproachMonitorAlert(marsh)?.Other == cape);
+        True(sim.ClearApproach("CAPE21").Accepted && !sim.ClearApproach("MARSH42").Accepted);
+        True(sim.IssueVector("CAPE21", 270, 2800, 160).Accepted && sim.ClearApproach("MARSH42").Accepted);
+        sim.Paused = false;
+        sim.Advance(40);
+        True(sim.GetApproachMonitorAlert(marsh) == null && sim.GetApproachMonitorAlert(cape) == null);
+        for (int i = 0; i < 160 && marsh.Status == FlightStatus.Approach; i++) sim.Advance(1);
+        True(marsh.Status == FlightStatus.Landed && marsh.AssignedRunway == RunwayEnd.Runway23);
+        True(sim.GetRunwayOccupant(RunwayEnd.Runway18) == marsh && sim.GetRunwayStatus(RunwayEnd.Runway23) == RunwayStatus.Occupied);
+    }),
     ("Predictive separation excludes diverging, tangent, and vertically separated tracks", () =>
     {
         var diverging = new Simulation(new[]
@@ -1211,6 +1429,47 @@ var checks = new (string Name, Action Run)[]
         True(acknowledged.Find("APP").PointOut == TrackPointOut.Acknowledged && acknowledged.Find("APP").OwnedByApproach);
         sim.Advance(Simulation.PointOutDisplaySeconds);
         True(flight.PointOut == TrackPointOut.None && sim.PointOutTrack("APP").Accepted);
+    }),
+    ("Combined controller positions fold ownership and survive checkpoints in a 40-aircraft shift", () =>
+    {
+        var arrivals = new List<ScenarioArrival>
+        {
+            new("INBOUND", 0, "EAST", new Position(10, 10), 180, 5000, 160, inboundHandoff: true),
+            new("FINAL", 0, "NORTH", new Position(0, 8), 180, 2400, 140)
+        };
+        for (int i = 0; i < 37; i++)
+            arrivals.Add(new ScenarioArrival($"BG{i:00}", 0, "WEST",
+                new Position(-24 + i % 7 * 7, -27 + i / 7 * 5), 90, 12000, 160));
+        var scenario = new ScenarioDefinition("position-check", "Position Check", 30, arrivals,
+            new[] { new ScenarioDeparture("DEP", 0, "SOUTH OUT") });
+
+        var baseline = scenario.CreateSimulation(42);
+        True(baseline.Aircraft.Count == 40 && baseline.Find("INBOUND").Handoff == TrackHandoff.InboundPending &&
+            baseline.Find("INBOUND").Owner == TrackOwner.Adjacent);
+        True(baseline.CreateCheckpoint(42).StaffedPositions == null);
+
+        var sim = scenario.CreateSimulation(42, positions: ControllerPositions.None);
+        var inbound = sim.Find("INBOUND");
+        var final = sim.Find("FINAL");
+        var departure = sim.Find("DEP");
+        True(sim.Aircraft.Count == 40 && inbound.OwnedByApproach && inbound.Handoff == TrackHandoff.None);
+        True(!sim.CanPointOutTrack(inbound) && !sim.PointOutTrack("INBOUND").Accepted &&
+            !sim.OfferTrackHandoff("INBOUND").Accepted);
+        True(sim.ClearApproach("FINAL").Accepted && final.OwnedByApproach &&
+            !sim.OfferTrackHandoff("FINAL", TrackOwner.Tower).Accepted);
+        True(sim.ClearTakeoff("DEP").Accepted && !sim.OfferTrackHandoff("DEP", TrackOwner.Departure).Accepted);
+        sim.Advance(30);
+
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var restored = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(scenario, ShiftDifficulty.Standard);
+        True(restored.StaffedPositions == ControllerPositions.None && restored.Find("INBOUND").OwnedByApproach &&
+            restored.Find("FINAL").Status == FlightStatus.Approach && restored.Find("DEP").Status == departure.Status);
+        for (int second = 0; second < 650 && !sim.CanHandOff(departure); second++)
+            sim.Advance(1);
+        True(sim.CanHandOff(departure) && sim.HandOff("DEP").Accepted && sim.HandedOff == 1 && sim.Landed == 1);
     }),
     ("An accepted handoff clears the point-out when ownership changes", () =>
     {

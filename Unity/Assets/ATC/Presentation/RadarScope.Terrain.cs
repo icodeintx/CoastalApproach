@@ -10,13 +10,14 @@ namespace ATC.Presentation
     {
         internal static readonly Color TerrainAlertColor = new Color(1f, 0.57f, 0.38f);
         private static readonly Color TerrainContourColor = new Color(0.52f, 0.40f, 0.31f, 0.46f);
-        private static readonly Position[][] TerrainContours = BuildTerrainContours();
+        private IReadOnlyList<TerrainFeature> chartTerrain;
+        private Position[][] terrainContours;
 
-        private static Position[][] BuildTerrainContours()
+        private static Position[][] BuildTerrainContours(IReadOnlyList<TerrainFeature> terrain)
         {
             const int segments = 40;
             var contours = new List<Position[]>();
-            foreach (TerrainFeature feature in TerrainMap.Features)
+            foreach (TerrainFeature feature in terrain)
             {
                 for (int elevation = 1000; elevation < feature.PeakFeet; elevation += 1000)
                 {
@@ -36,7 +37,12 @@ namespace ATC.Presentation
 
         private void DrawTerrainContours()
         {
-            foreach (Position[] contour in TerrainContours) DrawMapPath(contour, TerrainContourColor);
+            if (chartTerrain != simulation.Profile.Map.Terrain)
+            {
+                chartTerrain = simulation.Profile.Map.Terrain;
+                terrainContours = BuildTerrainContours(chartTerrain);
+            }
+            foreach (Position[] contour in terrainContours) DrawMapPath(contour, TerrainContourColor);
         }
 
         private Rect TerrainMarkerBounds(Vector2 point) =>

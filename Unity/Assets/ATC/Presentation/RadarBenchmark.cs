@@ -36,7 +36,8 @@ namespace ATC.Presentation
             bool lowAltitudePlaytest = !profile && Array.IndexOf(args, "-lowAltitudePlaytest") >= 0;
             bool terrainPlaytest = !profile && Array.IndexOf(args, "-terrainPlaytest") >= 0;
             bool runwayVerificationPlaytest = !profile && Array.IndexOf(args, "-runwayVerificationPlaytest") >= 0;
-            if (!profile && !coordinationPlaytest && !lowAltitudePlaytest && !terrainPlaytest && !runwayVerificationPlaytest &&
+            bool arrivalSpacingPlaytest = !profile && Array.IndexOf(args, "-arrivalSpacingPlaytest") >= 0;
+            if (!profile && !coordinationPlaytest && !lowAltitudePlaytest && !terrainPlaytest && !runwayVerificationPlaytest && !arrivalSpacingPlaytest &&
                 Array.IndexOf(args, "-radarPlaytest") < 0) return null;
 
             var flights = new Aircraft[40];
@@ -60,13 +61,18 @@ namespace ATC.Presentation
                 flights[28] = new Aircraft("ATC29", RunwayEnd.Runway36.AtDistance(10), 0, 2400, 160);
                 flights[12] = new Aircraft("ATC13", RunwayEnd.Runway18.AtDistance(10), 180, 2400, 160);
             }
+            if (arrivalSpacingPlaytest)
+            {
+                flights[0] = new Aircraft("ATC01", RunwayEnd.Runway18.AtDistance(5), 180, 1500, 150, AircraftPerformance.Heavy);
+                flights[1] = new Aircraft("ATC02", RunwayEnd.Runway18.AtDistance(11.5), 180, 3450, 200, AircraftPerformance.Light);
+            }
             model = new Simulation(flights);
             if (!profile)
             {
                 // Freeze the end-of-benchmark traffic for repeatable inspection and selection.
-                model.Advance((WarmupFrames + SampleFrames) * FrameStep, TimeScale);
+                if (!arrivalSpacingPlaytest) model.Advance((WarmupFrames + SampleFrames) * FrameStep, TimeScale);
                 if (coordinationPlaytest) model = CreateCoordinationPlaytest(flights);
-                model.ReceiveTrackHandoff("ATC02");
+                if (!arrivalSpacingPlaytest) model.ReceiveTrackHandoff("ATC02");
                 model.Paused = true;
                 return null;
             }

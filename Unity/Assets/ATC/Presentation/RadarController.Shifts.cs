@@ -133,7 +133,7 @@ namespace ATC.Presentation
             debriefReplay = AddButton(debriefCard, "REPLAY SEED", 718, 652, 300, 45, () =>
             {
                 if (operationsMode == OperationsMode.Guided && simulation.CleanShift)
-                    StartOperations(OperationsMode.Practice);
+                    StartOperations(OperationsMode.Practice, simulation.StaffedPositions);
                 else RestartShift();
             });
         }
@@ -153,6 +153,7 @@ namespace ATC.Presentation
             SetVisible(startCard, card == startCard);
             SetVisible(setupCard, card == setupCard);
             SetVisible(debriefCard, card == debriefCard);
+            SetVisible(alertPracticeCard, card == alertPracticeCard);
             SetVisible(overlay, true);
         }
 
@@ -227,11 +228,13 @@ namespace ATC.Presentation
             StartScheduled(seed, closure: closure);
         }
 
-        private void StartScheduled(int seed, Wind? windOverride = null, RunwayClosure closure = default)
+        private void StartScheduled(int seed, Wind? windOverride = null, RunwayClosure closure = default,
+            ControllerPositions? staffing = null)
         {
             try
             {
-                LaunchScheduled(scheduledScenario.CreateSimulation(seed, difficulty, windOverride, closure), seed, false);
+                LaunchScheduled(scheduledScenario.CreateSimulation(seed, difficulty, windOverride, closure,
+                    staffing ?? SavedStaffing(FacilityProfile.BayField)), seed, false);
             }
             catch (ArgumentException error)
             {
@@ -310,6 +313,11 @@ namespace ATC.Presentation
                 OperationsMode.Practice => "Operations Practice",
                 _ => scheduledSeed.HasValue ? scheduledScenario.Name : lesson == null ? "Coastal Shift" : "Tutorial"
             };
+            if (simulation.Facility != ApproachFacility.BayField)
+            {
+                id = simulation.Profile.Id;
+                name = $"{simulation.FacilityName} Approach Monitoring";
+            }
             ShiftProgress record = progress.GetOrCreate(id, scheduledSeed.HasValue ? difficulty : ShiftDifficulty.Standard);
             record.RecordResult(simulation);
             SaveProgress();

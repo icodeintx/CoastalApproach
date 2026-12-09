@@ -8,7 +8,7 @@ namespace ATC.Core
 
         public bool CanOfferTrackHandoff(Aircraft flight, TrackOwner target = TrackOwner.Adjacent) =>
             flight?.OwnedByApproach == true && flight.Handoff != TrackHandoff.OutboundPending &&
-            IsTransferReady(flight, target);
+            IsPositionStaffed(target) && IsTransferReady(flight, target);
 
         internal static bool IsHandoffPosition(TrackOwner owner) =>
             owner is TrackOwner.Adjacent or TrackOwner.Tower or TrackOwner.Departure;
@@ -24,7 +24,7 @@ namespace ATC.Core
         public CommandResult ReceiveTrackHandoff(string callsign)
         {
             Aircraft flight = Find(callsign);
-            if (flight?.IsAirborne != true || !IsHandoffPosition(flight.Owner) ||
+            if (flight?.IsAirborne != true || !IsHandoffPosition(flight.Owner) || !IsPositionStaffed(flight.Owner) ||
                 flight.Handoff == TrackHandoff.InboundPending || flight.DepartureGate != null ||
                 flight.Owner == TrackOwner.Tower && flight.Status != FlightStatus.GoAround)
                 return Result(false, "No inbound handoff is available for that track.");
@@ -53,6 +53,8 @@ namespace ATC.Core
         public CommandResult OfferTrackHandoff(string callsign, TrackOwner target = TrackOwner.Adjacent)
         {
             Aircraft flight = Find(callsign);
+            if (IsHandoffPosition(target) && !IsPositionStaffed(target))
+                return Result(false, $"{target} is combined with Approach for this shift.");
             if (!CanOfferTrackHandoff(flight, target))
                 return Result(false, target switch
                 {

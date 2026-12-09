@@ -43,14 +43,14 @@ namespace ATC.Core
             Flight = flight;
             NeedsForecast = flight.NeedsManeuverForecast;
             velocity = Navigation.AdvanceWithVelocity(default, flight.GroundVelocity, 1);
-            sectorExitSeconds = TimeToSectorEdge(flight.Position, velocity.East, velocity.North);
+            sectorExitSeconds = flight.Airspace.SecondsToExit(flight.Position, velocity.East, velocity.North);
 
             if (flight.Status == FlightStatus.Approach)
             {
                 // Project the glide slope along the assigned runway's inbound direction.
-                double distanceRate = flight.AssignedRunway == RunwayEnd.Runway18 ? velocity.North : -velocity.North;
+                double distanceRate = -flight.AssignedRunway.InboundComponent(velocity);
                 if (distanceRate < 0)
-                    sectorExitSeconds = Math.Min(sectorExitSeconds, -flight.AssignedRunway.DistanceToThreshold(flight.Position.North) / distanceRate);
+                    sectorExitSeconds = Math.Min(sectorExitSeconds, -flight.AssignedRunway.DistanceToThreshold(flight.Position) / distanceRate);
                 verticalSpeed = Math.Max(-flight.Performance.DescentFeetPerMinute / 60, Math.Min(0, distanceRate * 300));
                 levelOffSeconds = verticalSpeed < 0 ? -flight.Altitude / verticalSpeed : 0;
             }
@@ -167,13 +167,5 @@ namespace ATC.Core
         private double AltitudeAt(double seconds) => Flight.Altitude + verticalSpeed * Math.Min(seconds, levelOffSeconds);
         private double RateAt(double seconds) => seconds < levelOffSeconds ? verticalSpeed : 0;
 
-        internal static double TimeToSectorEdge(Position position, double eastRate, double northRate) =>
-            Math.Min(TimeToEdge(position.East, eastRate), TimeToEdge(position.North, northRate));
-
-        private static double TimeToEdge(double position, double rate)
-        {
-            if (rate == 0) return double.PositiveInfinity;
-            return (Math.Sign(rate) * Simulation.SectorHalfWidthNm - position) / rate;
-        }
     }
 }

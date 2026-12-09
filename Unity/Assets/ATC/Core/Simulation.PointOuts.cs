@@ -5,11 +5,13 @@ namespace ATC.Core
         public const int PointOutResponseSeconds = 5;
         public const int PointOutDisplaySeconds = 15;
 
-        public bool CanPointOutTrack(Aircraft flight) => flight?.IsAirborne == true &&
+        public bool CanPointOutTrack(Aircraft flight) => IsPositionStaffed(TrackOwner.Adjacent) && flight?.IsAirborne == true &&
             flight.OwnedByApproach && flight.PointOut == TrackPointOut.None;
 
         public CommandResult PointOutTrack(string callsign)
         {
+            if (!IsPositionStaffed(TrackOwner.Adjacent))
+                return Result(false, "Adjacent is combined with Approach for this shift.");
             Aircraft flight = Find(callsign);
             if (flight?.IsAirborne != true || !flight.OwnedByApproach)
                 return Result(false, "Select an airborne track owned by Approach to point out.");

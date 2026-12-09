@@ -32,7 +32,7 @@ namespace ATC.Core
             departure = model.Find(DepartureCallsign);
         }
 
-        public static Simulation CreateSimulation()
+        public static Simulation CreateSimulation(ControllerPositions positions = ControllerPositions.All)
         {
             HoldingPattern hold = HoldingPattern.Published[0];
             var wind = new Wind(250, 20);
@@ -42,7 +42,7 @@ namespace ATC.Core
                 new ScenarioArrival(ArrivalCallsign, 0, "EAST", new Position(hold.Fix.East + 2, hold.Fix.North),
                     wind.HeadingForTrack(270, HoldingPattern.AirspeedKnots), HoldAltitude, HoldingPattern.AirspeedKnots)
             }, new[] { new ScenarioDeparture(DepartureCallsign, 0, "SOUTH OUT") }, wind: wind);
-            Simulation simulation = definition.CreateSimulation(42);
+            Simulation simulation = definition.CreateSimulation(42, positions: positions);
             simulation.Paused = true;
             return simulation;
         }

@@ -1,22 +1,12 @@
 using System;
 using System.Globalization;
+using ATC.Core;
 using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace ATC.Presentation
 {
     internal enum ScopeTraffic { All, Arrivals, Departures }
-
-    [Flags]
-    internal enum ScopeLayer
-    {
-        RangeRings = 1,
-        Coastline = 2,
-        AirportDetail = 4,
-        ApproachFixes = 8,
-        ExitGates = 16,
-        All = RangeRings | Coastline | AirportDetail | ApproachFixes | ExitGates
-    }
 
     public sealed partial class RadarController
     {
@@ -198,16 +188,19 @@ namespace ATC.Presentation
 
         private void RefreshScopeFilters(bool updateRadar = true)
         {
+            ScopeLayer available = simulation?.Profile.Map.Layers ?? ScopeLayer.All;
             bool active = scopeFloor.HasValue || scopeCeiling.HasValue || scopeTraffic != ScopeTraffic.All ||
-                scopeBeaconBanks != 0 || scopeLayers != ScopeLayer.All;
+                scopeBeaconBanks != 0 || (scopeLayers & available) != available;
             scopeFilterButton.text = active ? "FILTERS ACTIVE" : "SCOPE FILTERS";
             scopeFilterButton.EnableInClassList("selected", active);
             for (int i = 0; i < trafficChoices.Length; i++)
                 trafficChoices[i].EnableInClassList("selected", (int)scopeTraffic == i);
             for (int i = 0; i < ScopeLayers.Length; i++)
             {
-                bool enabled = (scopeLayers & ScopeLayers[i].Layer) != 0;
-                layerChoices[i].text = enabled ? "ON" : "OFF";
+                bool supported = (available & ScopeLayers[i].Layer) != 0;
+                bool enabled = supported && (scopeLayers & ScopeLayers[i].Layer) != 0;
+                layerChoices[i].SetEnabled(supported);
+                layerChoices[i].text = supported ? (enabled ? "ON" : "OFF") : "UNAVAILABLE";
                 layerChoices[i].EnableInClassList("selected", enabled);
             }
             scope.SetFilters(scopeFloor, scopeCeiling, scopeTraffic, scopeBeaconBanks, scopeLayers);
