@@ -16,10 +16,11 @@ namespace ATC.Presentation
             SetVisible(approachMonitoringMenuButton, false);
         }
 
-        private void StartApproachMonitoring(ApproachFacility facility)
+        private void StartApproachMonitoring(ApproachFacility facility, ControllerPositions? staffing = null)
         {
             bool dense = Array.IndexOf(Environment.GetCommandLineArgs(), "-approachMonitoring40") >= 0;
-            StartRun(Simulation.CreateApproachPractice(facility, dense), null, null);
+            StartRun(Simulation.CreateApproachPractice(facility, dense,
+                staffing ?? SavedStaffing(FacilityProfile.For(facility))), null, null);
         }
 
         private string ApproachMonitoringGuidance(Aircraft flight)

@@ -69,7 +69,8 @@ namespace ATC.Core
             flight != null && approachMonitorAlerts.TryGetValue(flight, out ApproachMonitorAlert alert) ?
                 alert : (ApproachMonitorAlert?)null;
 
-        public static Simulation CreateApproachPractice(ApproachFacility facility, bool addBackgroundTraffic = false)
+        public static Simulation CreateApproachPractice(ApproachFacility facility, bool addBackgroundTraffic = false,
+            ControllerPositions positions = ControllerPositions.All)
         {
             if (facility != ApproachFacility.Parallel && facility != ApproachFacility.Converging)
                 throw new ArgumentOutOfRangeException(nameof(facility));
@@ -90,7 +91,7 @@ namespace ATC.Core
                     flight.AssignArrivalRunway(i % 2 == 0 ? first : second);
                     flights.Add(flight);
                 }
-            return new Simulation(flights, default, default, profile) { Paused = true };
+            return new Simulation(flights, default, default, profile, positions) { Paused = true };
         }
 
         private static Aircraft Arrival(string callsign, RunwayEnd runway, double distance, double offset, double heading)

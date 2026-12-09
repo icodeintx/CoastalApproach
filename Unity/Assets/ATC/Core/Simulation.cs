@@ -142,8 +142,10 @@ namespace ATC.Core
             }
         }
 
-        private Simulation(Wind wind, RunwayClosure closure, FacilityProfile profile)
+        private Simulation(Wind wind, RunwayClosure closure, FacilityProfile profile, ControllerPositions positions)
         {
+            if (!ArePositionsValid(positions)) throw new ArgumentOutOfRangeException(nameof(positions));
+            StaffedPositions = positions;
             Profile = profile;
             ActiveRunway = profile.DefaultRunway;
             Wind = wind;
@@ -155,13 +157,15 @@ namespace ATC.Core
             Messages = messages.AsReadOnly();
         }
 
-        public Simulation(IEnumerable<Aircraft> flights, Wind wind = default, RunwayClosure closure = default)
-            : this(flights, wind, closure, FacilityProfile.BayField)
+        public Simulation(IEnumerable<Aircraft> flights, Wind wind = default, RunwayClosure closure = default,
+            ControllerPositions positions = ControllerPositions.All)
+            : this(flights, wind, closure, FacilityProfile.BayField, positions)
         {
         }
 
-        private Simulation(IEnumerable<Aircraft> flights, Wind wind, RunwayClosure closure, FacilityProfile profile)
-            : this(wind, closure, profile)
+        private Simulation(IEnumerable<Aircraft> flights, Wind wind, RunwayClosure closure, FacilityProfile profile,
+            ControllerPositions positions)
+            : this(wind, closure, profile, positions)
         {
             if (flights == null) throw new ArgumentNullException(nameof(flights));
             aircraft = flights.ToList();
@@ -172,6 +176,7 @@ namespace ATC.Core
             DepartureCount = aircraft.Count(flight => flight.DepartureGate != null);
             foreach (Aircraft flight in aircraft)
             {
+                AssignCombinedPosition(flight);
                 flight.SetWind(Wind);
                 flight.SetAirspace(Profile.Airspace);
                 InitializeBeacon(flight);
@@ -183,7 +188,8 @@ namespace ATC.Core
         }
 
         internal Simulation(IEnumerable<ScheduledEntry> schedule, int advanceNoticeSeconds,
-            IEnumerable<ScheduledEntry> departures, Wind wind, RunwayClosure closure) : this(wind, closure, FacilityProfile.BayField)
+            IEnumerable<ScheduledEntry> departures, Wind wind, RunwayClosure closure, ControllerPositions positions)
+            : this(wind, closure, FacilityProfile.BayField, positions)
         {
             recordsCommands = true;
             aircraft = new List<Aircraft>();
@@ -212,7 +218,7 @@ namespace ATC.Core
             return true;
         }
 
-        public static Simulation CoastalArrival(int? seed = null)
+        public static Simulation CoastalArrival(int? seed = null, ControllerPositions positions = ControllerPositions.All)
         {
             var random = new Random(seed ?? Guid.NewGuid().GetHashCode());
             double Between(double min, double max) => min + random.NextDouble() * (max - min);
@@ -227,9 +233,9 @@ namespace ATC.Core
                     owner: TrackOwner.Departure, hasAdsb: false),
                 new Aircraft("BAY315", new Position(Between(-16, -8), Between(19, 27)), 155, 9000, 240,
                     owner: TrackOwner.Unowned)
-            });
-            model.OfferInboundHandoff(model.Find("LONE42"));
-            model.OfferInboundHandoff(model.Find("COAST7"));
+            }, positions: positions);
+            if (model.IsPositionStaffed(TrackOwner.Adjacent)) model.OfferInboundHandoff(model.Find("LONE42"));
+            if (model.IsPositionStaffed(TrackOwner.Departure)) model.OfferInboundHandoff(model.Find("COAST7"));
             return model;
         }
 
@@ -507,7 +513,7 @@ namespace ATC.Core
                     $"{ExitGate.HandoffMinimumFeet:0} ft, on course through the gate.");
             if (flight.Handoff == TrackHandoff.OutboundPending)
                 return Result(false, $"Wait for {flight.HandoffPartner} to accept the pending handoff.");
-            flight.Owner = TrackOwner.Adjacent;
+            flight.Owner = IsPositionStaffed(TrackOwner.Adjacent) ? TrackOwner.Adjacent : TrackOwner.Unowned;
             CompleteDepartureHandoff(flight);
             Record(ShiftCommandKind.Handoff, flight);
             DetectSeparation();
@@ -695,6 +701,7 @@ namespace ATC.Core
                 }
 
                 entry.Flight.CheckInSeconds = ElapsedSeconds;
+                AssignCombinedPosition(entry.Flight);
                 entry.Flight.SetAirspace(Profile.Airspace);
                 InitializeBeacon(entry.Flight);
                 InitializeSurveillance(entry.Flight);
@@ -794,7 +801,8 @@ namespace ATC.Core
             return new CommandResult(accepted, message, blockedByRunwayClosure);
         }
 
-        public ShiftCheckpoint CreateCheckpoint(int seed) => new ShiftCheckpoint(seed, ticks, commands.ToArray(), Wind, Closure);
+        public ShiftCheckpoint CreateCheckpoint(int seed) =>
+            new ShiftCheckpoint(seed, ticks, commands.ToArray(), Wind, Closure, StaffedPositions);
 
         private void Record(ShiftCommandKind kind, Aircraft flight, double heading = 0, double altitude = 0,
             double speed = 0, string fix = null, string beaconCode = null, TrackOwner? handoffPosition = null,

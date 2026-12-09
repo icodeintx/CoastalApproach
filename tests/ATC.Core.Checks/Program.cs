@@ -1341,6 +1341,47 @@ var checks = new (string Name, Action Run)[]
         sim.Advance(Simulation.PointOutDisplaySeconds);
         True(flight.PointOut == TrackPointOut.None && sim.PointOutTrack("APP").Accepted);
     }),
+    ("Combined controller positions fold ownership and survive checkpoints in a 40-aircraft shift", () =>
+    {
+        var arrivals = new List<ScenarioArrival>
+        {
+            new("INBOUND", 0, "EAST", new Position(10, 10), 180, 5000, 160, inboundHandoff: true),
+            new("FINAL", 0, "NORTH", new Position(0, 8), 180, 2400, 140)
+        };
+        for (int i = 0; i < 37; i++)
+            arrivals.Add(new ScenarioArrival($"BG{i:00}", 0, "WEST",
+                new Position(-24 + i % 7 * 7, -27 + i / 7 * 5), 90, 12000, 160));
+        var scenario = new ScenarioDefinition("position-check", "Position Check", 30, arrivals,
+            new[] { new ScenarioDeparture("DEP", 0, "SOUTH OUT") });
+
+        var baseline = scenario.CreateSimulation(42);
+        True(baseline.Aircraft.Count == 40 && baseline.Find("INBOUND").Handoff == TrackHandoff.InboundPending &&
+            baseline.Find("INBOUND").Owner == TrackOwner.Adjacent);
+        True(baseline.CreateCheckpoint(42).StaffedPositions == null);
+
+        var sim = scenario.CreateSimulation(42, positions: ControllerPositions.None);
+        var inbound = sim.Find("INBOUND");
+        var final = sim.Find("FINAL");
+        var departure = sim.Find("DEP");
+        True(sim.Aircraft.Count == 40 && inbound.OwnedByApproach && inbound.Handoff == TrackHandoff.None);
+        True(!sim.CanPointOutTrack(inbound) && !sim.PointOutTrack("INBOUND").Accepted &&
+            !sim.OfferTrackHandoff("INBOUND").Accepted);
+        True(sim.ClearApproach("FINAL").Accepted && final.OwnedByApproach &&
+            !sim.OfferTrackHandoff("FINAL", TrackOwner.Tower).Accepted);
+        True(sim.ClearTakeoff("DEP").Accepted && !sim.OfferTrackHandoff("DEP", TrackOwner.Departure).Accepted);
+        sim.Advance(30);
+
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, sim.CreateCheckpoint(42));
+        saved.Position = 0;
+        var restored = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(scenario, ShiftDifficulty.Standard);
+        True(restored.StaffedPositions == ControllerPositions.None && restored.Find("INBOUND").OwnedByApproach &&
+            restored.Find("FINAL").Status == FlightStatus.Approach && restored.Find("DEP").Status == departure.Status);
+        for (int second = 0; second < 650 && !sim.CanHandOff(departure); second++)
+            sim.Advance(1);
+        True(sim.CanHandOff(departure) && sim.HandOff("DEP").Accepted && sim.HandedOff == 1 && sim.Landed == 1);
+    }),
     ("An accepted handoff clears the point-out when ownership changes", () =>
     {
         var sim = One();

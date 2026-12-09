@@ -47,14 +47,14 @@ namespace ATC.Core
         }
 
         public Simulation CreateSimulation(int seed, ShiftDifficulty difficulty = ShiftDifficulty.Standard,
-            Wind? windOverride = null, RunwayClosure closure = default)
+            Wind? windOverride = null, RunwayClosure closure = default, ControllerPositions positions = ControllerPositions.All)
         {
             Wind wind = windOverride ?? Wind;
             ScheduledEntry[] schedule = ResolveEntries(new Random(seed), difficulty, wind);
             ValidateEntries(schedule);
             var outbound = departures.Select(entry => new ScheduledEntry(new Aircraft(entry.Callsign, entry.Gate, entry.Performance),
                 ScaleEntryTime(entry.AtSeconds, difficulty), entry.Gate.Name));
-            return new Simulation(schedule, NoticeSeconds(difficulty), outbound, wind, closure);
+            return new Simulation(schedule, NoticeSeconds(difficulty), outbound, wind, closure, positions);
         }
 
         public int NoticeSeconds(ShiftDifficulty difficulty) => difficulty switch

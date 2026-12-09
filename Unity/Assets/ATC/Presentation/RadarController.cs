@@ -302,7 +302,7 @@ namespace ATC.Presentation
         {
             options = Place(canvas, new VisualElement(), 0, 0, 1440, 900);
             options.style.backgroundColor = new Color(0.02f, 0.035f, 0.055f, 0.94f);
-            VisualElement card = Place(options, new VisualElement(), 385, 125, 670, 650);
+            VisualElement card = optionsCard = Place(options, new VisualElement(), 385, 125, 670, 650);
             card.style.backgroundColor = Panel;
             AddLabel(card, "OPTIONS", 38, 35, 594, 52, 30, Cyan, true);
             AddSlider(card, "Master volume", 116, 0, 1, master, 0.05f, value =>
@@ -349,7 +349,9 @@ namespace ATC.Presentation
                 PlayerPrefs.Save();
                 if (!readbacksEnabled) readbacks.Dispose();
             };
-            AddButton(card, "DONE", 38, 565, 594, 43, () => ShowOptions(false));
+            AddButton(card, "CONTROLLER POSITIONS", 38, 565, 286, 43, () => ShowControllerPositionOptions(true), 14);
+            AddButton(card, "DONE", 346, 565, 286, 43, () => ShowOptions(false));
+            BuildControllerPositionOptions();
             SetVisible(options, false);
         }
 
@@ -410,6 +412,7 @@ namespace ATC.Presentation
             bool canControl = active && flight.OwnedByApproach;
             SetVisible(trackOwnerButton, active);
             bool allowsHandoff = lesson == null && operationsLesson == null;
+            bool separateDeparture = allowsHandoff && simulation.IsPositionStaffed(TrackOwner.Departure);
             SetVisible(terminateTrackButton, active && allowsHandoff && simulation.CanTerminateTrack(flight));
             TrackOwner arrivalHandoffTarget = ArrivalHandoffTarget(flight);
             bool canOfferHandoff = allowsHandoff && flight?.DepartureGate == null &&
@@ -443,6 +446,7 @@ namespace ATC.Presentation
             {
                 TrackPointOut.Pending => "Point-out sent. Waiting for the adjacent controller.",
                 TrackPointOut.Acknowledged => "Adjacent acknowledged the point-out. Approach retains control.",
+                _ when !simulation.IsPositionStaffed(TrackOwner.Adjacent) => "Adjacent is combined with Approach for this shift.",
                 _ => "Flag the selected Approach-owned track to the adjacent controller."
             };
             bool departure = flight?.DepartureGate != null;
@@ -460,7 +464,7 @@ namespace ATC.Presentation
             {
                 FlightStatus.HoldingShort => "CLEAR TAKEOFF",
                 FlightStatus.TakingOff => "TAKEOFF ROLL",
-                FlightStatus.Departure when allowsHandoff => "OFFER TO DEPARTURE",
+                FlightStatus.Departure when separateDeparture => "OFFER TO DEPARTURE",
                 FlightStatus.Departure => $"HAND OFF · {flight.DepartureGate.Name}",
                 FlightStatus.HandedOff => "HANDED OFF",
                 FlightStatus.Exited when departure => "DEPARTURE EXITED",
@@ -470,8 +474,9 @@ namespace ATC.Presentation
             };
             bool runwayActionAvailable = canControl && flight.Hold == null && flight.Status != FlightStatus.GoAround &&
                 flight.Status != FlightStatus.TakingOff &&
-                (flight.Status != FlightStatus.Departure || !allowsHandoff ||
-                    simulation.CanOfferTrackHandoff(flight, TrackOwner.Departure)) &&
+                (flight.Status != FlightStatus.Departure || (separateDeparture
+                    ? simulation.CanOfferTrackHandoff(flight, TrackOwner.Departure)
+                    : operationsLesson != null || simulation.CanHandOff(flight))) &&
                 (operationsLesson?.AllowsRunwayAction(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Approach));
             bool clearanceBlockedByClosure = runwayClosed && runwayActionAvailable &&
                 flight.Status is FlightStatus.Controlled or FlightStatus.HoldingShort;
@@ -627,7 +632,7 @@ namespace ATC.Presentation
             if (flight.Status == FlightStatus.TakingOff)
                 return $"Runway {flight.AssignedRunway.Designator()} in use. After liftoff, climb to 5,000 ft and fly to {flight.DepartureGate.Name}.";
             if (simulation.CanHandOff(flight))
-                return operationsLesson == null
+                return operationsLesson == null && simulation.IsPositionStaffed(TrackOwner.Departure)
                     ? $"Ready for handoff at {flight.DepartureGate.Name}. Offer the track to Departure."
                     : $"Ready for handoff at {flight.DepartureGate.Name}. Use Hand Off to transfer the flight.";
             return $"Exit gate {flight.DepartureGate.Name}. Hand off within 3 NM at or above 4,000 ft, on course through the gate.";
@@ -710,11 +715,11 @@ namespace ATC.Presentation
             _ => flight.Status.ToString()
         };
 
-        private void Begin(bool guided)
+        private void Begin(bool guided, ControllerPositions? staffing = null)
         {
             Simulation model = guided
                 ? new Simulation(new[] { new Aircraft("GULF21", new Position(0, 13.5), 180, 3900, 200) }) { Paused = true }
-                : Simulation.CoastalArrival();
+                : Simulation.CoastalArrival(positions: staffing ?? SavedStaffing(FacilityProfile.BayField));
             StartRun(model, guided ? new TrainingLesson() : null, null);
         }
 
@@ -803,8 +808,9 @@ namespace ATC.Presentation
             SetVisible(approachMonitoringMenuButton, false);
         }
 
-        private void StartOperations(OperationsMode mode) =>
-            StartRun(OperationsLesson.CreateSimulation(), null, null, mode);
+        private void StartOperations(OperationsMode mode, ControllerPositions? staffing = null) =>
+            StartRun(OperationsLesson.CreateSimulation(mode == OperationsMode.Guided ? ControllerPositions.All :
+                staffing ?? SavedStaffing(FacilityProfile.BayField)), null, null, mode);
 
         private static string OperationsPrompt(OperationsLesson training) => training.Current switch
         {
@@ -826,11 +832,11 @@ namespace ATC.Presentation
 
         private void RestartShift()
         {
-            if (simulation.Facility != ApproachFacility.BayField) StartApproachMonitoring(simulation.Facility);
+            if (simulation.Facility != ApproachFacility.BayField) StartApproachMonitoring(simulation.Facility, simulation.StaffedPositions);
             else if (alertPractice != null) StartAlertPractice(alertPractice.Kind);
-            else if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind, simulation.Closure);
-            else if (operationsMode != OperationsMode.None) StartOperations(operationsMode);
-            else Begin(lesson != null);
+            else if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind, simulation.Closure, simulation.StaffedPositions);
+            else if (operationsMode != OperationsMode.None) StartOperations(operationsMode, simulation.StaffedPositions);
+            else Begin(lesson != null, simulation.StaffedPositions);
         }
 
         private void ConfigureOverlay(string title, string body, string first, Action firstAction, string second, Action secondAction,
@@ -858,6 +864,7 @@ namespace ATC.Presentation
             SetVisible(options, show);
             if (show)
             {
+                ShowControllerPositionOptions(false);
                 options.focusable = true;
                 options.Focus();
             }
@@ -952,7 +959,8 @@ namespace ATC.Presentation
                 ReportReadback(simulation.ClearTakeoff(flight.Callsign), flight,
                     FormattableString.Invariant($"cleared for takeoff, runway {runway}, climb to {ExitGate.ClimbTargetFeet:0} feet, via {flight.DepartureGate.Name}"));
             }
-            else if (flight?.Status == FlightStatus.Departure && operationsLesson == null && lesson == null)
+            else if (flight?.Status == FlightStatus.Departure && operationsLesson == null && lesson == null &&
+                simulation.IsPositionStaffed(TrackOwner.Departure))
                 Report(simulation.OfferTrackHandoff(flight.Callsign, TrackOwner.Departure), showSuccessFeedback: false);
             else if (flight?.Status == FlightStatus.Departure)
                 ReportReadback(simulation.HandOff(flight.Callsign), flight, $"leaving via {flight.DepartureGate.Name}");
@@ -1074,7 +1082,11 @@ namespace ATC.Presentation
         private void OnKeyUp(KeyUpEvent input)
         {
             if (input.keyCode == KeyCode.F11 && !Application.isEditor) ToggleFullscreen();
-            else if (input.keyCode == KeyCode.Escape && options.style.display.value == DisplayStyle.Flex) ShowOptions(false);
+            else if (input.keyCode == KeyCode.Escape && options.style.display.value == DisplayStyle.Flex)
+            {
+                if (controllerPositionsCard.style.display.value == DisplayStyle.Flex) ShowControllerPositionOptions(false);
+                else ShowOptions(false);
+            }
             else if (sensorPanelOpen)
             {
                 if (input.keyCode != KeyCode.Escape) return;

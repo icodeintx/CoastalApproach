@@ -101,8 +101,10 @@ namespace ATC.Core
         [DataMember(EmitDefaultValue = false)] public double WindKnots { get; private set; }
         [DataMember(EmitDefaultValue = false)] public int ClosureStartSeconds { get; private set; }
         [DataMember(EmitDefaultValue = false)] public int ClosureDurationSeconds { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public ControllerPositions? StaffedPositions { get; private set; }
 
-        internal ShiftCheckpoint(int seed, long tick, ShiftCommand[] commands, Wind wind, RunwayClosure closure)
+        internal ShiftCheckpoint(int seed, long tick, ShiftCommand[] commands, Wind wind, RunwayClosure closure,
+            ControllerPositions positions)
         {
             Seed = seed;
             Tick = tick;
@@ -111,6 +113,7 @@ namespace ATC.Core
             WindKnots = wind.Knots;
             ClosureStartSeconds = closure.StartSeconds;
             ClosureDurationSeconds = closure.DurationSeconds;
+            StaffedPositions = positions == ControllerPositions.All ? (ControllerPositions?)null : positions;
         }
 
         internal void Validate()
@@ -123,6 +126,8 @@ namespace ATC.Core
             if ((ClosureStartSeconds != 0 || ClosureDurationSeconds != 0) &&
                 !RunwayClosure.IsValid(ClosureStartSeconds, ClosureDurationSeconds))
                 throw new FormatException("The saved shift contains an invalid runway closure.");
+            if (StaffedPositions.HasValue && !Simulation.ArePositionsValid(StaffedPositions.Value))
+                throw new FormatException("The saved shift contains invalid controller positions.");
             long previous = 0;
             foreach (ShiftCommand command in commands)
             {
@@ -152,7 +157,8 @@ namespace ATC.Core
             // Checkpoints written before wind have both fields set to zero, preserving their calm replay.
             RunwayClosure closure = ClosureDurationSeconds == 0 ? default :
                 new RunwayClosure(ClosureStartSeconds, ClosureDurationSeconds);
-            Simulation model = scenario.CreateSimulation(Seed, difficulty, new Wind(WindFromDegrees, WindKnots), closure);
+            Simulation model = scenario.CreateSimulation(Seed, difficulty, new Wind(WindFromDegrees, WindKnots), closure,
+                StaffedPositions ?? ControllerPositions.All);
             model.LookAheadSeconds = 0;
             foreach (ShiftCommand command in commands)
             {
