@@ -125,6 +125,8 @@ Build and validate each capability in a playable scenario. Verify that display s
 
 The point-out workflow uses a timed acknowledgment from the simulated adjacent controller. [FAA radar coordination and point-out procedures](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_4.html)
 
+The in-game Training menu brings the beginner and operations lessons together with M5 practice. Paused exercises cover track and flight data, wake spacing, closure recovery, and runway changes. Help opens the training material during a shift while preserving its state. See [training validation](VALIDATION.md#in-game-training).
+
 ## Verification strategy
 
 | Area | Current check | Later expansion |

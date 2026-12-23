@@ -292,6 +292,40 @@ namespace ATC.Core
             return Result(true, $"{callsign}: fly {flight.TargetHeading:000}, maintain {altitude:0} ft, {speed:0} kt.");
         }
 
+        public CommandResult AmendClearance(string callsign, double? heading, double? altitude, double? speed)
+        {
+            Aircraft flight = Find(callsign);
+            if (HasOtherOwner(flight)) return OwnershipRejection(flight);
+            if (flight?.CanVector != true) return Result(false, "Select an airborne aircraft clear of its initial departure climb.");
+            if (!heading.HasValue && !altitude.HasValue && !speed.HasValue)
+                return Result(false, "Change at least one assigned value.");
+            if (heading.HasValue && (!Navigation.IsFinite(heading.Value) || heading.Value < 0 || heading.Value > 360) ||
+                altitude.HasValue && (!Navigation.IsFinite(altitude.Value) || altitude.Value < 2000 || altitude.Value > 15000) ||
+                speed.HasValue && (!Navigation.IsFinite(speed.Value) || speed.Value < 120 || speed.Value > 300))
+                return Result(false, "Use heading 000-360, altitude 2000-15000 ft, airspeed 120-300 kt.");
+            if (!heading.HasValue && flight.Status == FlightStatus.Approach)
+                return Result(false, "Final guidance controls altitude and speed. Use Go Around before changing either.");
+            if (!heading.HasValue && speed.HasValue && flight.Hold != null)
+                return Result(false, "The published hold uses 170 kt. Release the hold before changing speed.");
+            if (!heading.HasValue && flight.Hold != null && altitude < HoldingPattern.MinimumAltitudeFeet)
+                return Result(false, $"Use at least {HoldingPattern.MinimumAltitudeFeet:0} ft in the published hold.");
+
+            var instructions = new List<string>(3);
+            if (heading.HasValue)
+            {
+                flight.Assign(heading.Value, altitude ?? flight.TargetAltitude, speed ?? flight.TargetSpeed);
+                scheduledTouchdowns.Remove(flight);
+                instructions.Add($"fly {flight.TargetHeading:000}");
+            }
+            else flight.AmendTargets(altitude, speed);
+            if (altitude.HasValue) instructions.Add($"maintain {altitude:0} ft");
+            if (speed.HasValue) instructions.Add($"speed {speed:0} kt");
+            if (recordsCommands || sessionCapture != null)
+                RecordCommand(ShiftCommand.ForClearance(ticks, flight.Callsign, heading, altitude, speed));
+            DetectSeparation();
+            return Result(true, $"{callsign}: {string.Join(", ", instructions)}.");
+        }
+
         public CommandResult ChangeRunway(RunwayEnd runway)
         {
             if (!Profile.AllowsRunwayChanges) return Result(false, "The monitoring facility has a fixed runway configuration.");

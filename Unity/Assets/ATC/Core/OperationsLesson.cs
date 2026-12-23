@@ -13,11 +13,12 @@ namespace ATC.Core
         public const int VectorSpeed = 160;
 
         public enum Step { Hold, LeadApproach, WaitForGap, Takeoff, WaitForRelease, Release,
-            WestVector, WaitForTurn, SouthVector, WaitForFinal, ArrivalApproach, WaitForHandoff, Handoff, Landing }
+            WestVector, WaitForTurn, SouthVector, WaitForFinal, ArrivalApproach, WaitForHandoff, Handoff,
+            WaitForAcceptance, Landing }
 
         public Step Current { get; private set; } = Step.Hold;
         public bool IsWaiting => Current is Step.WaitForGap or Step.WaitForRelease or Step.WaitForTurn or
-            Step.WaitForFinal or Step.WaitForHandoff or Step.Landing;
+            Step.WaitForFinal or Step.WaitForHandoff or Step.WaitForAcceptance or Step.Landing;
         public int VectorHeading => (int)Math.Round(WindCorrectedHeading) % 360;
 
         private readonly Simulation model;
@@ -109,6 +110,16 @@ namespace ATC.Core
                     break;
                 case Step.Handoff when departure.Status == FlightStatus.HandedOff:
                     MoveTo(Step.Landing);
+                    break;
+                case Step.Handoff when departure.Handoff == TrackHandoff.OutboundPending:
+                    MoveTo(Step.WaitForAcceptance);
+                    break;
+                case Step.WaitForAcceptance when departure.Status == FlightStatus.HandedOff ||
+                    departure.Handoff == TrackHandoff.OutboundAccepted:
+                    MoveTo(Step.Landing);
+                    break;
+                case Step.WaitForAcceptance when departure.Handoff == TrackHandoff.None:
+                    MoveTo(Step.WaitForHandoff);
                     break;
             }
         }

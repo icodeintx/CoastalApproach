@@ -62,12 +62,13 @@ namespace ATC.Core
             _ => "Vector RWY41 off the Runway 36 final and resume to verify."
         };
 
-        public CommandResult IssueVector(Aircraft flight, double heading, double altitude, double speed)
+        public CommandResult IssueVector(Aircraft flight, double? heading, double? altitude, double? speed)
         {
             Observe();
-            bool changed = Math.Abs(Navigation.HeadingDelta(flight.TargetHeading, heading)) > 0.01 ||
-                Math.Abs(flight.TargetAltitude - altitude) > 0.01 || Math.Abs(flight.TargetSpeed - speed) > 0.01;
-            CommandResult result = Model.IssueVector(flight.Callsign, heading, altitude, speed);
+            bool changed = heading.HasValue && Math.Abs(Navigation.HeadingDelta(flight.TargetHeading, heading.Value)) > 0.01 ||
+                altitude.HasValue && Math.Abs(flight.TargetAltitude - altitude.Value) > 0.01 ||
+                speed.HasValue && Math.Abs(flight.TargetSpeed - speed.Value) > 0.01;
+            CommandResult result = Model.AmendClearance(flight.Callsign, heading, altitude, speed);
             if (result.Accepted && changed && (flight == Primary || flight == partner)) vectorIssued = true;
             Observe();
             return result;

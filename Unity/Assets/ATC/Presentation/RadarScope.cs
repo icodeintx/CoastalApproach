@@ -44,6 +44,7 @@ namespace ATC.Presentation
         private readonly List<AlertDisplayPriority> targetPriorities = new List<AlertDisplayPriority>();
         private readonly List<int> newTags = new List<int>();
         private readonly List<Rect> tagObstacles = new List<Rect>(80);
+        private readonly List<Rect> fixCaptions = new List<Rect>(16);
         private readonly List<Rect> runwayVerificationMarkers = new List<Rect>();
         private readonly Dictionary<Aircraft, (Vector2 Offset, Vector2 Size)> tagOffsets = new();
         private readonly List<Aircraft> visibleFlights = new List<Aircraft>();
@@ -289,6 +290,7 @@ namespace ATC.Presentation
                 break;
             }
             mapOpacity = 1;
+            fixCaptions.Clear();
             DrawPrecipitation();
             DrawTerrainContours();
             bool reciprocal = simulation.Profile.AllowsRunwayChanges;
@@ -320,7 +322,7 @@ namespace ATC.Presentation
                 {
                     Vector2 fixPoint = Map(hold.Fix);
                     DrawFixSymbol(fixPoint, graduation);
-                    Text(fixPoint.x + 19, fixPoint.y - 9, 100, 18, hold.Name + " HOLD", mapLabel, muted);
+                    DrawFixCaption(fixPoint, hold.Name + " HOLD", muted, selection);
                 }
             }
             if (LayerOn(ScopeLayer.ExitGates))
@@ -380,7 +382,7 @@ namespace ATC.Presentation
                 RunwayEnd runway = simulation.ArrivalRunway(selectedFlight);
                 foreach (ApproachFix fix in simulation.Profile.ArrivalFixes(runway))
                 {
-                    if (!FixHitArea(Map(fix.Position), runway == RunwayEnd.Runway18Right).Contains(point)) continue;
+                    if (!ApproachFixContains(fix, runway, selectedFlight, point)) continue;
                     direct(fix);
                     input.StopPropagation();
                     return;
@@ -498,10 +500,68 @@ namespace ATC.Presentation
                     Line(Map(runway.AtDistance(miles, -halfWidth)), Map(runway.AtDistance(miles, halfWidth)), airportLine);
                 bool highlighted = flight != null && flight.IsActive &&
                     flight.DepartureGate == null && simulation.ArrivalRunway(flight) == runway &&
-                    (flight.DirectFix == fix || FixHitArea(point, drawLeft).Contains(pointer));
+                    (flight.DirectFix == fix || ApproachFixContains(fix, runway, flight, pointer));
                 DrawFixSymbol(point, highlighted ? amber : graduation);
-                Text(point.x + (drawLeft ? -93 : 19), point.y - 9, drawLeft ? 84 : 100, 18,
-                    $"{fix.Name}  {miles:0} NM", mapLabel, highlighted ? amber : muted);
+                DrawFixCaption(point, ApproachCaption(fix, runway), highlighted ? amber : muted, flight, drawLeft);
+            }
+        }
+
+        private static string ApproachCaption(ApproachFix fix, RunwayEnd runway) =>
+            $"{fix.Name}  {Math.Round(runway.DistanceToThreshold(fix.Position)):0} NM";
+
+        private bool ApproachFixContains(ApproachFix fix, RunwayEnd runway, Aircraft flight, Vector2 pointer)
+        {
+            Vector2 marker = Map(fix.Position);
+            return FixSymbolBounds(marker, 9).Contains(pointer) ||
+                FixCaptionBounds(marker, ApproachCaption(fix, runway), flight, runway == RunwayEnd.Runway18Right).Contains(pointer);
+        }
+
+        private static Rect FixSymbolBounds(Vector2 point, float radius = 6) =>
+            new Rect(point.x - radius, point.y - radius, radius * 2, radius * 2);
+
+        private Rect FixCaptionBounds(Vector2 point, string caption, Aircraft flight, bool left)
+        {
+            float width = (caption.Length * 7 + 4) * textScale;
+            float height = 18 * textScale;
+            var bounds = new Rect(left ? point.x - width - 9 : point.x + 19, point.y - 9, width, height);
+            if (flight?.Status != FlightStatus.GoAround || !OverlapsMissedFix(bounds, flight)) return bounds;
+            var raised = new Rect(bounds.x, bounds.y - height, width, height);
+            return MapCaptionAvailable(raised) && !OverlapsMissedFix(raised, flight) ? raised : bounds;
+        }
+
+        private bool OverlapsMissedFix(Rect bounds, Aircraft flight)
+        {
+            IReadOnlyList<ApproachFix> route = flight.AssignedRunway.MissedFixes();
+            for (int leg = flight.MissedApproachLeg; leg < route.Count; leg++)
+                if (bounds.Overlaps(FixSymbolBounds(Map(route[leg].Position)))) return true;
+            return false;
+        }
+
+        private void DrawFixCaption(Vector2 point, string caption, Color color, Aircraft flight, bool left = false)
+        {
+            fixCaptions.Add(FixSymbolBounds(point));
+            Rect bounds = FixCaptionBounds(point, caption, flight, left);
+            if (!MapCaptionAvailable(bounds)) return;
+            fixCaptions.Add(bounds);
+            Text(bounds.x, bounds.y, bounds.width, bounds.height, caption, mapLabel, color,
+                backplate: flight?.Status == FlightStatus.GoAround);
+        }
+
+        private void DrawMissedFixCaption(Vector2 point, string caption, Color color, bool preferLeft)
+        {
+            float width = (caption.Length * 7 + 4) * textScale;
+            float height = 18 * textScale;
+            // Try beside the fix first, then above if a nearby fix or tag occupies both sides.
+            for (int i = 0; i < 4; i++)
+            {
+                bool left = i % 2 == 0 ? preferLeft : !preferLeft;
+                var bounds = new Rect(left ? point.x - width - 9 : point.x + 10,
+                    i < 2 ? point.y + 4 : point.y - height - 5, width, height);
+                if (bounds.xMin < 0 || bounds.xMax > ScopeBounds.width || bounds.yMin < 0 ||
+                    !MapCaptionAvailable(bounds) || fixCaptions.Exists(other => other.Overlaps(bounds))) continue;
+                fixCaptions.Add(bounds);
+                Text(bounds.x, bounds.y, bounds.width, bounds.height, caption, mapLabel, color, backplate: true);
+                return;
             }
         }
 
@@ -1169,8 +1229,7 @@ namespace ATC.Presentation
                         new Color(missedRoute.r, missedRoute.g, missedRoute.b, 0.62f);
                     DrawDashedLeg(point, next, legColor);
                     DrawFixSymbol(next, legColor);
-                    float labelX = flight.AssignedRunway == simulation.ActiveRunway ? next.x + 10 : next.x - 84;
-                    Text(labelX, next.y + 3, 82, 18, waypoint.Name, mapLabel, legColor);
+                    DrawMissedFixCaption(next, waypoint.Name, legColor, flight.AssignedRunway != simulation.ActiveRunway);
                     point = next;
                 }
                 return;
@@ -1495,18 +1554,21 @@ namespace ATC.Presentation
             foreach (ushort index in indices) mesh.SetNextIndex(index);
         }
 
-        private void Text(float x, float y, float width, float height, string text, TextKind kind, Color color)
+        private bool MapCaptionAvailable(Rect bounds)
         {
-            if (kind == TextKind.Map || kind == TextKind.Bearing)
-            {
-                var bounds = new Rect(x, y, width, height);
-                if (LeftHud.Contains(bounds.center) || RightHud.Contains(bounds.center) || bounds.yMax > 701) return;
-                if (bounds.Overlaps(selectedTagBounds)) return;
-                foreach (Rect marker in runwayVerificationMarkers)
-                    if (bounds.Overlaps(marker)) return;
-                foreach (var target in scopeTargets)
-                    if (bounds.Overlaps(target.Tag)) return;
-            }
+            if (LeftHud.Contains(bounds.center) || RightHud.Contains(bounds.center) || bounds.yMax > 701 ||
+                bounds.Overlaps(selectedTagBounds)) return false;
+            foreach (Rect marker in runwayVerificationMarkers)
+                if (bounds.Overlaps(marker)) return false;
+            foreach (var target in scopeTargets)
+                if (bounds.Overlaps(target.Tag)) return false;
+            return true;
+        }
+
+        private void Text(float x, float y, float width, float height, string text, TextKind kind, Color color,
+            bool backplate = false)
+        {
+            if ((kind == TextKind.Map || kind == TextKind.Bearing) && !MapCaptionAvailable(new Rect(x, y, width, height))) return;
             if (labelCount == labels.Count)
             {
                 var newLabel = new Label { pickingMode = PickingMode.Ignore };
@@ -1528,6 +1590,7 @@ namespace ATC.Presentation
             label.style.height = height;
             color.a *= mapOpacity;
             label.style.color = color;
+            label.style.backgroundColor = backplate ? new Color(ScopeBackground.r, ScopeBackground.g, ScopeBackground.b, 0.86f) : Color.clear;
             label.style.unityTextAlign = kind == TextKind.Bearing ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
             label.style.unityFontStyleAndWeight = kind is TextKind.Heading or TextKind.TagTitle or TextKind.AlertMarker or TextKind.Bearing
                 ? FontStyle.Bold : FontStyle.Normal;

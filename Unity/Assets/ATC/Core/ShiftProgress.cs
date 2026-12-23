@@ -11,7 +11,8 @@ namespace ATC.Core
     {
         Vector, Approach, Direct, GoAround, Takeoff, Handoff, ResumeDeparture, RunwayChange, Hold, ReleaseHold,
         BeaconCode, Ident, AcquireTrack, OfferTrackHandoff, AcceptTrackHandoff, CancelTrackHandoff, ReceiveTrackHandoff,
-        PointOutTrack, TerminateTrack, SaveFlightPlan, SensorIntervals, RadarOutage, AdsbOutage, AcknowledgeRadarAlerts, SeparationLookAhead
+        PointOutTrack, TerminateTrack, SaveFlightPlan, SensorIntervals, RadarOutage, AdsbOutage, AcknowledgeRadarAlerts, SeparationLookAhead,
+        AmendClearance
     }
 
     [DataContract]
@@ -32,6 +33,9 @@ namespace ATC.Core
         [DataMember(EmitDefaultValue = false)] public double AdsbInterval { get; private set; }
         [DataMember(EmitDefaultValue = false)] public int OutageSeconds { get; private set; }
         [DataMember(EmitDefaultValue = false)] public int LookAheadSeconds { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public double? HeadingChange { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public double? AltitudeChange { get; private set; }
+        [DataMember(EmitDefaultValue = false)] public double? SpeedChange { get; private set; }
 
         internal bool IsSensorCommand => Kind is ShiftCommandKind.SensorIntervals or ShiftCommandKind.RadarOutage or ShiftCommandKind.AdsbOutage;
 
@@ -65,9 +69,14 @@ namespace ATC.Core
         internal static ShiftCommand ForLookAhead(long tick, int seconds) =>
             new ShiftCommand(tick, ShiftCommandKind.SeparationLookAhead, null, 0, 0, 0, null) { LookAheadSeconds = seconds };
 
+        internal static ShiftCommand ForClearance(long tick, string callsign, double? heading, double? altitude, double? speed) =>
+            new ShiftCommand(tick, ShiftCommandKind.AmendClearance, callsign, 0, 0, 0, null)
+            { HeadingChange = heading, AltitudeChange = altitude, SpeedChange = speed };
+
         internal CommandResult Apply(Simulation model) => Kind switch
         {
             ShiftCommandKind.Vector => model.IssueVector(Callsign, Heading, Altitude, Speed),
+            ShiftCommandKind.AmendClearance => model.AmendClearance(Callsign, HeadingChange, AltitudeChange, SpeedChange),
             ShiftCommandKind.Approach => model.ClearApproach(Callsign),
             ShiftCommandKind.Direct => model.ClearDirect(Callsign, Fix),
             ShiftCommandKind.GoAround => model.GoAround(Callsign),

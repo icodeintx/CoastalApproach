@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ATC.Core;
 using Position = ATC.Core.Position;
 using UnityEngine;
@@ -19,7 +20,10 @@ namespace ATC.Presentation
         private const string PreferencePrefix = "CoastalApproach.";
 
         private readonly FlightSelection selection = new FlightSelection();
-        private readonly ClearanceDraft draft = new ClearanceDraft();
+        private static readonly string[] ClearanceNames = { "HEADING", "ALTITUDE", "SPEED" };
+        private readonly string[] clearanceAssigned = { "", "", "" };
+        private readonly double?[] clearanceTargets = new double?[3];
+        private readonly Button[] resetClearanceFields = new Button[3];
         private readonly List<(VisualElement Element, int Size)> text = new List<(VisualElement, int)>();
         private readonly List<Button> strips = new List<Button>();
         private readonly Button[] directButtons = new Button[3];
@@ -64,10 +68,10 @@ namespace ATC.Presentation
         private AudioClip acceptedTone, rejectedTone, conflictTone;
         private readonly RadioReadbacks readbacks = new RadioReadbacks();
         private bool readbacksEnabled;
+        private const string BackgroundRunKey = PreferencePrefix + "RunInBackground";
         private float master, effects, textScale;
         private int timeScale = 1, lastSeparationCount;
         private int lookAheadSeconds;
-        private bool helpOpen;
         private bool closureRejectionShown;
         private Vector2Int windowedSize = new Vector2Int(1440, 900);
 
@@ -85,6 +89,7 @@ namespace ATC.Presentation
 
         private void Awake()
         {
+            Application.runInBackground = PlayerPrefs.GetInt(BackgroundRunKey, 0) == 1;
             master = Mathf.Clamp01(PlayerPrefs.GetFloat(PreferencePrefix + "Master", 0.65f));
             effects = Mathf.Clamp01(PlayerPrefs.GetFloat(PreferencePrefix + "Effects", 0.45f));
             readbacksEnabled = RadioReadbacks.Supported && PlayerPrefs.GetInt(PreferencePrefix + "RadioReadbacks", 0) == 1;
@@ -121,6 +126,7 @@ namespace ATC.Presentation
             BuildOverlay();
             BuildShiftMenus();
             BuildAlertPracticeMenu();
+            BuildTrainingGuide();
             BuildOptions();
             BuildSessionReplay();
             ShowStart();
@@ -166,7 +172,7 @@ namespace ATC.Presentation
             AddButton(game, "CENTER MAP", 861, 61, 135, 35, () => scope.ResetView());
             AddButton(game, "HELP", 1004, 61, 79, 35, ToggleHelp);
             AddButton(game, "OPTIONS", 1091, 61, 112, 35, () => ShowOptions(true));
-            AddButton(game, "MENU", 1211, 61, 88, 35, ShowStart);
+            AddButton(game, "MENU", 1211, 61, 88, 35, OpenShiftMenu);
             fullscreenButton = AddButton(game, "FULLSCREEN", 1307, 61, 105, 35, ToggleFullscreen, 12);
             fullscreenButton.tooltip = "Switch between fullscreen and windowed (F11)";
             fullscreenButton.SetEnabled(!Application.isEditor);
@@ -201,7 +207,7 @@ namespace ATC.Presentation
                 () => Report(simulation.PointOutTrack(selection.Flight?.Callsign), showSuccessFeedback: false), 12);
             AddLabel(sidebar, "CURRENT", 18, 260, 100, 22, 13, Muted, true);
             AddLabel(sidebar, "ASSIGNED", 18, 284, 100, 19, 13, Muted, true);
-            AddLabel(sidebar, "VECTOR", 18, 306, 100, 30, 13, Muted, true);
+            AddLabel(sidebar, "CLEARANCE", 18, 306, 100, 30, 13, Muted, true);
             string[] headers = { "HDG °", "ALT FT", "AIRSPEED KT" };
             for (int i = 0; i < headers.Length; i++)
             {
@@ -212,9 +218,19 @@ namespace ATC.Presentation
                 vectorFields[i] = Place(sidebar, new TextField { maxLength = 9 }, x, 305, 110, 35);
                 Normalize(vectorFields[i]);
                 vectorFields[i].AddToClassList("atc-field");
+                vectorFields[i].AddToClassList("clearance-field");
                 TrackText(vectorFields[i], 15);
+                int fieldIndex = i;
+                resetClearanceFields[i] = AddButton(sidebar, "×", x + 85, 310, 21, 25, () =>
+                {
+                    vectorFields[fieldIndex].SetValueWithoutNotify(clearanceAssigned[fieldIndex]);
+                    RefreshClearanceControls();
+                }, 14);
+                resetClearanceFields[i].tooltip = $"Reset {ClearanceNames[i].ToLowerInvariant()} to its assigned value";
+                resetClearanceFields[i].AddToClassList("clearance-reset");
+                vectorFields[i].RegisterValueChangedCallback(_ => RefreshClearanceControls());
             }
-            vectorButton = AddButton(sidebar, "ISSUE VECTOR", 18, 349, 228, 39, IssueVector);
+            vectorButton = AddButton(sidebar, "ISSUE CLEARANCE", 18, 349, 228, 39, IssueVector, 14);
             approachButton = AddButton(sidebar, "CLEAR APPROACH", 254, 349, 246, 39, UseApproachButton);
             clearanceClosureLabel = AddLabel(sidebar, "", 254, 389, 246, 16, 12, Alert, true);
             clearanceClosureLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
@@ -228,7 +244,7 @@ namespace ATC.Presentation
             }
 
             resumeDepartureButton = AddButton(sidebar, "RESUME EXIT ROUTE", 111, 405, 258, 31,
-                () => Report(simulation.ResumeDepartureRoute(selection.Flight.Callsign)), 13);
+                ResumeDepartureRoute, 13);
             feedback = AddLabel(sidebar, "", 18, 443, 482, 56, 14, Amber, wrap: true);
             openFlightPlanButton = AddButton(sidebar, "", 371, 443, 129, 30, OpenFlightPlan, 12);
             guidance = AddLabel(sidebar, "", 18, 508, 482, 73, 15, Cyan, wrap: true);
@@ -306,7 +322,7 @@ namespace ATC.Presentation
         {
             options = Place(canvas, new VisualElement(), 0, 0, 1440, 900);
             options.style.backgroundColor = new Color(0.02f, 0.035f, 0.055f, 0.94f);
-            VisualElement card = optionsCard = Place(options, new VisualElement(), 385, 125, 670, 650);
+            VisualElement card = optionsCard = Place(options, new VisualElement(), 385, 96, 670, 708);
             card.style.backgroundColor = Panel;
             AddLabel(card, "OPTIONS", 38, 35, 594, 52, 30, Cyan, true);
             AddSlider(card, "Master volume", 116, 0, 1, master, 0.05f, value =>
@@ -353,8 +369,18 @@ namespace ATC.Presentation
                 PlayerPrefs.Save();
                 if (!readbacksEnabled) readbacks.Dispose();
             };
-            AddButton(card, "CONTROLLER POSITIONS", 38, 565, 286, 43, () => ShowControllerPositionOptions(true), 14);
-            AddButton(card, "DONE", 346, 565, 286, 43, () => ShowOptions(false));
+            AddLabel(card, "Run in background", 38, 542, 385, 34, 18, Color.white, true);
+            var backgroundButton = AddButton(card, Application.runInBackground ? "ON" : "OFF", 450, 542, 182, 34, null);
+            backgroundButton.tooltip = "Keep a running shift active when you switch windows.";
+            backgroundButton.clicked += () =>
+            {
+                Application.runInBackground = !Application.runInBackground;
+                backgroundButton.text = Application.runInBackground ? "ON" : "OFF";
+                PlayerPrefs.SetInt(BackgroundRunKey, Application.runInBackground ? 1 : 0);
+                PlayerPrefs.Save();
+            };
+            AddButton(card, "CONTROLLER POSITIONS", 38, 619, 286, 43, () => ShowControllerPositionOptions(true), 14);
+            AddButton(card, "DONE", 346, 619, 286, 43, () => ShowOptions(false));
             BuildControllerPositionOptions();
             SetVisible(options, false);
         }
@@ -383,7 +409,8 @@ namespace ATC.Presentation
                 UpdateSessionReplay();
                 return;
             }
-            if (simulation == null || options.style.display.value == DisplayStyle.Flex) return;
+            if (simulation == null || options.style.display.value == DisplayStyle.Flex ||
+                trainingCard.style.display.value == DisplayStyle.Flex || shiftMenuCard.style.display.value == DisplayStyle.Flex) return;
             long start = benchmark?.StartFrame() ?? 0;
             simulation.Advance(benchmark == null ? Math.Min(Time.unscaledDeltaTime, 0.25f) : RadarBenchmark.FrameStep, timeScale);
             long afterCore = benchmark == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
@@ -425,7 +452,7 @@ namespace ATC.Presentation
             bool canControl = active && flight.OwnedByApproach;
             SetVisible(trackOwnerButton, active);
             bool allowsHandoff = lesson == null && operationsLesson == null;
-            bool separateDeparture = allowsHandoff && simulation.IsPositionStaffed(TrackOwner.Departure);
+            bool separateDeparture = simulation.IsPositionStaffed(TrackOwner.Departure);
             SetVisible(terminateTrackButton, active && allowsHandoff && simulation.CanTerminateTrack(flight));
             TrackOwner arrivalHandoffTarget = ArrivalHandoffTarget(flight);
             bool canOfferHandoff = allowsHandoff && flight?.DepartureGate == null &&
@@ -472,7 +499,6 @@ namespace ATC.Presentation
             bool allowsVector = operationsLesson?.AllowsVector(flight) ?? (lesson == null || lesson.Current == TrainingLesson.Step.Vector);
             bool allowsDirect = operationsLesson == null && (lesson == null || lesson.Current == TrainingLesson.Step.Direct);
             bool vectorAvailable = canControl && flight.CanVector && allowsVector;
-            vectorButton.SetEnabled(vectorAvailable);
             approachButton.text = flight?.Status switch
             {
                 FlightStatus.HoldingShort => "CLEAR TAKEOFF",
@@ -494,6 +520,8 @@ namespace ATC.Presentation
             bool clearanceBlockedByClosure = runwayClosed && runwayActionAvailable &&
                 flight.Status is FlightStatus.Controlled or FlightStatus.HoldingShort;
             approachButton.SetEnabled(runwayActionAvailable && !clearanceBlockedByClosure);
+            approachButton.EnableInClassList("lesson-action", runwayActionAvailable && !clearanceBlockedByClosure &&
+                (lesson != null || operationsLesson != null));
             clearanceClosureLabel.text = reopening;
             SetVisible(clearanceClosureLabel, clearanceBlockedByClosure);
             double? lowAltitudeFloor = simulation.GetLowAltitudeAlertFloor(flight);
@@ -509,6 +537,7 @@ namespace ATC.Presentation
                 holdButtons[i].EnableInClassList("lesson-action", enabled && operationsLesson != null);
             }
             releaseHoldButton.SetEnabled(canControl && flight.Hold != null && (operationsLesson?.AllowsRelease(flight) ?? true));
+            releaseHoldButton.EnableInClassList("lesson-action", operationsLesson != null && releaseHoldButton.enabledSelf);
             SetVisible(directLabel, !departure);
             SetVisible(resumeDepartureButton, departure);
             resumeDepartureButton.SetEnabled(departure && vectorAvailable && !flight.FollowsExitRoute);
@@ -527,9 +556,12 @@ namespace ATC.Presentation
                 Button button = directButtons[i];
                 button.text = fixes[i].Name;
                 SetVisible(button, !departure);
-                button.SetEnabled(canControl && !departure && allowsDirect);
+                button.SetEnabled(canControl && !departure && allowsDirect && (lesson == null || fixes[i].Name == "HARBX"));
+                button.EnableInClassList("lesson-action", lesson != null && button.enabledSelf);
             }
             foreach (TextField field in vectorFields) field.SetEnabled(vectorAvailable);
+            SyncClearanceFields(flight);
+            RefreshClearanceControls();
             pauseButton.SetEnabled(!simulation.Finished && CanTogglePause);
             pauseButton.text = simulation.Paused ? "RESUME" : "PAUSE";
             timeButton.text = $"TIME {timeScale}x";
@@ -583,9 +615,7 @@ namespace ATC.Presentation
                 ? $"{(flight.EstablishedInHold ? "Holding at" : "Direct to hold at")} {flight.Hold.Name} · {flight.TargetAltitude:0} ft. Release for vectors or issue a new clearance."
                 : flight?.Status == FlightStatus.GoAround
                 ? $"Following RWY {flight.AssignedRunway.Designator()} missed approach via {flight.DirectFix.Name}. Vector now or resequence after the route."
-                : lesson?.Prompt ?? (helpOpen
-                ? "Keep 3 NM horizontal OR 1,000 ft vertical spacing. N selects next, V edits vector, Ctrl+Enter sends it, A clears approach, P pauses, and Home centers the map."
-                : simulation.DepartureCount > 0
+                : lesson?.Prompt ?? (simulation.DepartureCount > 0
                     ? $"Sequence landings and takeoffs on runway {runway.Designator()}, then hand off departures at their exit gates."
                     : $"Land all arrivals without a loss of separation. Runway {runway.Designator()} capture is between {fixes[0].Name} and {fixes[2].Name}.");
             if (active && !canControl)
@@ -603,6 +633,7 @@ namespace ATC.Presentation
                 };
             if (alertPractice != null) guidance.text = AlertPracticeGuidance();
             if (degradedPractice != null) guidance.text = DegradedPracticeGuidance();
+            if (trainingExercise == TrainingExercise.FirstSolo) guidance.text = FirstSoloGuidance(flight);
             if (monitoring && canControl && handoff == TrackHandoff.None) guidance.text = ApproachMonitoringGuidance(flight);
             bool quiz = lesson?.Current == TrainingLesson.Step.Separation;
             SetVisible(answerA, quiz);
@@ -744,7 +775,8 @@ namespace ATC.Presentation
             new Simulation(new[] { new Aircraft("GULF21", new Position(0, 13.5), 180, 3900, 200) }) { Paused = true };
 
         private void StartRun(Simulation model, TrainingLesson tutorial, int? seed, OperationsMode operations = OperationsMode.None,
-            AlertPractice practice = null, DegradedPractice degraded = null, int? coastalSeed = null, bool recordSession = true)
+            AlertPractice practice = null, DegradedPractice degraded = null, int? coastalSeed = null, bool recordSession = true,
+            TrainingExercise? exercise = null)
         {
             readbacks.Cancel();
             ShowSensorPanel(false);
@@ -754,6 +786,7 @@ namespace ATC.Presentation
             ShowScopeFilters(false);
             ShowScopeDisplay(false);
             lesson = tutorial;
+            trainingExercise = exercise;
             operationsMode = operations;
             operationsLesson = operations == OperationsMode.Guided ? new OperationsLesson(model) : null;
             alertPractice = practice;
@@ -775,16 +808,10 @@ namespace ATC.Presentation
             lastSavedCommandCount = -1;
             bool guided = lesson != null;
             timeScale = guided || operationsLesson != null ? 4 : 1;
-            helpOpen = false;
             lastSeparationCount = simulation.SeparationEvents;
             ResetSelection(degraded?.Primary ?? practice?.Primary ?? (guided ? null : selection.NextActive(simulation.Aircraft)));
-            if (model.Facility == ApproachFacility.BayField && practice == null && degraded == null &&
-                !guided && !scheduledSeed.HasValue && operations == OperationsMode.None)
-            {
-                vectorFields[1].SetValueWithoutNotify("3000");
-                vectorFields[2].SetValueWithoutNotify("180");
-            }
-            SetFeedback(degraded != null ? $"{degraded.Name} practice · Paused" :
+            SetFeedback(exercise.HasValue ? "Exercise paused. Open Help for the practice steps." :
+                degraded != null ? $"{degraded.Name} practice · Paused" :
                 model.Facility != ApproachFacility.BayField ? $"{model.FacilityName} monitoring · Paused" :
                 practice != null ? $"{practice.Name} practice · Paused" :
                 operations == OperationsMode.Guided ? "The radar pauses at each clearance decision." :
@@ -799,6 +826,7 @@ namespace ATC.Presentation
             scope.ResetView();
             BeginReplayCapture(recordSession, coastalSeed);
             SetVisible(game, true);
+            SetVisible(trainingCard, false);
             SetVisible(overlay, false);
             SetVisible(options, false);
             canvas.Focus();
@@ -824,7 +852,7 @@ namespace ATC.Presentation
             ConfigureOverlay("Choose a shift",
                 "Learn with one aircraft, manage four arrivals already on the radar, or choose a scheduled scenario." +
                 (string.IsNullOrEmpty(progressNotice) ? "" : $"\n\n{progressNotice}"),
-                "TUTORIAL", () => Begin(true), "COASTAL SHIFT", () => Begin(false), "SCHEDULED SHIFT", ShowScheduledSetup);
+                "TRAINING", ShowTrainingGuide, "COASTAL SHIFT", () => Begin(false), "SCHEDULED SHIFT", ShowScheduledSetup);
             SetVisible(operationsMenuButton, true);
             SetVisible(alertPracticeMenuButton, true);
             SetVisible(approachMonitoringMenuButton, true);
@@ -858,12 +886,13 @@ namespace ATC.Presentation
             OperationsLesson.Step.WaitForRelease => "Wait for CAPE12 to lift off and for BAY42 to reach the inbound leg of its hold. That gives BAY42 a short turn toward final.",
             OperationsLesson.Step.Release => "Select BAY42 and click Release. It will leave ANCHR on its current heading, ready for a new vector.",
             OperationsLesson.Step.WestVector or OperationsLesson.Step.SouthVector =>
-                $"Select BAY42. Vector heading {training.VectorHeading:000}°, altitude 3300 ft and airspeed 160 kt. Click Issue Vector.",
+                $"Select BAY42. Set heading {training.VectorHeading:000}°, altitude 3300 ft and airspeed 160 kt. Issue the edited values.",
             OperationsLesson.Step.WaitForTurn => "BAY42 is moving west toward the centerline. The lesson will pause where it can turn south onto final.",
             OperationsLesson.Step.WaitForFinal => "Wait for BAY42 to align with runway 18 between HARBX and INLET.",
             OperationsLesson.Step.ArrivalApproach => "Select BAY42 and click Clear Approach. It is aligned inside the runway 18 capture gate.",
             OperationsLesson.Step.WaitForHandoff => "Watch BAY42 on final and CAPE12 climbing toward SOUTH OUT. The lesson pauses when the handoff is ready.",
-            OperationsLesson.Step.Handoff => "Select CAPE12 and click Hand Off. It is near SOUTH OUT, at or above 4,000 ft and on course through the gate.",
+            OperationsLesson.Step.Handoff => "Select CAPE12 and click Offer to Departure. It is within 3 NM of SOUTH OUT, at or above 4,000 ft, and on course through the gate.",
+            OperationsLesson.Step.WaitForAcceptance => "O? marks the pending offer. Approach controls CAPE12 until Departure accepts and the marker changes to O+.",
             _ => "Watch BAY42 land, then check your debrief. You can fly the same traffic again in Practice."
         };
 
@@ -872,6 +901,7 @@ namespace ATC.Presentation
             if (degradedPractice != null) StartDegradedPractice(degradedPractice.Kind);
             else if (simulation.Facility != ApproachFacility.BayField) StartApproachMonitoring(simulation.Facility, simulation.StaffedPositions);
             else if (alertPractice != null) StartAlertPractice(alertPractice.Kind);
+            else if (trainingExercise.HasValue) StartTrainingExercise(trainingExercise.Value);
             else if (scheduledSeed.HasValue) StartScheduled(scheduledSeed.Value, simulation.Wind, simulation.Closure, simulation.StaffedPositions);
             else if (operationsMode != OperationsMode.None) StartOperations(operationsMode, simulation.StaffedPositions);
             else Begin(lesson != null, simulation.StaffedPositions);
@@ -922,44 +952,93 @@ namespace ATC.Presentation
         private void ResetSelection(Aircraft flight)
         {
             selection.Set(flight);
-            draft.Load(flight);
             beaconEntry.SetValueWithoutNotify(flight?.AssignedBeaconCode ?? "");
-            vectorFields[0].SetValueWithoutNotify(draft.Heading);
-            vectorFields[1].SetValueWithoutNotify(draft.Altitude);
-            vectorFields[2].SetValueWithoutNotify(draft.Speed);
+            SyncClearanceFields(flight, reset: true);
             holdAltitudeField.SetValueWithoutNotify(flight == null ? "" :
                 Math.Max(HoldingPattern.MinimumAltitudeFeet, flight.TargetAltitude).ToString("0", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        private void SyncClearanceFields(Aircraft flight, bool reset = false)
+        {
+            SyncClearanceField(0, flight?.TargetHeading, reset);
+            SyncClearanceField(1, flight?.TargetAltitude, reset);
+            SyncClearanceField(2, flight?.TargetSpeed, reset);
+        }
+
+        private void SyncClearanceField(int index, double? target, bool reset)
+        {
+            if (!reset && target == clearanceTargets[index]) return;
+            bool keepEdit = !reset && ClearanceDraft.IsEdited(vectorFields[index].value, clearanceAssigned[index]);
+            clearanceTargets[index] = target;
+            clearanceAssigned[index] = target?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "";
+            if (!keepEdit) vectorFields[index].SetValueWithoutNotify(clearanceAssigned[index]);
+        }
+
+        private void RefreshClearanceControls()
+        {
+            int changed = 0;
+            for (int i = 0; i < vectorFields.Length; i++)
+            {
+                bool edited = ClearanceDraft.IsEdited(vectorFields[i].value, clearanceAssigned[i]);
+                if (edited) changed |= 1 << i;
+                vectorFields[i].EnableInClassList("clearance-edited", edited);
+                SetVisible(resetClearanceFields[i], edited && vectorFields[i].enabledSelf);
+            }
+            bool available = vectorFields[0].enabledSelf;
+            vectorButton.SetEnabled(available && changed != 0);
+            vectorButton.EnableInClassList("lesson-action", available && changed != 0 && (lesson != null || operationsLesson != null));
+            vectorButton.text = changed switch
+            {
+                1 => "ISSUE HEADING",
+                2 => "ISSUE ALTITUDE",
+                3 => "ISSUE HEADING + ALTITUDE",
+                4 => "ISSUE SPEED",
+                5 => "ISSUE HEADING + SPEED",
+                6 => "ISSUE ALTITUDE + SPEED",
+                7 => "ISSUE VECTOR",
+                _ => "ISSUE CLEARANCE"
+            };
         }
 
         private void IssueVector()
         {
             if (!vectorButton.enabledSelf || selection.Flight?.IsActive != true ||
                 operationsLesson?.AllowsVector(selection.Flight) == false) return;
-            draft.Heading = vectorFields[0].value;
-            draft.Altitude = vectorFields[1].value;
-            draft.Speed = vectorFields[2].value;
-            if (!draft.TryRead(out double heading, out double altitude, out double speed))
+            if (!ClearanceDraft.TryReadChange(vectorFields[0].value, clearanceAssigned[0], out double? heading) ||
+                !ClearanceDraft.TryReadChange(vectorFields[1].value, clearanceAssigned[1], out double? altitude) ||
+                !ClearanceDraft.TryReadChange(vectorFields[2].value, clearanceAssigned[2], out double? speed))
             {
-                SetFeedback("Enter numbers for heading, altitude, and speed.", false);
+                SetFeedback("Enter a number in each edited clearance field.", false);
                 Play(rejectedTone);
                 return;
             }
-            if (lesson != null && (heading != 180 || altitude != 3000 || speed != 180))
+            Aircraft flight = selection.Flight;
+            double requestedHeading = heading ?? flight.TargetHeading;
+            double requestedAltitude = altitude ?? flight.TargetAltitude;
+            double requestedSpeed = speed ?? flight.TargetSpeed;
+            if (lesson != null && (requestedHeading != 180 || requestedAltitude != 3000 || requestedSpeed != 180))
             {
                 SetFeedback("For this exercise, use 180°, 3,000 ft, and 180 kt.", false);
                 Play(rejectedTone);
                 return;
             }
-            if (operationsLesson != null && !operationsLesson.MatchesVector(heading, altitude, speed))
+            if (operationsLesson != null && !operationsLesson.MatchesVector(requestedHeading, requestedAltitude, requestedSpeed))
             {
                 Report(new CommandResult(false, $"Enter heading {operationsLesson.VectorHeading:000}°, altitude 3300 ft, and airspeed 160 kt."));
                 return;
             }
-            CommandResult result = alertPractice != null ? alertPractice.IssueVector(selection.Flight, heading, altitude, speed) :
-                simulation.IssueVector(selection.Flight.Callsign, heading, altitude, speed);
-            Report(result);
-            if (result.Accepted && lesson != null) lesson.Advance();
-            if (result.Accepted) operationsLesson?.VectorIssued();
+            CommandResult result = alertPractice != null ? alertPractice.IssueVector(flight, heading, altitude, speed) :
+                simulation.AmendClearance(flight.Callsign, heading, altitude, speed);
+            (string Controller, string Pilot) spoken = default;
+            if (result.Accepted)
+            {
+                spoken = RadioReadbacks.VectorPhrases(heading.HasValue ? flight.TargetHeading : (double?)null, altitude, speed);
+                SyncClearanceFields(flight, reset: true);
+                lesson?.Advance();
+                operationsLesson?.VectorIssued();
+            }
+            ReportReadback(result, flight, spoken.Controller, spoken.Pilot);
+            RefreshClearanceControls();
         }
 
         private void AnswerSeparation(bool correct)
@@ -980,8 +1059,10 @@ namespace ATC.Presentation
                 Play(rejectedTone);
                 return;
             }
-            CommandResult result = simulation.ClearDirect(selection.Flight.Callsign, fix);
-            Report(result);
+            Aircraft flight = selection.Flight;
+            CommandResult result = simulation.ClearDirect(flight.Callsign, fix);
+            string spokenFix = RadioReadbacks.SpeakFix(fix);
+            ReportReadback(result, flight, $"cleared direct {spokenFix}", $"direct {spokenFix}");
             if (result.Accepted && lesson != null)
             {
                 lesson.Advance();
@@ -995,17 +1076,36 @@ namespace ATC.Presentation
             Aircraft flight = selection.Flight;
             if (flight?.Status == FlightStatus.HoldingShort)
             {
-                string runway = RadioReadbacks.SpeakIdentifier(simulation.ActiveRunway.Designator());
-                ReportReadback(simulation.ClearTakeoff(flight.Callsign), flight,
-                    FormattableString.Invariant($"cleared for takeoff, runway {runway}, climb to {ExitGate.ClimbTargetFeet:0} feet, via {flight.DepartureGate.Name}"));
+                CommandResult result = simulation.ClearTakeoff(flight.Callsign);
+                string runway = RadioReadbacks.SpeakRunway(flight.AssignedRunway.Designator());
+                string route = FormattableString.Invariant($"climb to {ExitGate.ClimbTargetFeet:0} feet via {flight.DepartureGate.Name}");
+                ReportReadback(result, flight, $"cleared for takeoff, runway {runway}, {route}",
+                    $"cleared for takeoff, runway {runway}, {route}");
             }
-            else if (flight?.Status == FlightStatus.Departure && operationsLesson == null && lesson == null &&
-                simulation.IsPositionStaffed(TrackOwner.Departure))
+            else if (flight?.Status == FlightStatus.Departure && simulation.IsPositionStaffed(TrackOwner.Departure))
                 Report(simulation.OfferTrackHandoff(flight.Callsign, TrackOwner.Departure), showSuccessFeedback: false);
             else if (flight?.Status == FlightStatus.Departure)
-                ReportReadback(simulation.HandOff(flight.Callsign), flight, $"leaving via {flight.DepartureGate.Name}");
-            else if (lesson == null && flight?.Status == FlightStatus.Approach) Report(simulation.GoAround(flight.Callsign));
+                ReportReadback(simulation.HandOff(flight.Callsign), flight, $"leaving via {flight.DepartureGate.Name}",
+                    $"leaving via {flight.DepartureGate.Name}");
+            else if (lesson == null && flight?.Status == FlightStatus.Approach)
+                IssueGoAround(flight);
             else IssueApproach();
+        }
+
+        private void ResumeDepartureRoute()
+        {
+            Aircraft flight = selection.Flight;
+            string gate = flight.DepartureGate.Name;
+            ReportReadback(simulation.ResumeDepartureRoute(flight.Callsign), flight,
+                $"resume route to {gate}", $"resuming route to {gate}");
+        }
+
+        private void IssueGoAround(Aircraft flight)
+        {
+            CommandResult result = simulation.GoAround(flight.Callsign);
+            string route = string.Join(", ", flight.AssignedRunway.MissedFixes().Select(fix => RadioReadbacks.SpeakFix(fix.Name)));
+            ReportReadback(result, flight, $"go around, fly the missed approach via {route}",
+                $"going around, missed approach via {route}");
         }
 
         private void IssueHold(HoldingPattern pattern)
@@ -1022,18 +1122,19 @@ namespace ATC.Presentation
                 return;
             }
             Aircraft flight = selection.Flight;
-            string spokenFix = pattern.Name == "ANCHR" ? "Anchor" : pattern.Name;
+            string spokenFix = RadioReadbacks.SpeakFix(pattern.Name);
+            string limits = FormattableString.Invariant($"{altitude:0.##} feet and {HoldingPattern.AirspeedKnots:0} knots");
             ReportReadback(simulation.ClearHold(flight.Callsign, pattern.Name, altitude), flight,
-                FormattableString.Invariant($"holding at {spokenFix}, maintain {altitude:0} feet and {HoldingPattern.AirspeedKnots:0} knots"));
+                $"hold at {spokenFix}, maintain {limits}", $"hold at {spokenFix}, maintaining {limits}");
         }
 
         private void ReleaseHold()
         {
             if (!releaseHoldButton.enabledSelf) return;
             Aircraft flight = selection.Flight;
-            string heading = FormattableString.Invariant($"{Math.Round(flight.Heading) % 360:000}");
+            string heading = RadioReadbacks.SpeakIdentifier(FormattableString.Invariant($"{Math.Round(flight.Heading) % 360:000}"));
             ReportReadback(simulation.ReleaseHold(flight.Callsign), flight,
-                $"leaving the hold, maintain heading {RadioReadbacks.SpeakIdentifier(heading)}");
+                $"leave the hold, maintain heading {heading}", $"leaving the hold, heading {heading}");
         }
 
         private void IssueApproach()
@@ -1043,8 +1144,8 @@ namespace ATC.Presentation
                 simulation.ActiveRunwayStatus == RunwayStatus.Closed) return;
             CommandResult result = simulation.ClearApproach(selection.Flight.Callsign);
             Aircraft flight = selection.Flight;
-            ReportReadback(result, flight,
-                $"cleared approach, runway {RadioReadbacks.SpeakIdentifier(flight.AssignedRunway.Designator())}");
+            string runway = RadioReadbacks.SpeakRunway(flight.AssignedRunway.Designator());
+            ReportReadback(result, flight, $"cleared approach, runway {runway}", $"cleared approach, runway {runway}");
             if (result.Accepted && lesson != null)
             {
                 lesson.Advance();
@@ -1059,11 +1160,15 @@ namespace ATC.Presentation
             feedback.style.color = accepted ? Amber : Alert;
         }
 
-        private void ReportReadback(CommandResult result, Aircraft flight, string instruction)
+        private void ReportReadback(CommandResult result, Aircraft flight, string instruction, string pilotReply)
         {
-            bool queued = result.Accepted && readbacksEnabled &&
-                readbacks.TrySpeak($"{RadioReadbacks.SpeakIdentifier(flight.Callsign)}, {instruction}.",
-                    Mathf.RoundToInt(master * effects * 100));
+            bool queued = false;
+            if (result.Accepted && readbacksEnabled)
+            {
+                string callsign = RadioReadbacks.SpeakIdentifier(flight.Callsign);
+                queued = readbacks.TrySpeak($"{callsign}, {instruction}.", Mathf.RoundToInt(master * effects * 100),
+                    pilotReply == null ? null : $"{pilotReply}, {callsign}.");
+            }
             Report(result, queued);
         }
 
@@ -1109,12 +1214,7 @@ namespace ATC.Presentation
             };
         }
 
-        private void ToggleHelp()
-        {
-            helpOpen = !helpOpen;
-            if (lesson != null)
-                SetFeedback("Assign heading in degrees, altitude in feet, and airspeed in knots. Radar tags show ground track and speed.", true);
-        }
+        private void ToggleHelp() => ShowTrainingGuide();
 
         private void OnKeyDown(KeyDownEvent input)
         {
@@ -1130,6 +1230,16 @@ namespace ATC.Presentation
                 return;
             }
             if (input.keyCode == KeyCode.F11 && !Application.isEditor) ToggleFullscreen();
+            else if (shiftMenuCard.style.display.value == DisplayStyle.Flex)
+            {
+                if (input.keyCode != KeyCode.Escape) return;
+                CloseShiftMenu();
+            }
+            else if (trainingCard.style.display.value == DisplayStyle.Flex)
+            {
+                if (input.keyCode != KeyCode.Escape && input.keyCode != KeyCode.H) return;
+                CloseTrainingGuide();
+            }
             else if (input.keyCode == KeyCode.Escape && options.style.display.value == DisplayStyle.Flex)
             {
                 if (controllerPositionsCard.style.display.value == DisplayStyle.Flex) ShowControllerPositionOptions(false);
@@ -1172,7 +1282,7 @@ namespace ATC.Presentation
                     switch (input.keyCode)
                     {
                         case KeyCode.N: Select(selection.NextActive(simulation.Aircraft)); break;
-                        case KeyCode.V: if (vectorButton.enabledSelf) vectorFields[0].Focus(); break;
+                        case KeyCode.V: if (vectorFields[0].enabledSelf) vectorFields[0].Focus(); break;
                         case KeyCode.A: IssueApproach(); break;
                         case KeyCode.P: TogglePause(); break;
                         case KeyCode.H: ToggleHelp(); break;

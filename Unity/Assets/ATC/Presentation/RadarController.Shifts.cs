@@ -31,7 +31,10 @@ namespace ATC.Presentation
         private readonly Button[] scenarioButtons = new Button[ScenarioAssets.Length];
         private readonly Button[] difficultyButtons = new Button[3];
         private readonly List<Label[]> debriefRows = new List<Label[]>();
-        private VisualElement setupCard, debriefCard;
+        private VisualElement setupCard, debriefCard, shiftMenuCard;
+        private Label shiftMenuTitle, shiftMenuMessage;
+        private Button leaveShiftButton, resumeCurrentShiftButton;
+        private bool confirmLeavingShift;
         private Label setupTitle, setupDetails, setupProgress, setupNotice;
         private Label debriefTitle, debriefContext, debriefTotals, debriefScore, debriefProgress;
         private Button startScheduledButton, resumeScheduledButton, debriefReplay, debriefReturn;
@@ -127,7 +130,14 @@ namespace ATC.Presentation
             debriefReturn = AddButton(debriefCard, "RETURN TO MENU", 42, 652, 260, 45, () =>
             {
                 if (lesson != null && simulation.CleanShift)
-                    Begin(false);
+                {
+                    trainingTopic = FirstSoloTopic;
+                    StartTrainingExercise(TrainingExercise.FirstSolo);
+                }
+                else if (trainingExercise == TrainingExercise.FirstSolo && simulation.CleanShift)
+                    ReturnToTraining(OperationsTrainingTopic);
+                else if (lesson != null || operationsLesson != null || trainingExercise.HasValue)
+                    ReturnToTraining();
                 else ShowStart();
             });
             debriefReplay = AddButton(debriefCard, "REPLAY SEED", 718, 652, 300, 45, () =>
@@ -136,6 +146,14 @@ namespace ATC.Presentation
                     StartOperations(OperationsMode.Practice, simulation.StaffedPositions);
                 else RestartShift();
             });
+
+            shiftMenuCard = Place(overlay, new VisualElement(), 390, 270, 660, 360);
+            shiftMenuCard.style.backgroundColor = Panel;
+            Place(shiftMenuCard, new VisualElement(), 0, 0, 660, 3).style.backgroundColor = Cyan;
+            shiftMenuTitle = AddLabel(shiftMenuCard, "", 38, 47, 584, 53, 30, Color.white, true);
+            shiftMenuMessage = AddLabel(shiftMenuCard, "", 38, 119, 584, 122, 18, Muted, wrap: true);
+            resumeCurrentShiftButton = AddButton(shiftMenuCard, "RESUME SHIFT", 38, 261, 272, 46, CloseShiftMenu, 15);
+            leaveShiftButton = AddButton(shiftMenuCard, "MAIN MENU", 350, 261, 272, 46, LeaveShift, 15);
         }
 
         private TextField AddClosureField(int x, string initial)
@@ -154,6 +172,8 @@ namespace ATC.Presentation
             SetVisible(setupCard, card == setupCard);
             SetVisible(debriefCard, card == debriefCard);
             SetVisible(alertPracticeCard, card == alertPracticeCard);
+            SetVisible(trainingCard, card == trainingCard);
+            SetVisible(shiftMenuCard, card == shiftMenuCard);
             SetVisible(overlay, true);
         }
 
@@ -162,6 +182,42 @@ namespace ATC.Presentation
             ReloadScheduledSetup();
             ShowOverlayCard(setupCard);
             scenarioButtons[scenarioIndex].Focus();
+        }
+
+        private void OpenShiftMenu()
+        {
+            if (simulation == null) return;
+            confirmLeavingShift = false;
+            shiftMenuTitle.text = "Shift paused";
+            shiftMenuMessage.text = scheduledSeed.HasValue
+                ? "Resume to keep playing. Save & Main Menu keeps a checkpoint for this scenario and difficulty."
+                : "Resume to return to your scope. Leaving for the main menu ends this session.";
+            leaveShiftButton.text = scheduledSeed.HasValue ? "SAVE & MAIN MENU" : "MAIN MENU";
+            ShowOverlayCard(shiftMenuCard);
+            resumeCurrentShiftButton.Focus();
+        }
+
+        private void CloseShiftMenu()
+        {
+            SetVisible(shiftMenuCard, false);
+            SetVisible(overlay, false);
+            canvas.Focus();
+        }
+
+        private void LeaveShift()
+        {
+            if (confirmLeavingShift || scheduledSeed.HasValue && SaveActiveCheckpoint())
+            {
+                ShowStart();
+                return;
+            }
+            confirmLeavingShift = true;
+            shiftMenuTitle.text = "Leave this shift?";
+            shiftMenuMessage.text = scheduledSeed.HasValue
+                ? "The latest checkpoint could not be saved. You can resume this session or leave and lose progress since the last successful save."
+                : "This session has no saved checkpoint. Leaving discards the current shift or lesson and its progress.";
+            leaveShiftButton.text = "LEAVE SHIFT";
+            resumeCurrentShiftButton.Focus();
         }
 
         private void ReloadScheduledSetup()
@@ -267,18 +323,17 @@ namespace ATC.Presentation
 
         private void OnApplicationQuit() => SaveActiveCheckpoint();
 
-        private void SaveActiveCheckpoint()
+        private bool SaveActiveCheckpoint()
         {
             nextCheckpointTime = Time.unscaledTime + 15;
             if (simulation == null || simulation.Finished || !scheduledSeed.HasValue ||
-                (simulation.ElapsedTicks == lastSavedTick && simulation.RecordedCommandCount == lastSavedCommandCount)) return;
+                (simulation.ElapsedTicks == lastSavedTick && simulation.RecordedCommandCount == lastSavedCommandCount)) return true;
             ShiftProgress record = progress.GetOrCreate(scheduledScenario.Id, difficulty);
             record.Checkpoint = simulation.CreateCheckpoint(scheduledSeed.Value);
-            if (SaveProgress())
-            {
-                lastSavedTick = simulation.ElapsedTicks;
-                lastSavedCommandCount = simulation.RecordedCommandCount;
-            }
+            if (!SaveProgress()) return false;
+            lastSavedTick = simulation.ElapsedTicks;
+            lastSavedCommandCount = simulation.RecordedCommandCount;
+            return true;
         }
 
         private bool SaveProgress()
@@ -318,6 +373,18 @@ namespace ATC.Presentation
                 id = simulation.Profile.Id;
                 name = $"{simulation.FacilityName} Approach Monitoring";
             }
+            if (trainingExercise.HasValue)
+            {
+                id = $"training-{trainingExercise.Value}";
+                name = trainingExercise.Value switch
+                {
+                    TrainingExercise.TrackData => "Track and Flight Data Practice",
+                    TrainingExercise.WakeSpacing => "Wake Spacing Practice",
+                    TrainingExercise.RunwayClosure => "Runway Closure Practice",
+                    TrainingExercise.FirstSolo => "First Solo",
+                    _ => "Runway Change Practice"
+                };
+            }
             ShiftProgress record = progress.GetOrCreate(id, scheduledSeed.HasValue ? difficulty : ShiftDifficulty.Standard);
             record.RecordResult(simulation);
             SaveProgress();
@@ -340,7 +407,9 @@ namespace ATC.Presentation
                 OperationsMode.Practice => "REPLAY WITHOUT PROMPTS",
                 _ => scheduledSeed.HasValue ? "REPLAY SEED" : lesson == null ? "RESTART SHIFT" : "RESTART TUTORIAL"
             };
-            debriefReturn.text = lesson != null && success ? "START COASTAL SHIFT" : "RETURN TO MENU";
+            debriefReturn.text = lesson != null && success ? "TRY FIRST SOLO" :
+                trainingExercise == TrainingExercise.FirstSolo && success ? "CONTINUE TRAINING" :
+                lesson != null || operationsLesson != null || trainingExercise.HasValue ? "RETURN TO TRAINING" : "RETURN TO MENU";
             ShowOverlayCard(debriefCard);
             debriefReplay.Focus();
         }

@@ -1,27 +1,19 @@
 using System.Globalization;
-using ATC.Core;
 
 namespace ATC.Presentation
 {
-    internal sealed class ClearanceDraft
+    internal static class ClearanceDraft
     {
-        public string Heading { get; set; }
-        public string Altitude { get; set; }
-        public string Speed { get; set; }
+        public static bool IsEdited(string text, string assigned) => text != assigned &&
+            (!TryNumber(text, out double entered) || !TryNumber(assigned, out double original) || entered != original);
 
-        public void Load(Aircraft flight)
+        public static bool TryReadChange(string text, string assigned, out double? change)
         {
-            Heading = flight?.TargetHeading.ToString("0.##", CultureInfo.InvariantCulture) ?? "";
-            Altitude = flight?.TargetAltitude.ToString("0.##", CultureInfo.InvariantCulture) ?? "";
-            Speed = flight?.TargetSpeed.ToString("0.##", CultureInfo.InvariantCulture) ?? "";
-        }
-
-        public bool TryRead(out double heading, out double altitude, out double speed)
-        {
-            bool validHeading = TryNumber(Heading, out heading);
-            bool validAltitude = TryNumber(Altitude, out altitude);
-            bool validSpeed = TryNumber(Speed, out speed);
-            return validHeading && validAltitude && validSpeed;
+            change = null;
+            if (!IsEdited(text, assigned)) return true;
+            if (!TryNumber(text, out double value)) return false;
+            change = value;
+            return true;
         }
 
         internal static bool TryNumber(string input, out double value) =>

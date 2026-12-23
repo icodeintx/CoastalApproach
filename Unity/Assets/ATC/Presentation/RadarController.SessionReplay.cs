@@ -11,7 +11,7 @@ namespace ATC.Presentation
 {
     public sealed partial class RadarController
     {
-        private enum SessionKind { Coastal, Tutorial, Scheduled, Operations, AlertPractice, ApproachPractice, DegradedPractice }
+        private enum SessionKind { Coastal, Tutorial, Scheduled, Operations, AlertPractice, ApproachPractice, DegradedPractice, Training }
 
         [Serializable]
         private sealed class SessionOrigin
@@ -130,6 +130,11 @@ namespace ATC.Presentation
             }
             else if (operationsMode != OperationsMode.None) origin.Kind = SessionKind.Operations;
             else if (lesson != null) origin.Kind = SessionKind.Tutorial;
+            else if (trainingExercise.HasValue)
+            {
+                origin.Kind = SessionKind.Training;
+                origin.Variant = (int)trainingExercise.Value;
+            }
             else
             {
                 origin.Kind = SessionKind.Coastal;
@@ -212,6 +217,8 @@ namespace ATC.Presentation
                 SessionKind.AlertPractice => new AlertPractice((AlertPracticeKind)origin.Variant, origin.Dense).Model,
                 SessionKind.ApproachPractice => Simulation.CreateApproachPractice((ApproachFacility)origin.Variant, origin.Dense, origin.Positions),
                 SessionKind.DegradedPractice => new DegradedPractice((DegradedPracticeKind)origin.Variant, origin.Dense).Model,
+                SessionKind.Training when Enum.IsDefined(typeof(TrainingExercise), origin.Variant) =>
+                    TrainingExercises.Create((TrainingExercise)origin.Variant),
                 _ => throw new FormatException("The replay uses an unknown shift type.")
             };
         }

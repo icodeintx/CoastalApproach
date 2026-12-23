@@ -138,6 +138,12 @@ namespace ATC.Core
             Status = DepartureGate == null ? FlightStatus.Controlled : FlightStatus.Departure;
         }
 
+        internal void AmendTargets(double? altitude, double? speed)
+        {
+            TargetAltitude = altitude ?? TargetAltitude;
+            TargetSpeed = speed ?? TargetSpeed;
+        }
+
         internal void BeginTakeoff(RunwayEnd runway)
         {
             AssignedRunway = runway;
