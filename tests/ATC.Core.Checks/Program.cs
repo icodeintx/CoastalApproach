@@ -14,6 +14,40 @@ var checks = new (string Name, Action Run)[]
         True(simulation.IssueVector("FREE", 180, 3000, 170).Accepted);
         True(adjacent.Owner == TrackOwner.Adjacent);
     }),
+    ("Partial clearances preserve untouched assignments and routes through saves and replay", () =>
+    {
+        var definition = new ScenarioDefinition("partial-clearance", "Partial Clearance", 30, new[]
+        {
+            new ScenarioArrival("TEST21", 0, "NORTH", new Position(-2, 16), 160, 4000, 190)
+        });
+        var model = definition.CreateSimulation(42);
+        var capture = model.StartSessionRecording();
+        var flight = model.Find("TEST21");
+        True(model.ClearDirect(flight.Callsign, "HARBX").Accepted);
+        double directHeading = flight.TargetHeading;
+        var speed = model.AmendClearance(flight.Callsign, null, null, 160);
+        True(speed.Accepted && speed.Message == "TEST21: speed 160 kt.");
+        True(flight.DirectFix?.Name == "HARBX" && flight.TargetHeading == directHeading && flight.TargetAltitude == 4000);
+        True(!model.AmendClearance(flight.Callsign, 210, double.NaN, null).Accepted);
+        True(flight.DirectFix?.Name == "HARBX" && flight.TargetSpeed == 160);
+        True(model.AmendClearance(flight.Callsign, null, 3500, null).Accepted && flight.DirectFix?.Name == "HARBX");
+
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ShiftCheckpoint));
+        using var saved = new MemoryStream();
+        serializer.WriteObject(saved, model.CreateCheckpoint(42));
+        saved.Position = 0;
+        var restored = ((ShiftCheckpoint)serializer.ReadObject(saved)!).Restore(definition, ShiftDifficulty.Standard);
+        var restoredFlight = restored.Find(flight.Callsign);
+        True(restoredFlight.DirectFix?.Name == "HARBX" && restoredFlight.TargetAltitude == 3500 && restoredFlight.TargetSpeed == 160);
+
+        True(model.AmendClearance(flight.Callsign, 0, null, 150).Accepted);
+        True(flight.DirectFix == null && flight.TargetHeading == 0 && flight.TargetAltitude == 3500 && flight.TargetSpeed == 150);
+        var player = new SessionPlayer(capture.Snapshot("partial clearance", null, model.ElapsedTicks),
+            definition.CreateSimulation(42));
+        var replayFlight = player.Model.Find(flight.Callsign);
+        True(replayFlight.DirectFix == null && replayFlight.TargetHeading == 0 &&
+            replayFlight.TargetAltitude == 3500 && replayFlight.TargetSpeed == 150);
+    }),
     ("Terminating ownership keeps the track, guidance and beacon, and replays reacquisition", () =>
     {
         var scenario = new ScenarioDefinition("terminate-track", "Terminate Track", 30, new[]
@@ -1708,8 +1742,11 @@ var checks = new (string Name, Action Run)[]
                     Command(s => s.ClearApproach(arrival));
                     break;
                 case OperationsLesson.Step.Handoff:
-                    Command(s => s.HandOff(departure));
+                    Command(s => s.OfferTrackHandoff(departure, TrackOwner.Departure));
                     break;
+                case OperationsLesson.Step.WaitForAcceptance:
+                    True(guided.Find(departure).Handoff == TrackHandoff.OutboundPending);
+                    goto default;
                 default:
                     practice.Paused = false;
                     guided.Advance(0.25, 4);
@@ -1725,6 +1762,54 @@ var checks = new (string Name, Action Run)[]
         True(practice.Landed == 2 && practice.HandedOff == 1 && practice.Score == 300);
         True(guided.Aircraft.Zip(practice.Aircraft).All(pair =>
             pair.First.Position.DistanceTo(pair.Second.Position) < 1e-9));
+    }),
+    ("Training exercises start paused and support the operations described in the guide", () =>
+    {
+        var solo = TrainingExercises.Create(TrainingExercise.FirstSolo);
+        True(solo.Paused && solo.ArrivalCount == 2 && solo.StaffedPositions == ControllerPositions.None);
+        solo.Paused = false;
+        for (int second = 0; second < 700 && !solo.Finished; second++)
+        {
+            foreach (Aircraft flight in solo.Aircraft.Where(flight => flight.Status == FlightStatus.Controlled &&
+                RunwayEnd.Runway18.DistanceToThreshold(flight.Position) <= 11.5))
+                True(solo.ClearApproach(flight.Callsign).Accepted);
+            solo.Advance(1);
+        }
+        True(solo.CleanShift && solo.Landed == 2 && solo.Score == 200);
+
+        var tracks = TrainingExercises.Create(TrainingExercise.TrackData);
+        True(tracks.Paused && tracks.Find("BAY315").Plan == null);
+        True(tracks.AcceptTrackHandoff("LONE42").Accepted && tracks.AcceptTrackHandoff("COAST7").Accepted);
+        True(tracks.AcquireTrack("BAY315").Accepted);
+        True(tracks.SaveFlightPlan("BAY315", "KORG", "KBAY", "DCT HARBX", 5000).Accepted);
+        True(tracks.AssignBeaconCode("BAY315", "0456").Accepted);
+        True(tracks.PointOutTrack("GULF21").Accepted);
+        tracks.Paused = false;
+        tracks.Advance(5);
+        True(tracks.Find("BAY315").FlightPlanMatched && tracks.Find("GULF21").PointOut == TrackPointOut.Acknowledged);
+        True(tracks.TerminateTrack("GULF21").Accepted && tracks.AcquireTrack("GULF21").Accepted);
+        True(tracks.ClearApproach("GULF21").Accepted && tracks.OfferTrackHandoff("GULF21", TrackOwner.Tower).Accepted);
+
+        var wake = TrainingExercises.Create(TrainingExercise.WakeSpacing);
+        True(wake.Paused && wake.GetArrivalSpacing(wake.Find("BAY42"))?.ShortAtLeadTouchdown == true);
+        True(wake.IssueVector("BAY42", 180, 3450, 140).Accepted);
+        wake.Paused = false;
+        wake.Advance(22);
+        True(wake.GetArrivalSpacing(wake.Find("BAY42"))?.ShortAtLeadTouchdown == false);
+
+        var closure = TrainingExercises.Create(TrainingExercise.RunwayClosure);
+        True(closure.Paused && closure.SecondsUntilRunwayClosure == 15);
+        closure.Paused = false;
+        closure.Advance(15);
+        True(closure.ActiveRunwayStatus == RunwayStatus.Closed && !closure.ClearTakeoff("CAPE12").Accepted);
+        closure.Advance(45);
+        True(closure.ActiveRunwayStatus == RunwayStatus.Clear && closure.ClearTakeoff("CAPE12").Accepted);
+
+        var change = TrainingExercises.Create(TrainingExercise.RunwayChange);
+        True(change.Paused && change.ClearApproach("GULF21").Accepted && change.GoAround("GULF21").Accepted);
+        change = TrainingExercises.Create(TrainingExercise.RunwayChange);
+        True(change.ClearApproach("GULF21").Accepted && change.ChangeRunway(RunwayEnd.Runway36).Accepted);
+        True(change.Find("GULF21").DirectFix.Name == "BAYMS" && change.ClearApproach("BAY42").Accepted);
     }),
     ("A windy mixed shift uses a hold to sequence a departure and replays the circuit and release", () =>
     {

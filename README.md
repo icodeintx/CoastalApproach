@@ -15,8 +15,8 @@ This is an entertainment simulation with simplified rules. The [validation notes
 1. Install Unity Hub and **Unity 6.3 LTS**, including Windows Build Support. A recent 6.3 patch is preferable to the baseline version recorded here. Let Hub select the installed patch when opening; retain its updated `ProjectVersion.txt` afterward.
 2. In Hub, choose **Add project from disk** and select this repository's **`Unity`** folder, not the repository root.
 3. Let Unity import the project. Choose **ATC > Open Radar Scene**.
-4. Press **Play** and choose **Tutorial** to learn the controls or **Coastal Shift** to manage all four arrivals. The interface preserves its proportions when the window changes size.
-5. In Coastal Shift, select GULF21. Enter **180 / 3000 / 180** in the vector fields, then click **Issue Vector**. The clearance panel shows actual and assigned values separately.
+4. Press **Play** and choose **Training → First Arrival** to learn the controls or **Coastal Shift** to manage all four arrivals. The interface preserves its proportions when the window changes size.
+5. In Coastal Shift, select GULF21. Enter **180 / 3000 / 180** in the clearance fields and click the Issue button. The clearance panel shows actual and assigned values separately.
 6. When it is 10–12 NM north of the runway, just inside HARBX, click **Clear Approach**. Final guidance will align, slow, descend, and land the aircraft automatically.
 7. Vector the remaining aircraft onto the north final, separating them by altitude or distance. Land all four before they leave the sector. Starting locations change each shift, so time instructions by watching the targets and their distance from runway 18.
 
@@ -26,9 +26,19 @@ Use **ATC > Build Windows Game** to produce `Unity/Builds/Windows/CoastalApproac
 
 In the Windows player, use the title bar's **Maximize** button to enlarge the window. Press **F11** or use the in-game **Fullscreen** button to fill the display. Press **F11** again or choose **Windowed** to return.
 
-Scroll on the radar to zoom, right-drag to pan, and click **Center Map** to reset the view. Click repeatedly on overlapping targets to cycle through them. **N** selects the next active aircraft, **V** focuses the vector fields, **Ctrl+Enter** issues a vector, **A** clears approach, and **P** pauses. **Options** keeps text size, volumes, and separation look-ahead between launches.
+Scroll on the radar to zoom, right-drag to pan, and click **Center Map** to reset the view. Click repeatedly on overlapping targets to cycle through them. **N** selects the next active aircraft, **V** focuses the clearance fields, **Ctrl+Enter** issues the edited clearance, **A** clears approach, and **P** pauses. **Options** keeps text size, volumes, and separation look-ahead between launches.
 
-On Windows, turn on **Radio Readbacks** in **Options** to hear accepted approach, takeoff, hold, release, and handoff clearances. The local Windows voice uses the Master and Effects volume settings. Readbacks start off and the game remembers your choice.
+The Issue button sends only the edited clearance fields and names what will be sent. The **×** in an edited field returns it to the assigned value without affecting other edits. A speed or altitude change keeps a direct-to route. A new heading replaces existing guidance. On automatic final, use **Go Around** before issuing a speed-only or altitude-only clearance.
+
+On Windows, turn on **Radio Readbacks** in **Options** to hear accepted clearances and the simulated pilot's reply. This includes heading, altitude, speed, approach, takeoff, direct-to, go-around, entering and leaving a hold, resuming an exit route, and direct handoffs. The pilot repeats the clearance with their callsign, using a second Windows voice when available and a slower cadence on systems with one voice. Radio audio uses the Master and Effects volume settings. Readbacks start off and the game remembers your choice.
+
+**Menu** during a shift pauses the clock and offers **Resume Shift**. Leaving an unsaved lesson or shift requires confirmation. For scheduled shifts, **Save & Main Menu** saves a checkpoint. Switching Windows to another app freezes a running shift by default. Turn on **Options → Run in background** to keep it running while unfocused. Manually paused shifts stay paused.
+
+## In-game training
+
+Choose **Training** on the main menu. Start with **First Arrival**, then try **First Solo** with two arrivals already lined up and spaced for runway 18. First Solo starts paused and offers live guidance as each arrival reaches the approach gate. Next, use **Holds & Departures** to practice mixed traffic, or pick a radar, runway, sensor, or replay topic.
+
+The scope, flight-data, and coordination topics share a four-aircraft exercise. Separate exercises cover wake spacing, runway closure, and runway switching with an arrival on final. **Help** or **H** opens the current guide and stops the simulation clock while you read. **Return to Scope** resumes the shift in its previous pause state. Use **Restart** for the original exercise traffic.
 
 ### Predictive separation
 
@@ -210,7 +220,7 @@ In **Scheduled Shift → Bay Operations**, select a departure marked **Holding s
 
 The takeoff roll uses a fixed profile on the runway. Once airborne, the departure climbs toward 5,000 ft and 190 kt airspeed, tracks the runway centerline direction for the first 5 NM, then follows its assigned exit route. After the initial climb you can vector it or select **Resume Exit Route**. The selected route and exit gate appear on the scope.
 
-Click **Offer to Departure** within 3 NM of the assigned exit gate, at or above 4,000 ft and on course through the gate. A successful handoff earns 100 points. Leaving the sector before handoff costs 50 points. The guided Operations Training uses **Hand Off** at the same gate.
+Click **Offer to Departure** within 3 NM of the assigned exit gate, at or above 4,000 ft and on course through the gate. The guided Operations Training uses this same offer and acceptance. A successful handoff earns 100 points. Leaving the sector before handoff costs 50 points. If Departure is combined with Approach, the same gate uses **Hand Off**.
 
 ### Missed approaches
 

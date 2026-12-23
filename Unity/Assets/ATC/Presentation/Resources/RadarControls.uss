@@ -51,6 +51,21 @@
     border-color: #6fe8da;
 }
 
+.clearance-field .unity-text-field__input {
+    padding-right: 24px;
+}
+
+.clearance-edited .unity-text-field__input {
+    border-color: #ffc271;
+}
+
+.atc-button.clearance-reset {
+    padding-left: 0;
+    padding-right: 0;
+    background-color: #182f3b;
+    color: #ffc271;
+}
+
 .atc-choice .unity-popup-field__input {
     background-color: #182f3b;
     color: #dfebef;

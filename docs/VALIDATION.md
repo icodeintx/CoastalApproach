@@ -1,8 +1,8 @@
-# Starter validation
+# Simulation and Windows player validation
 
 ## Verified locally
 
-The .NET 8 verification executable compiled the canonical simulation source as .NET Standard 2.1 with warnings treated as errors and completed **61 of 61 behavioral checks** successfully. It exercised both the four-arrival landing sequence and the all-exits outcome. Across 256 seeds, all flights started inside the sector with horizontal separation and GULF21 landed after the standard opening vector. Direct-to-fix checks cover turn capture, heading hold at the fix, and transitions between vector, direct, and approach guidance.
+The initial .NET 8 verification run compiled the canonical simulation source as .NET Standard 2.1 with warnings treated as errors and completed **61 of 61 behavioral checks**. It exercised both the four-arrival landing sequence and the all-exits outcome. Across 256 seeds, all flights started inside the sector with horizontal separation and GULF21 landed after the standard opening vector. Direct-to-fix checks cover turn capture, heading hold at the fix, and transitions between vector, direct, and approach guidance.
 
 Covered: navigation and units, shortest turns, bounded performance, target convergence, invalid commands, finite input validation, pause, fractional/fixed timesteps, acceleration equivalence, separation thresholds and episode recurrence, approach gate rejection, centerline and offset landing, the inner-gate energy case, sampled extremes of the accepted approach envelope, manual approach cancellation, runway crossing without clearance, sector exits, bounded histories, initial scenario safety and reproducibility, and invalid initial state.
 
@@ -57,6 +57,47 @@ The operations tutorial check exercises every prompt and clearance, including pa
 Closure checks cover both runway directions, a rejected takeoff roll that would overlap the closure, a final cleared to land after reopening, a go-around when there is no valid touchdown reservation, and a remaining departure buffer after reopening. Bay Operations seed 42 finished the default 03:00 closure with three landings, two handoffs, zero breaches, and 500 points. Checkpoint replay restores the active closure countdown.
 
 Run `.\scripts\check.ps1` to reproduce. No third-party test packages are required.
+
+## M5 radar and controller operations
+
+The simulation suite contained **98 behavioral checks** when PR #13 merged. Run `.\scripts\check.ps1` from the repository root to reproduce the suite. GitHub Actions runs the same command on Windows for PRs targeting `main`.
+
+### Automated checks
+
+- Track and flight data cover beacon correlation and IDENT timing, flight-plan filing and amendments, special conditions, ownership changes, and track reacquisition after termination.
+- Surveillance and alert checks cover overlapping sensor outages, coasting expiry, reacquisition, predictive traffic conflicts, low altitude, terrain, and wrong-runway lineups. The suite verifies that acknowledgment persists while an alert is active and rearms after the condition clears or escalates. The four alert exercises also check resolution and reset.
+- Approach checks cover projected wake and touchdown spacing, independent runway reservations at Twin Bay, and shared crossing occupancy at Cape Junction. Staffing checks verify combined controller positions and restoration from saved shifts.
+- Recovery and replay checks cover fallback to ADS-B, restoring surveillance after a dual outage, and playback of recorded sensor reports, display changes, and controller actions.
+
+### Windows player checks with 40 aircraft
+
+| Area | Player launch options | Observed result |
+|---|---|---|
+| Scope display | `-radarPlaytest` | Selection expanded tags without moving their callsigns or leader endpoints. Filters retained selected and alerted traffic. Display profiles restored their settings, and Quick Look and dwell left the selected track in place. |
+| Controller coordination | `-coordinationPlaytest` | Tower and Departure transfers updated ownership and changed full blocks to limited blocks after acceptance. Inbound acceptance restored Approach clearances. |
+| Alert exercises | `-alertPractice40` | All four exercises finished after acknowledgment and a corrective vector. Replay restored the traffic exercise's initial positions, clock, and unacknowledged warning. |
+| Arrival spacing | `-arrivalSpacingPlaytest` | Slowing the trailing arrival increased the projected touchdown gap and changed `WAKE CLOSING` to `WAKE GAP`. Traffic and low-altitude cues stayed visible. |
+| Approach monitoring and facility configuration | `-radarPlaytest -approachMonitoring40` | Corrective vectors cleared Twin Bay's `DRIFT` cue. Cape Junction marked both arrivals with `XING` and blocked the close runway reservation. Each facility showed its own map layers, and staffing settings remained isolated by facility. |
+| Sensor recovery and session replay | `-degradedPractice40` | Fused mode used ADS-B during radar loss. Dual-outage playback reproduced RAD21's last known plot, the range-ring toggle, the 160-degree vector, and both sensor restorations. Playback finished with 40 live tracks. |
+
+See the [Windows performance and playtest notes](PERFORMANCE.md) for detailed observations and benchmark results.
+
+## In-game training
+
+The training checks verify that the guided Operations lesson and prompt-free replay use the same traffic and finish with both arrivals landed, one accepted Departure transfer, and no separation breaches. The supplemental exercises start paused and exercise flight-plan correlation and handoffs, improved wake spacing after a speed change, a runway closure and reopening, and the original missed route after a runway switch.
+
+The First Solo check clears each arrival just inside HARBX using the approach workflow from First Arrival. Both aircraft land for 200 points with no separation breaches. A first-time player test remains open. The success criterion is completing First Arrival and First Solo from the in-game instructions without outside coaching.
+
+In the 1280 × 720 Windows player, the Training menu opened the flight-data exercise. Help restored its instructions and returned to the same paused scope. BAY315 could be acquired and filed with the values in the guide. The closure exercise showed the red runway marker, disabled takeoff and runway switching, and displayed the same reopening countdown beside both controls and on the scope.
+
+## Playtest follow-up
+
+- The partial-clearance check round-trips a direct-to speed and altitude amendment through a scheduled checkpoint and verifies the combined heading and speed command in session replay. In the Windows player, resetting an edited heading left the speed edit intact. Issuing it changed only the assigned speed and started the Windows speech process. Audible output was not independently checked.
+- With Run in background enabled, the clock advanced while another window had focus. After manually pausing, it held at 00:28 across another focus switch. The test returned the option to Off.
+- With a missed approach selected in the runway-change exercise, HARBX, RELAY, and ANCHR HOLD were readable together. Clicking the repositioned HARBX caption still issued the direct clearance.
+- The training exit warning kept Resume Shift available and restored the same aircraft and speed clearance. Save & Main Menu in Bay Operations wrote a checkpoint at 00:04, and Resume Shift reopened it paused at 00:04.
+- The Windows speech worker synthesized a speed-only exchange followed by a heading-and-altitude exchange. Each controller transmission preceded its pilot reply by a 450 ms break. The pilot used the second installed Windows voice and repeated only the fields in the command.
+- The Windows speech synthesis check also rendered approach, takeoff, direct-to, hold, and go-around exchanges. The Windows player accepted an approach clearance and a subsequent go-around in the runway-change exercise, assigning the published missed approach.
 
 ## Four-arrival replay
 

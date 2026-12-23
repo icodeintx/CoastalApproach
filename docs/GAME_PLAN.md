@@ -25,7 +25,7 @@ These are starting decisions, open to revision through playtesting:
 
 The interesting decision is how to trade space, time, and altitude for an orderly sequence. Commands take effect through aircraft response rates rather than immediate repositioning. Every alert should explain which aircraft are involved and what needs attention.
 
-## 3. Scope by release
+## 3. Development milestones
 
 | Stage | Included | Completion gate |
 |---|---|---|
@@ -34,10 +34,12 @@ The interesting decision is how to trade space, time, and altitude for an orderl
 | M2 usable vertical slice | Production radar UI, tutorial, pause/help/settings, readable alerts, basic audio, debrief | New player lands aircraft without source-code knowledge |
 | M3 playable MVP | Data-driven scenarios, scheduled arrivals, predictive alerts, runway occupancy, go-arounds, difficulty, progress saving | Three scenarios support repeatable 10–20 minute sessions |
 | M4 expanded operations | Departures, handoffs, aircraft types, wind, alternate runway, disruptions | Mixed traffic creates meaningful choices with predictable rules |
-| M5 release candidate | Balance, accessibility, performance, packaging, licensing, recovery tests | Clean install, stable full sessions, no blocking bugs |
+| M5 radar and controller operations | Configurable scope and display profiles, flight plans and beacon codes, controller coordination, simulated surveillance and outages, radar alerts, wake spacing, multi-runway monitoring, and session replay | Selected and alerted traffic stays readable in dense scenarios. Practice shifts exercise coordination, runway monitoring, and sensor recovery. Saved sessions reproduce the reports, display changes, and controller actions. |
 | Later options | Real-airport-inspired maps, voice commands/readbacks, 3D tower view, workshop content, multiplayer | Evaluate only after the core game proves enjoyable |
 
 No 3D aircraft models, live traffic feeds, speech APIs, multiplayer server, or campaign economy are required for the initial game.
+
+Release preparation and packaging are deferred. The [implementation plan](IMPLEMENTATION_PLAN.md#m5--stars-capabilities-in-the-simulator) tracks the M5 capabilities, and the [validation guide](VALIDATION.md#m5-radar-and-controller-operations) records how they were checked.
 
 ## 4. Flight and airspace systems
 
@@ -106,7 +108,7 @@ MVP debrief tracks landed flights, exits, separation losses, go-arounds, handlin
 - Validated commands; no partial updates on invalid input.
 - Explicit finite-value validation and bounded history buffers.
 - No external service needed to play or run core checks.
-- Provisional MVP budget: steady 60 FPS at 1920×1080 with 40 active aircraft on a development machine whose specs are recorded during profiling. This target is unmeasured today.
+- Performance target: steady 60 FPS at 1920×1080 with 40 active aircraft. The [Windows benchmark](PERFORMANCE.md#40-aircraft-result) records the hardware and measured results at 1440×900.
 - Versioned saves, graceful settings recovery, and no loss of user progress on a failed load.
 - Validate each milestone in an actual Windows player, not just in the editor.
 
